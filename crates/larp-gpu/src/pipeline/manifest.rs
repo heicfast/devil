@@ -208,6 +208,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_SKIP_NEW_MS",
     // The size of whole buffers for streamed geometry: memory, not descriptions.
     "LARP_PIECES_WHOLE_MB",
+    // Frame generation's depth without wire meshes (fgwires), our own compute passes.
+    "LARP_FG_WIRES",
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LARP_DISABLE_ECOQOS",
     "LARP_PROMOTED_STAGE_CACHE",

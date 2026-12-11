@@ -59,6 +59,7 @@ pub mod dlssfg;
 pub mod framewarp;
 pub mod rr;
 pub(crate) mod mip_bias;
+mod fgwires;
 pub mod capture;
 pub mod console;
 pub mod copyback;
