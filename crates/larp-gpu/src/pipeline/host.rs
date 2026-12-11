@@ -117,6 +117,11 @@ impl GraphicsState {
             && self.depth_format != DXGI_FORMAT_UNKNOWN
             && self.targets.NumRenderTargets > 0
     }
+
+    /// Whether it draws into a colour target (not a depth-only pass).
+    pub(crate) fn has_colour_targets(&self) -> bool {
+        self.targets.NumRenderTargets > 0
+    }
 }
 
 /// Integer render target formats: D3D12 cannot blend into them.
@@ -2337,6 +2342,7 @@ mod tests {
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),
             quad: OnceLock::new(),
+            stores_any: OnceLock::new(),
         })
     }
 
