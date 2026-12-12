@@ -39,6 +39,7 @@ pub const ACTION_KEYS: &[&str] = &[
     "VehicleAim",
     "Horn",
     "Handbrake",
+    "Horn",
     "AircraftYawLeft",
     "AircraftYawRight",
     "AircraftPitchForward",
@@ -77,6 +78,7 @@ const BACKFILL_ACTIONS: &[&str] = &[
     "VehicleAim",
     "Horn",
     "Handbrake",
+    "Horn",
     "AircraftYawLeft",
     "AircraftYawRight",
     "AircraftPitchForward",
@@ -155,6 +157,7 @@ impl Default for Bindings {
             ("VehicleAim", &["Mouse2"][..]),
             ("Horn", &["N"][..]),
             ("Handbrake", &["Space"][..]),
+            ("Horn", &["T"][..]),
             ("AircraftYawLeft", &["Q"][..]),
             ("AircraftYawRight", &["E"][..]),
             ("AircraftPitchForward", &["Shift"][..]),
@@ -757,6 +760,7 @@ pub fn format_ini(b: &Bindings) -> String {
         "VehicleAim",
         "Horn",
         "Handbrake",
+        "Horn",
         "AircraftYawLeft",
         "AircraftYawRight",
         "AircraftPitchForward",
@@ -916,6 +920,7 @@ mod tests {
         assert!(text.contains("WheelWeaponSwitch = 1"));
         assert!(text.contains("Sprint = none"));
         assert!(text.contains("A = Shift, Enter"));
+        assert!(text.contains("Horn = T"));
         assert!(text.contains("Enabled = 1"));
         let parsed = parse(&text).expect("default ini should parse cleanly");
         assert_eq!(parsed, def);
