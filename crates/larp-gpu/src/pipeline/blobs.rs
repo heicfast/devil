@@ -93,61 +93,14 @@ fn entries() -> Option<&'static Path> {
     )
 }
 
-/// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
-/// a hash of the blob header's version, vendor and device, its build, its
-/// shader interface key and the driver's cache UUID
-/// (`struct vkd3d_pipeline_blob`, `d3d12_cached_pipeline_state_validate`:
-/// a blob that differs in one of them is refused), read from the blob of
-/// a pipeline of our own (`crate::indirect::own_pipeline`). `None` on
-/// Windows, where a blob's layout is the driver's own, and if that
-/// pipeline or its blob is not to be had.
-///
-/// The entries of each such host are in a folder of their own, so a run
-/// of one neither is refused the other's nor writes its own over them:
-/// the interface key differs by `VKD3D_CONFIG` (`fault`,
-/// `descriptor_qa_checks`) and by the extensions left to vkd3d-proton
-/// (`VKD3D_DISABLE_EXTENSIONS`), the UUID by driver version. In one folder,
-/// 818 compute pipelines of one run were refused the blobs an earlier run
-/// of another interface key had written under their names, and compiled
-/// for 5 s each at the load.
+/// Under vkd3d-proton (Wine), what it took a cached blob by. This fork runs
+/// on native Windows only, so it is always `None` and the entries live in
+/// the plain `blobs` folder.
 fn vkd3d_host() -> Option<&'static str> {
-    static HOST: OnceLock<Option<String>> = OnceLock::new();
-    HOST.get_or_init(|| {
-        // vkd3d-proton (Wine) is out of scope for this fork: the host driver
-        // (NVIDIA on native Windows) keeps its own blob layout, and none is
-        // read from a pipeline of ours.
-        None::<&str>.map(|()| {
-            let Some(pso) = crate::indirect::own_pipeline() else {
-                tracing::warn!("pipeline blobs: no pipeline of ours to read the host from, the entries are in `blobs`");
-                return None;
-            };
-        // SAFETY: a live pipeline; the header is copied out before the blob is let go.
-        let header = unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
-            // SAFETY: the blob's own bytes, alive until it is released.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
-            // Version, vendor, device (12 bytes), a checksum of the
-            // contents (4), then build, interface key and UUID (32).
-            (bytes.len() >= 48).then(|| [&bytes[..12], &bytes[16..48]].concat())
-        });
-        let Some(header) = header else {
-            tracing::warn!("pipeline blobs: no cached blob of our own pipeline to read the host from, the entries are in `blobs`");
-            return None;
-        };
-        // FNV-1a, 64 bits.
-        let hash = header.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap_or_default());
-        let host = format!("{hash:016x}");
-        tracing::info!(
-            folder = %format!("blobs-{host}"),
-            build = %format!("{:x}", word(12)),
-            interface_key = %format!("{:x}", word(20)),
-            cache_uuid = %header[28..44].iter().map(|b| format!("{b:02x}")).collect::<String>(),
-            "pipeline blobs: this host's entries (vkd3d-proton's build, its shader interface key and the driver's cache UUID)"
-        );
-        Some(host)
-    })
-    .as_deref()
+    // vkd3d-proton (Wine) is out of scope for this fork: on native Windows
+    // with the NVIDIA driver, a cached blob's layout is the driver's own and
+    // no host is read from a pipeline of ours.
+    None
 }
 
 /// Appends the title's creations the list on disk lacks
@@ -169,9 +122,6 @@ pub(crate) fn save_created() {
     }
 }
 
-/// The option of vkd3d-proton's `VKD3D_CONFIG` that has it keep compiled
-/// pipelines in the application's library.
-const APP_CACHE: &str = "pipeline_library_app_cache";
 
 /// Called before the host device is made: under Wine (vkd3d-proton), with
 /// pipelines kept on disk, asks vkd3d-proton to keep no cache of its own,
@@ -196,24 +146,8 @@ const APP_CACHE: &str = "pipeline_library_app_cache";
 /// vkd3d-proton reads `VKD3D_CONFIG` once, when the first
 /// device is made, from this process's environment.
 pub(crate) fn prepare_host() {
-    // vkd3d-proton (Wine) is out of scope for this fork; nothing prepares a
-    // VKD3D_CONFIG for it on native Windows.
-    if DIR.get().is_none() {
-        return;
-    }
-    let _config = std::env::var("VKD3D_CONFIG").unwrap_or_default();
-    if config.split([',', ';']).any(|o| o.trim() == APP_CACHE) {
-        return;
-    }
-    let config = if config.trim().is_empty() { APP_CACHE.to_owned() } else { format!("{config},{APP_CACHE}") };
-    // SAFETY: on Windows the standard library sets the variable under its
-    // own lock with SetEnvironmentVariableW, which is safe to call while
-    // other threads run; nothing holds a pointer into the environment.
-    unsafe { std::env::set_var("VKD3D_CONFIG", &config) };
-    tracing::info!(
-        config,
-        "vkd3d-proton: keeps compiled pipelines in their cached blobs, not in a cache of its own"
-    );
+    // vkd3d-proton (Wine) is out of scope for this fork: nothing prepares a
+    // `VKD3D_CONFIG` for it on native Windows.
 }
 
 /// Host pipelines made, and created from their blobs, since the start.
