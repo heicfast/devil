@@ -3128,10 +3128,6 @@ thread_local! {
     static FORCED_WAVE32: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether the host's widest waves are 64 lanes, and so (AMD RDNA) it runs waves of 32 too.
-pub(super) fn host_runs_wave64() -> bool {
-    HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 64
-}
 
 /// Runs `f` (one program's translation) with the forms for a host of 32-lane waves, for a
 /// program that does not translate for 64 lanes. What it makes declares its wave size.
@@ -8589,13 +8585,6 @@ impl<'a> Lower<'a> {
             }
         }
         Ok(())
-    }
-
-    /// A device memory (UAV) fence, without a wait.
-    fn memory_fence(&mut self) {
-        let mode = self.s.m.i32(2);
-        let void = self.s.t.void;
-        self.s.op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
     }
 
     /// The two host waves of a console wave meet (a group barrier with a shared-memory

@@ -3,7 +3,7 @@
 //! `LARP_HEAP_NONUNIFORM` (and the program the conservative unset default
 //! keeps) are forced.
 
-use super::super::{bitcode::V, by_hash, lower};
+use super::super::{bitcode::V, by_hash};
 use std::sync::OnceLock;
 
 const RDNA2_PROGRAM: u64 = 0x3e28_ebd6_128b_d351;
