@@ -81,6 +81,7 @@ pub mod fence;
 pub mod frame;
 pub mod hdr;
 mod finals;
+pub mod cache_prune;
 pub mod cardzones;
 mod fillclose;
 mod formatviews;
