@@ -113,13 +113,14 @@ fn entries() -> Option<&'static Path> {
 fn vkd3d_host() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
-        if !crate::host::on_wine() {
-            return None;
-        }
-        let Some(pso) = crate::indirect::own_pipeline() else {
-            tracing::warn!("pipeline blobs: no pipeline of ours to read the host from, the entries are in `blobs`");
-            return None;
-        };
+        // vkd3d-proton (Wine) is out of scope for this fork: the host driver
+        // (NVIDIA on native Windows) keeps its own blob layout, and none is
+        // read from a pipeline of ours.
+        None::<&str>.map(|()| {
+            let Some(pso) = crate::indirect::own_pipeline() else {
+                tracing::warn!("pipeline blobs: no pipeline of ours to read the host from, the entries are in `blobs`");
+                return None;
+            };
         // SAFETY: a live pipeline; the header is copied out before the blob is let go.
         let header = unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
             // SAFETY: the blob's own bytes, alive until it is released.
@@ -195,10 +196,12 @@ const APP_CACHE: &str = "pipeline_library_app_cache";
 /// vkd3d-proton reads `VKD3D_CONFIG` once, when the first
 /// device is made, from this process's environment.
 pub(crate) fn prepare_host() {
-    if DIR.get().is_none() || !crate::host::on_wine() {
+    // vkd3d-proton (Wine) is out of scope for this fork; nothing prepares a
+    // VKD3D_CONFIG for it on native Windows.
+    if DIR.get().is_none() {
         return;
     }
-    let config = std::env::var("VKD3D_CONFIG").unwrap_or_default();
+    let _config = std::env::var("VKD3D_CONFIG").unwrap_or_default();
     if config.split([',', ';']).any(|o| o.trim() == APP_CACHE) {
         return;
     }
@@ -711,9 +714,8 @@ impl Attempt<'_> {
         &self,
         desc: larp_shader::emit::host::PipelineDesc<'_>,
     ) -> windows::core::Result<ID3D12PipelineState> {
-        let mode = if self.cached.is_some() { "load" } else { "make" };
         // SAFETY: the caller supplies a live descriptor for this attempt.
-        unsafe { super::host::compiler_guard::create(desc, self.name, mode) }
+        unsafe { larp_shader::emit::host::create_pipeline(desc) }
     }
 }
 

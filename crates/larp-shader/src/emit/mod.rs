@@ -133,8 +133,6 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia, set_host_nvidia};
-pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
-pub use lower::{host_is_rdna2, set_host_rdna2};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
@@ -203,26 +201,9 @@ const FAST_MUL_LEGACY: u32 = 256;
 /// emulations.
 pub(crate) const FAST_FP: u32 = 512;
 
-static RX_9000: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-// VGLALALA, vodka-rdna #76. Keep v0.7.0's default pass mask on the
-// reported RX 9070 and 9060 families. Don't infer it for unknown PCI IDs.
-fn rx_9000_device(vendor: u32, device: u32) -> bool {
-    vendor == 0x1002 && matches!(device, 0x7550 | 0x7590)
-}
-
-/// Record the selected adapter before preparation or gameplay creates a cache key.
-pub fn set_host_rx_9000(vendor: u32, device: u32) -> bool {
-    let selected = rx_9000_device(vendor, device);
-    RX_9000.store(selected, std::sync::atomic::Ordering::Relaxed);
-    selected
-}
-
 /// The lowering and clean-up passes that run before DXIL is written.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass except fast floating-point math on AMD devices
-///   outside the RX 9000 allowlist. `LARP_AMD_FAST_FP=0/1` overrides both
-///   fast passes on AMD.
+/// - unset: every pass.
 /// - `0`: disable all optional passes.
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -247,51 +228,11 @@ pub fn set_host_rx_9000(vendor: u32, device: u32) -> bool {
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
-    // A tool may ask before a device is selected. Cache the parsed options,
-    // then choose the effective mask for both translation and the cache key.
-    static PASSES: std::sync::OnceLock<ShaderPasses> = std::sync::OnceLock::new();
-    let passes = PASSES.get_or_init(|| {
-        let mask = std::env::var("LARP_SHADER_OPT").ok();
-        let fast = std::env::var("LARP_AMD_FAST_FP").ok();
-        ShaderPasses::new(mask.as_deref(), fast.as_deref())
-    });
-    if !host_is_amd() {
-        passes.other
-    } else if RX_9000.load(std::sync::atomic::Ordering::Relaxed) {
-        passes.rx_9000
-    } else {
-        passes.radeon
-    }
+    static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *PASSES.get_or_init(|| shader_passes(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
 }
 
-struct ShaderPasses {
-    other: u32,
-    radeon: u32,
-    rx_9000: u32,
-}
-
-impl ShaderPasses {
-    fn new(mask: Option<&str>, fast: Option<&str>) -> Self {
-        let other = shader_passes(mask, fast, false);
-        let radeon = shader_passes(mask, fast, true);
-        // Both masks already honor an explicit LARP_SHADER_OPT. Only a
-        // recognized AMD override should replace the family default.
-        let rx_9000 = if lighting_override(fast).is_some() { radeon } else { other };
-        Self { other, radeon, rx_9000 }
-    }
-}
-
-fn lighting_override(value: Option<&str>) -> Option<bool> {
-    match value?.trim() {
-        s if s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true") => Some(true),
-        s if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false") => Some(false),
-        _ => None,
-    }
-}
-
-/// Adapted from VGLALALA/vodka-rdna 91aa79c. Fast math can spread NaN/Inf
-/// through indirect lighting on Radeon. A valid explicit mask still wins.
-fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 {
+fn shader_passes(value: Option<&str>) -> u32 {
     let parsed = value
         .map(str::trim)
         .and_then(|v| match v.strip_prefix("0x") {
@@ -299,18 +240,13 @@ fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 
             None => v.parse().ok(),
         });
     let all = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP;
-    let default = if amd && lighting_override(amd_fast) != Some(true) {
-        all & !(FAST_FP | FAST_MUL_LEGACY)
-    } else {
-        all
-    };
-    parsed.map_or(default, |n| n & all)
+    parsed.map_or(all, |n| n & all)
 }
 
 #[cfg(test)]
 #[test]
 fn fast_legacy_mul_is_on_by_default_and_can_be_disabled() {
-    let parse_shader_opt = |value| shader_passes(value, None, false);
+    let parse_shader_opt = shader_passes;
     assert_ne!(parse_shader_opt(None) & FAST_MUL_LEGACY, 0);
     assert_ne!(parse_shader_opt(Some("invalid")) & FAST_MUL_LEGACY, 0);
     assert_eq!(parse_shader_opt(Some("0x100")), FAST_MUL_LEGACY);
@@ -497,16 +433,7 @@ pub struct UserData {
 /// Translates the vertex, pixel, compute or mesh program of a console
 /// shader container.
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
-    let first = translate_for_host(container);
-    // A host whose widest waves are 64 lanes (AMD RDNA) runs waves of 32 too: a program that
-    // does not translate for 64 lanes is translated once more with the forms for 32 lanes,
-    // the ones tested on NVIDIA. Every program that translates stays as it was.
-    if matches!(first, Err(ShaderError::Unsupported { .. })) && host_is_amd() && lower::host_runs_wave64() && !host_uses_wave32() {
-        if let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container)) {
-            return Ok(shader);
-        }
-    }
-    first
+    translate_for_host(container)
 }
 
 /// [`translate`] with the forms of the host's wave size (or those [`lower::with_forced_wave32`]
@@ -626,7 +553,7 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
     if no_live_quads() {
-        if kills_go_on_takes(kills_go_on(), lower::host_is_amd(), kills_go_on_default(), by_hash::hash(c))
+        if kills_go_on_takes(kills_go_on(), by_hash::hash(c))
             && !structure::live_quad_sources(p).is_empty()
         {
             // Every lane goes on past the kills; a program that does not translate so leaves
@@ -656,31 +583,28 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
 pub fn no_live_quads() -> bool {
     match std::env::var("LARP_NO_LIVE_QUADS").ok().as_deref().map(str::trim) {
         Some("1") => true,
-        Some("0") => false,
-        _ => lower::host_is_amd(),
+        _ => false,
     }
 }
 
-/// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
-/// translated with every lane going on past the kill, the killed ones until the export
-/// ([`lower::with_kills_going_on`]), instead of with the killed lanes leaving at the kill.
-/// `0`, `all`, `rdna-exclusions` or a list of program hashes ([`read_kills_go_on`]). Unset, it takes every such
-/// program on an AMD card but an RX 6000 one ([`kills_go_on_default`]); on another card it
-/// takes none, whatever it says ([`kills_go_on_takes`]). `0` gives the translations from
+/// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs
+/// [`no_live_quads`] takes, those translated with every lane going on
+/// past the kill, the killed ones until the export
+/// ([`lower::with_kills_going_on`]), instead of with the killed lanes
+/// leaving at the kill. `0`, `all`, or a list of program hashes
+/// ([`read_kills_go_on`]). Unset it takes no program; the AMD host
+/// default left with the host gate. `0` gives the translations from
 /// before this form: the switch to set where the form removes the device.
 ///
 /// With the killed lanes leaving at the kill, the lanes beside them lose their quad partners:
 /// the level of detail of a texture sampled past the kill is undefined there, which shows as
 /// thin stair-stepped outlines above tree canopies (larp #3027). In this form a lane that goes
-/// on keeps its partners, and as in the other form no lane reads the live bits of its quad
-/// (`isHelperLane`, quad reads) and none leaves at the kill: the two things the first form
-/// does where AMD's Windows driver removed the device (larp #353).
+/// on keeps its partners, and no lane reads the live bits of its quad
+/// (`isHelperLane`, quad reads) and none leaves at the kill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum KillsGoOn {
-    /// Not set, or not readable: every such program where [`kills_go_on_default`] holds.
+    /// Not set, or not readable: no program (the AMD default is gone with the host gate).
     ByHost,
-    /// Keep the host policy except on five reported AMD driver hangs.
-    RdnaExclusions,
     /// `0`, `off`, `none`, `false`, `no`.
     None,
     /// `1`, `on`, `all`, `true`, `yes`, also as one entry of a list (`all,<hash>`).
@@ -693,16 +617,6 @@ enum KillsGoOn {
 const KILLS_GO_ON_ALL: [&str; 5] = ["1", "on", "all", "true", "yes"];
 const KILLS_GO_ON_NONE: [&str; 5] = ["0", "off", "none", "false", "no"];
 
-// VGLALALA, vodka-rdna #63 (v1.3.3, retained in v1.4.0). Keep this
-// diagnostic opt-in until the driver and foliage comparisons are complete.
-const RDNA_DISCARD_PROGRAMS: [u64; 5] = [
-    0x35df_f737_5942_8365,
-    0x43fc_2af1_f709_20f1,
-    0x59b1_ba49_4f18_c894,
-    0xb375_6505_5f2f_7d3b,
-    0xc10e_7d95_d826_6d2a,
-];
-
 /// [`KillsGoOn`] of a `LARP_KILLS_GO_ON` value, and the entries of a list that are no program
 /// hash and no word for every program, as written (for the log, [`kills_go_on_unread`]).
 fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
@@ -710,9 +624,6 @@ fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
     let word = v.to_ascii_lowercase();
     if word.is_empty() {
         return (KillsGoOn::ByHost, Vec::new());
-    }
-    if word == "rdna-exclusions" {
-        return (KillsGoOn::RdnaExclusions, Vec::new());
     }
     if KILLS_GO_ON_NONE.contains(&word.as_str()) {
         return (KillsGoOn::None, Vec::new());
@@ -749,12 +660,10 @@ fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
 }
 
 impl KillsGoOn {
-    /// Whether the pixel program `hash` has every lane go on past its kills, where `default`
-    /// is what unset says ([`kills_go_on_default`]).
-    fn takes(&self, default: bool, hash: u64) -> bool {
+    /// Whether the pixel program `hash` has every lane go on past its kills.
+    fn takes(&self, hash: u64) -> bool {
         match self {
-            KillsGoOn::ByHost => default,
-            KillsGoOn::RdnaExclusions => default && !RDNA_DISCARD_PROGRAMS.contains(&hash),
+            KillsGoOn::ByHost => false,
             KillsGoOn::None => false,
             KillsGoOn::All => true,
             KillsGoOn::Named(named) => named.binary_search(&hash).is_ok(),
@@ -762,10 +671,9 @@ impl KillsGoOn {
     }
 
     /// What the translation cache keys: nothing when no program is taken.
-    fn key(&self, default: bool) -> Option<String> {
+    fn key(&self) -> Option<String> {
         match self {
-            KillsGoOn::ByHost => default.then(|| "all".to_owned()),
-            KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
+            KillsGoOn::ByHost => None,
             KillsGoOn::None => None,
             KillsGoOn::All => Some("all".to_owned()),
             KillsGoOn::Named(named) => {
@@ -784,36 +692,11 @@ fn kills_go_on() -> &'static KillsGoOn {
     &kills_go_on_read().0
 }
 
-/// Whether `asked` (`LARP_KILLS_GO_ON`) takes the pixel program `hash`: only on an AMD card
-/// (`host`), where unset it says `default` ([`kills_go_on_default`]). The form stands in for
-/// the first one, which that host cannot run; another host runs the first form and keeps it,
-/// whatever the switch says.
-fn kills_go_on_takes(asked: &KillsGoOn, host: bool, default: bool, hash: u64) -> bool {
-    host && asked.takes(default, hash)
-}
-
-/// Whether `LARP_KILLS_GO_ON` unset takes programs on this host ([`kills_go_on_default_for`]).
-/// The host's vendor and family are read at each call (`set_host_amd`, `set_host_rdna2`, when
-/// the host device is made), not kept.
-fn kills_go_on_default() -> bool {
-    kills_go_on_default_for(lower::host_is_amd(), lower::host_is_rdna2())
-}
-
-/// [`kills_go_on_default`] of a host by its vendor and whether it is an RX 6000 card: on for
-/// AMD cards but those. The AMD build that shipped the form (SousaTrashBin's
-/// v1.2.4-amd-full-3) left it off on RDNA 2, where it is not confirmed; there
-/// `LARP_KILLS_GO_ON=all` asks for it.
-fn kills_go_on_default_for(is_amd: bool, rdna2: bool) -> bool {
-    is_amd && !rdna2
-}
-
-/// Whether the PCI device id `device` of an AMD (`0x1002`) adapter is an RDNA 2 card (RX 6000,
-/// discrete), by the ranges Linux's `amdgpu` lists for its chips: Navi 21 (`0x73A0`-`0x73BF`),
-/// Navi 22 (`0x73C0`-`0x73DF`), Navi 23 (`0x73E0`-`0x73FF`) and Navi 24 (`0x7420`-`0x743F`).
-/// The RX 7600M XT (`0x73F0`, Navi 33) is an RDNA 3 exception inside the Navi 23 range.
-/// The RDNA 2 graphics of APUs (Van Gogh, Rembrandt, Raphael, Mendocino) are not counted.
-pub fn rdna2_device(device: u32) -> bool {
-    device != 0x73F0 && matches!(device, 0x73A0..=0x73FF | 0x7420..=0x743F)
+/// Whether `asked` (`LARP_KILLS_GO_ON`) takes the pixel program `hash`. The
+/// form stands in for the first one; unset or not readable takes no
+/// program.
+fn kills_go_on_takes(asked: &KillsGoOn, hash: u64) -> bool {
+    asked.takes(hash)
 }
 
 /// The entries of `LARP_KILLS_GO_ON` that were not read (no program hash, no word for every
@@ -822,30 +705,15 @@ pub fn kills_go_on_unread() -> &'static [String] {
     &kills_go_on_read().1
 }
 
-/// `LARP_KILLS_GO_ON` as it comes out on this host, for the translation cache's key and the
-/// log: `all` (an AMD card's default included), a list of hashes, or nothing where it changes
-/// no translation ([`kills_go_on_key_of`]), so the keys of the hosts and runs it changes
-/// nothing for stay as they were.
+/// `LARP_KILLS_GO_ON` as it comes out on this host, for the translation
+/// cache's key and the log: `all`, a list of hashes, or nothing where it
+/// changes no translation, so the keys of the runs it changes nothing for
+/// stay as they were.
 pub fn kills_go_on_key() -> Option<String> {
-    kills_go_on_key_of(no_live_quads(), kills_go_on(), lower::host_is_amd(), kills_go_on_default())
-}
-
-/// [`kills_go_on_key`] of the switches as read (`no_live`: [`no_live_quads`], `asked`:
-/// `LARP_KILLS_GO_ON`) on a host (`host`: an AMD card; `default`: [`kills_go_on_default`]).
-/// The form is for programs [`no_live_quads`] takes ([`translate_built`]), so the key has
-/// nothing of the switch where it takes none of them: with `0`, on another card
-/// ([`kills_go_on_elsewhere`]), with `LARP_NO_LIVE_QUADS` off, and unset on an RX 6000 card.
-fn kills_go_on_key_of(no_live: bool, asked: &KillsGoOn, host: bool, default: bool) -> Option<String> {
-    if !host || !no_live {
+    if !no_live_quads() {
         return None;
     }
-    asked.key(default)
-}
-
-/// `LARP_KILLS_GO_ON` as set on a host that does not take it (no AMD card): for the log, so
-/// that a switch that changes nothing there says so.
-pub fn kills_go_on_elsewhere() -> Option<String> {
-    (!lower::host_is_amd()).then(|| kills_go_on().key(false)).flatten()
+    kills_go_on().key()
 }
 
 thread_local! {
@@ -1910,158 +1778,56 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
 
 #[cfg(test)]
 mod kills_go_on_tests {
-    use super::{KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, read_kills_go_on};
+    use super::{KillsGoOn, kills_go_on_takes, read_kills_go_on};
 
     const A: u64 = 0xc10e_7d95_d826_6d2a;
     const B: u64 = 0x43fc_2af1_f709_20f1;
 
+    /// Unset (the AMD default is gone with the host gate) and `0` take no
+    /// program and are in no key. A list takes the programs it names.
     #[test]
-    fn rdna_exclusions_only_change_the_five_programs_on_an_enabled_amd_host() {
-        let (policy, unread) = read_kills_go_on(Some(" RDNA-exclusions "));
-        assert!(unread.is_empty());
-        assert_eq!(policy, KillsGoOn::RdnaExclusions);
-        for hash in super::RDNA_DISCARD_PROGRAMS {
-            assert!(kills_go_on_takes(&KillsGoOn::ByHost, true, true, hash));
-            assert!(!kills_go_on_takes(&policy, true, true, hash));
-            assert!(kills_go_on_takes(&KillsGoOn::All, true, true, hash));
-            assert!(kills_go_on_takes(&KillsGoOn::Named(vec![hash]), true, true, hash));
-        }
-        let other = A + 1;
-        assert!(kills_go_on_takes(&policy, true, true, other));
-        assert!(!kills_go_on_takes(&policy, true, false, other));
-        assert!(!kills_go_on_takes(&policy, false, true, other));
-        assert_eq!(kills_go_on_key_of(true, &policy, true, true).as_deref(), Some("rdna-exclusions"));
-        assert_eq!(kills_go_on_key_of(false, &policy, true, true), None);
-        assert_eq!(kills_go_on_key_of(true, &policy, false, true), None);
-        assert_eq!(kills_go_on_key_of(true, &policy, true, false), None);
-    }
-
-    /// `LARP_KILLS_GO_ON` unset takes every program on an AMD host (but an RX 6000 one), and
-    /// the cache keys `all` there. `0` and its other words take none and are in no key, so a
-    /// run with them is translated as before the form. A list takes the programs it names.
-    #[test]
-    fn kills_go_on_is_an_amd_hosts_default_and_zero_turns_it_off() {
+    fn kills_go_on_unset_takes_nothing_and_zero_stays_off() {
         for unset in [None, Some(""), Some("  ")] {
             let (asked, unread) = read_kills_go_on(unset);
             assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
             assert!(unread.is_empty(), "{unset:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && kills_go_on_takes(&asked, true, true, B), "{unset:?}");
-            assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
+            assert!(!kills_go_on_takes(&asked, A) && !kills_go_on_takes(&asked, B), "{unset:?}");
+            assert_eq!(asked.key(), None, "{unset:?}");
         }
         for off in ["0", "off", " NONE ", "false", "no"] {
             let (asked, unread) = read_kills_go_on(Some(off));
             assert_eq!(asked, KillsGoOn::None, "{off:?}");
             assert!(unread.is_empty(), "{off:?}");
-            for (host, default) in [(false, false), (true, false), (true, true)] {
-                assert!(
-                    !kills_go_on_takes(&asked, host, default, A) && !kills_go_on_takes(&asked, host, default, B),
-                    "{off:?} host={host} default={default}"
-                );
-                assert_eq!(asked.key(default), None, "{off:?} default={default}");
-            }
+            assert!(!kills_go_on_takes(&asked, A) && !kills_go_on_takes(&asked, B), "{off:?}");
+            assert_eq!(asked.key(), None, "{off:?}");
         }
         let (asked, _) = read_kills_go_on(Some("0xC10E7D95D8266D2A"));
         assert_eq!(asked, KillsGoOn::Named(vec![A]));
-        assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, true, true, B));
+        assert!(kills_go_on_takes(&asked, A) && !kills_go_on_takes(&asked, B));
         let (asked, _) = read_kills_go_on(Some(" C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,"));
         assert_eq!(asked, KillsGoOn::Named(vec![B, A]));
+        assert_eq!(asked.key().as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
         for all in ["1", "on", "All", " YES ", "all,c10e7d95d8266d2a", "yes,0x43fc2af1f70920f1"] {
             assert_eq!(read_kills_go_on(Some(all)).0, KillsGoOn::All, "{all:?}");
-        }
-    }
-
-    /// `LARP_KILLS_GO_ON` picks among the programs `LARP_NO_LIVE_QUADS` takes. Where that takes
-    /// none (`LARP_NO_LIVE_QUADS=0`) no translation changes with it, so the cache's key has
-    /// nothing of it, unset or set: setting it there translates no shader again. Where
-    /// `LARP_NO_LIVE_QUADS` is on, the key is the switch as read.
-    #[test]
-    fn kills_go_on_is_in_no_key_where_no_live_quads_takes_no_program() {
-        let read = |value: Option<&str>| read_kills_go_on(value).0;
-        let key = |no_live: bool, value: Option<&str>, host: bool| kills_go_on_key_of(no_live, &read(value), host, host);
-        for value in [None, Some("all"), Some("0"), Some("c10e7d95d8266d2a"), Some("of")] {
-            assert_eq!(key(false, value, true), None, "{value:?}");
-        }
-        assert_eq!(key(true, None, true).as_deref(), Some("all"));
-        assert_eq!(key(true, Some("all"), true).as_deref(), Some("all"));
-        assert_eq!(key(true, Some("0"), true), None);
-        let list = key(true, Some("c10e7d95d8266d2a,0x43FC2AF1F70920F1"), true);
-        assert_eq!(list.as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
-        for value in [None, Some("all"), Some("c10e7d95d8266d2a")] {
-            assert_eq!(key(true, value, false), None, "{value:?}");
-        }
-    }
-
-    /// On an RX 6000 card (RDNA 2) the form is not confirmed: unset takes no program there and
-    /// the cache's key has nothing of it, so the translations are the ones from before the form.
-    /// Asked for there (`all`, a list), it is taken as on another AMD card.
-    #[test]
-    fn kills_go_on_is_off_on_rdna2_unless_asked_for() {
-        let read = |value: Option<&str>| read_kills_go_on(value).0;
-        assert!(kills_go_on_default_for(true, false));
-        assert!(!kills_go_on_default_for(true, true));
-        assert!(!kills_go_on_default_for(false, false) && !kills_go_on_default_for(false, true));
-        let default = kills_go_on_default_for(true, true);
-        let key = |value: Option<&str>| kills_go_on_key_of(true, &read(value), true, default);
-        for value in [None, Some(""), Some("0"), Some("of")] {
-            assert_eq!(key(value), None, "{value:?}");
-            assert!(!kills_go_on_takes(&read(value), true, default, A), "{value:?}");
-        }
-        assert_eq!(key(Some("all")).as_deref(), Some("all"));
-        assert_eq!(key(Some("1")).as_deref(), Some("all"));
-        assert_eq!(key(Some("c10e7d95d8266d2a")).as_deref(), Some("c10e7d95d8266d2a"));
-        // What the key says is what is taken.
-        for (value, takes) in [(None, false), (Some("0"), false), (Some("all"), true), (Some("c10e7d95d8266d2a"), true)] {
-            assert_eq!(kills_go_on_takes(&read(value), true, default, A), takes, "{value:?}");
-            assert_eq!(key(value).is_some(), takes, "{value:?}");
-        }
-        assert!(!kills_go_on_takes(&read(Some("c10e7d95d8266d2a")), true, default, B));
-    }
-
-    /// `LARP_KILLS_GO_ON` is for an AMD card: on another host it takes no program, unset and
-    /// `all` included, so the translations of that host are the ones it has without the form.
-    #[test]
-    fn kills_go_on_takes_programs_on_an_amd_host_only() {
-        for value in [None, Some("all"), Some("1"), Some("c10e7d95d8266d2a"), Some("all,c10e7d95d8266d2a")] {
-            let (asked, _) = read_kills_go_on(value);
-            assert!(kills_go_on_takes(&asked, true, true, A), "{value:?}");
-            for default in [false, true] {
-                assert!(
-                    !kills_go_on_takes(&asked, false, default, A) && !kills_go_on_takes(&asked, false, default, B),
-                    "{value:?}"
-                );
-            }
+            assert!(kills_go_on_takes(&read_kills_go_on(Some(all)).0, A), "{all:?}");
         }
     }
 
     /// A value of `LARP_KILLS_GO_ON` with an entry that is no hash (a mistyped `off` too) is
-    /// read as unset, so an AMD host keeps its default, and the entry is named as written for
-    /// the log: the mistake is not passed over in silence.
+    /// read as unset, and the entry is named as written for the log: the mistake is not
+    /// passed over in silence.
     #[test]
     fn kills_go_on_names_the_entries_it_did_not_read() {
         for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
             let (asked, unread) = read_kills_go_on(Some(value));
             assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
             assert_eq!(unread, [entry], "{value:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, false, true, A), "{value:?}");
+            assert!(!kills_go_on_takes(&asked, A), "{value:?}");
         }
         let (asked, unread) = read_kills_go_on(Some("all,Junk"));
         assert_eq!(asked, KillsGoOn::All);
         assert_eq!(unread, ["Junk"]);
-    }
-
-    /// RX 6000 cards by their device ids, and the cards beside them that are not.
-    #[test]
-    fn rdna2_cards_are_told_by_device_id() {
-        // RX 6950 XT, 6900 XT, 6800 (Navi 21); 6700 XT (Navi 22); 6600 XT, 6600 (Navi 23);
-        // 6500 XT, 6400 (Navi 24); the ends of the ranges.
-        for rdna2 in [0x73A5, 0x73BF, 0x73AB, 0x73DF, 0x73FF, 0x73EF, 0x743F, 0x7422, 0x73A0, 0x7420] {
-            assert!(rdna2_device(rdna2), "{rdna2:#06x}");
-        }
-        // RX 5700 XT (RDNA 1), 7900 XTX, 7800 XT, 7600 (RDNA 3), 9070 XT (RDNA 4), Raphael's
-        // graphics; the ids just outside the ranges.
-        for other in [0x731F, 0x744C, 0x747E, 0x7480, 0x73F0, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440] {
-            assert!(!rdna2_device(other), "{other:#06x}");
-        }
+        assert!(kills_go_on_takes(&asked, A));
     }
 }
 

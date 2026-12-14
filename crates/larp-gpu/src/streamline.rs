@@ -598,7 +598,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         return Err(format!("no {}", interposer.display()));
     }
     verify_signature(&interposer)?;
-    if !crate::host::on_wine() {
+    {
         use std::path::{Path, PathBuf};
         let cache = crate::dlss::registry_text(
             r"SOFTWARE\NVIDIA Corporation\Global\NGXCore",

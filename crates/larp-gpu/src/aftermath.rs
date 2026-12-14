@@ -116,10 +116,6 @@ fn folder() -> Option<&'static PathBuf> {
     FOLDER
         .get_or_init(|| {
             let folder = std::env::var_os("LARP_AFTERMATH").filter(|v| !v.is_empty())?;
-            if crate::host::on_wine() {
-                tracing::warn!("Aftermath (LARP_AFTERMATH): not under Wine; off");
-                return None;
-            }
             Some(PathBuf::from(folder))
         })
         .as_ref()

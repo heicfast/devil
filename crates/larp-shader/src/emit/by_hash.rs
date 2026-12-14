@@ -492,13 +492,19 @@ fn lowering_of(h: u64) -> Lowering {
 
 /// Whether the classifiers use R32_UINT for packed tile flags. Adapted from
 /// VGLALALA/vodka-rdna 6b35050 and iceboerg00/larp-amd 526e909. This loses
-/// tiled shadows on RTX 5060, so only AMD uses it by default.
+/// tiled shadows on RTX 5060, so it is off unless `LARP_CLASSIFIER_UINT`
+/// asks for it.
 pub fn classifier_uint() -> bool {
-    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let asked = ASKED.get_or_init(|| {
-        super::lighting_override(std::env::var("LARP_CLASSIFIER_UINT").ok().as_deref())
-    });
-    asked.unwrap_or_else(super::host_is_amd)
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| switch_on(std::env::var("LARP_CLASSIFIER_UINT").ok().as_deref()))
+}
+
+/// The words that turn a switch on; `1`, `on`, `true` and `yes` (case aside).
+fn switch_on(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim).map(|v| v.to_ascii_lowercase()).as_deref(),
+        Some("1" | "on" | "true" | "yes")
+    )
 }
 
 fn classifier_flags(hash: u64, enabled: bool) -> Option<(u8, u32)> {
@@ -507,23 +513,21 @@ fn classifier_flags(hash: u64, enabled: bool) -> Option<(u8, u32)> {
 }
 
 #[test]
-fn amd_lighting_only_types_the_three_classifier_flag_buffers() {
-    for amd in [false, true] {
-        for (value, enabled) in [
-            (None, amd),
-            (Some("invalid"), amd),
-            (Some("0"), false),
-            (Some(" off "), false),
-            (Some("FALSE"), false),
-            (Some("1"), true),
-            (Some(" On "), true),
-        ] {
-            let uint = super::lighting_override(value).unwrap_or(amd);
-            for hash in [0x9991e29feaa26e3e, 0x67353810417f6c19, 0x4e9b58cc637d9272] {
-                assert_eq!(classifier_flags(hash, uint), enabled.then_some((4, 480)));
-            }
-            assert_eq!(classifier_flags(0x9991e29feaa26e3f, uint), None);
+fn classifier_uint_only_types_the_three_classifier_flag_buffers_when_asked_for() {
+    for (value, enabled) in [
+        (None, false),
+        (Some("invalid"), false),
+        (Some("0"), false),
+        (Some(" off "), false),
+        (Some("FALSE"), false),
+        (Some("1"), true),
+        (Some(" On "), true),
+    ] {
+        let uint = switch_on(value);
+        for hash in [0x9991e29feaa26e3e, 0x67353810417f6c19, 0x4e9b58cc637d9272] {
+            assert_eq!(classifier_flags(hash, uint), enabled.then_some((4, 480)));
         }
+        assert_eq!(classifier_flags(0x9991e29feaa26e3f, uint), None);
     }
 }
 

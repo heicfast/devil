@@ -105,7 +105,6 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR\shader-replace"
   RMDir "$INSTDIR\scripts"
-  RMDir "$INSTDIR\linux"
   RMDir "$INSTDIR\licenses"
   RMDir "$INSTDIR"
 

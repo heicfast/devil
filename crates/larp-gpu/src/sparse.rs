@@ -214,14 +214,13 @@ fn tier(device: &ID3D12Device) -> i32 {
         device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut options).cast(), size_of_val(&options) as u32)
     };
     let mut tier = if asked.is_ok() { options.TiledResourcesTier.0 } else { 0 };
-    // NVIDIA's driver can exhaust GPU address mappings under vkd3d
-    // (PR #204). Leave Radeon and native Windows on their existing path.
-    let whole = std::env::var("LARP_WINE_NO_SPARSE").map_or_else(
-        |_| crate::host::on_wine() && larp_shader::emit::host_nvidia(),
-        |v| v.trim() != "0",
-    );
+    // `LARP_NO_SPARSE=1` (renamed from the old LARP_WINE_NO_SPARSE): use
+    // whole buffers instead of reserved ones where the device could.
+    let whole = std::env::var("LARP_NO_SPARSE")
+        .or_else(|_| std::env::var("LARP_WINE_NO_SPARSE").map(|v| v.trim().to_owned()))
+        .map_or(false, |v| v.trim() != "0");
     if whole && tier >= D3D12_TILED_RESOURCES_TIER_1.0 {
-        tracing::info!(tier, "LARP_WINE_NO_SPARSE: using whole buffers");
+        tracing::info!(tier, "LARP_NO_SPARSE: using whole buffers");
         TIER.store(0, Ordering::Relaxed);
         return 0;
     }

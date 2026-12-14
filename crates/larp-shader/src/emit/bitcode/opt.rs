@@ -62,8 +62,6 @@ use crate::emit::shader::{
     SLOT_TABLES, USER_DATA_SPACE,
 };
 
-mod amd_branches;
-use amd_branches::AmdBranches;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -697,32 +695,16 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        let branches = AmdBranches::for_shader(
-            crate::emit::host_is_amd(),
-            crate::emit::by_hash::current_hash(),
-        );
-        self.optimise_with_branches(passes, branches);
-    }
-
-    fn optimise_with_branches(&mut self, passes: u32, branches: AmdBranches) {
-        let mut ped_search = branches == AmdBranches::Skinning && passes & FACTS != 0;
         if passes & (MODULE & !DEAD & !WIDE) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
             for _ in 0..6 {
                 let mut changed = self.merge(passes);
-                if ped_search && self.fold_ped_search() {
-                    ped_search = false;
-                    changed = true;
-                }
                 if passes & FOLD != 0 {
                     changed |= self.simplify_select_trees();
                     changed |= self.narrow_guarded_selects();
                     changed |= self.prune();
-                    if branches == AmdBranches::Classifier {
-                        changed |= self.branch_on_plain_conditions();
-                    }
                     let reached = if passes & DEAD != 0 {
                         let effects = self.effects();
                         Some(self.drop_dead_insts(&effects))
@@ -10384,157 +10366,6 @@ mod pr3145_tests {
                 _ => None,
             })
             .collect()
-    }
-
-    // Adapted from hodenbaer's ped_searches fixture in skuza-oss/vodka#1489
-    // (44b30536e3cb58bc90af7e2ae3f7816ff3a7c020). AMD skinning issue:
-    // LeagueRaINi (larp-amd#1026) and VGLALALA (vodka#1162).
-    const PED_VELOCITY: u64 = 0xdd24_ff46_af3a_e6ee;
-
-    // The loop and the later write request identical non-uniform handles.
-    // The second store operand tags the loop (1), work (2) or wrong arm (3).
-    fn ped_searches(inverted: bool, repeat: bool, bypass: bool) -> (Module, [V; 4]) {
-        let Kit {
-            mut m,
-            b: entry,
-            reads,
-            writes,
-            ..
-        } = kit();
-        let [skip, start, header, latch, join, body, wrong, work, exit] =
-            [(); 9].map(|_| m.new_block());
-        let i32t = m.int(32);
-        let i1t = m.int(1);
-        let ty = m.func_ty(i32t, vec![i32t, i32t, i1t, i1t]);
-        m.ptr(ty);
-        let heap = m.function("dx.op.createHandleFromHeap", ty, Some(Attr::ReadNone), false);
-        let (zero, one, two, three) = (m.i32(0), m.i32(1), m.i32(2), m.i32(3));
-        let missing = m.i32(u32::MAX);
-        let count = m.call(entry, reads, vec![zero, zero]);
-        let heap_args = [m.i32(218), count, m.bool(false), m.bool(true)];
-        let predicate = if inverted { pred::NE } else { pred::EQ };
-        let branch = |c, empty, nonempty| {
-            if inverted {
-                Term::CondBr(c, nonempty, empty)
-            } else {
-                Term::CondBr(c, empty, nonempty)
-            }
-        };
-        let test = m.cmp(entry, predicate, count, zero);
-        m.terminate(entry, branch(test, skip, start));
-        if bypass {
-            let x = m.call(skip, reads, vec![one, one]);
-            let direct = m.cmp(skip, pred::EQ, x, zero);
-            m.terminate(skip, Term::CondBr(direct, body, join));
-        } else {
-            m.terminate(skip, Term::Br(join));
-        }
-        m.terminate(start, Term::Br(header));
-        let index = m.phi(header, i32t);
-        let first = m.call(header, heap, heap_args.to_vec());
-        m.call(header, writes, vec![first, one]);
-        let result = m.call(header, reads, vec![index, count]);
-        let more = m.cmp(header, pred::IULT, index, count);
-        m.terminate(header, Term::CondBr(more, latch, join));
-        let next = m.bin(latch, Bin::Add, index, one);
-        m.set_phi(index, vec![(zero, start), (next, latch)]);
-        m.terminate(latch, Term::Br(header));
-
-        let record = m.phi(join, i32t);
-        m.set_phi(record, vec![(missing, skip), (result, header)]);
-        let sentinel = m.cmp(join, predicate, missing, record);
-        m.terminate(join, branch(sentinel, exit, body));
-        let again = if repeat {
-            test
-        } else {
-            m.cmp(body, predicate, count, three)
-        };
-        m.terminate(body, branch(again, wrong, work));
-        m.call(wrong, writes, vec![count, three]);
-        m.terminate(wrong, Term::Br(exit));
-        let second = m.call(work, heap, heap_args.to_vec());
-        m.call(work, writes, vec![second, two]);
-        m.terminate(work, Term::Br(exit));
-        m.terminate(exit, Term::Ret);
-        (m, heap_args)
-    }
-
-    // Inspect reachable uses after optimisation, independent of block numbering
-    // or join placement. Keep duplicate tags visible.
-    fn ped_writes(m: &Module) -> Vec<(u64, V)> {
-        let mut writes: Vec<_> = m
-            .dominator_tree()
-            .order
-            .into_iter()
-            .flat_map(|b| stores(m, b))
-            .map(|args| {
-                let Some((32, tag)) = m.int_k(args[1]) else {
-                    panic!("expected an i32 store tag, got {args:?}");
-                };
-                (tag, args[0])
-            })
-            .collect();
-        writes.sort_unstable_by_key(|&(tag, _)| tag);
-        writes
-    }
-
-    fn check_ped_searches(passes: u32, inverted: bool) {
-        let (mut m, heap_args) = ped_searches(inverted, true, false);
-        m.optimise_with_branches(passes, AmdBranches::for_shader(true, PED_VELOCITY));
-        let writes = ped_writes(&m);
-        let [(1, first), (2, second)] = writes[..] else {
-            panic!("expected only the loop and work stores [1, 2], got {writes:?}");
-        };
-        for handle in [first, second] {
-            assert_eq!(
-                m.call_args(handle, "dx.op.createHandleFromHeap"),
-                Some(heap_args.as_slice()),
-                "each store must use a non-uniform heap handle indexed by count"
-            );
-        }
-        assert_ne!(first, second, "the loop supplied the later store's handle");
-        m.write();
-    }
-
-    #[test]
-    fn ped_searches_fold_facts_eq() {
-        check_ped_searches(FOLD | FACTS, false);
-    }
-
-    #[test]
-    fn ped_searches_fold_facts_ne() {
-        check_ped_searches(FOLD | FACTS, true);
-    }
-
-    #[test]
-    fn ped_searches_all_eq() {
-        check_ped_searches(ALL, false);
-    }
-
-    #[test]
-    fn ped_searches_all_ne() {
-        check_ped_searches(ALL, true);
-    }
-
-    #[test]
-    fn ped_searches_keep_both_successors_without_the_gate_or_proof() {
-        for (passes, amd, hash, repeat, bypass) in [
-            (ALL, false, PED_VELOCITY, true, false),
-            (ALL, true, PED_VELOCITY ^ 1, true, false),
-            (ALL, true, 0, true, false),
-            (ALL & !FACTS, true, PED_VELOCITY, true, false),
-            (ALL, true, PED_VELOCITY, false, false),
-            (ALL, true, PED_VELOCITY, true, true),
-        ] {
-            let (mut m, _) = ped_searches(false, repeat, bypass);
-            m.optimise_with_branches(passes, AmdBranches::for_shader(amd, hash));
-            let writes = ped_writes(&m);
-            assert!(
-                matches!(writes[..], [(1, _), (2, _), (3, _)]),
-                "passes={passes:#x} amd={amd} hash={hash:#x} repeat={repeat} bypass={bypass}: {writes:?}"
-            );
-            m.write();
-        }
     }
 
     #[test]

@@ -174,15 +174,6 @@ struct File {
 // system memory on Blackwell with the 616-620 Windows drivers (#552, #576).
 const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute");
 
-// iws322112 via lucasreis1 (vodka-rdna #51) and m0rsec (VODKA #1192,
-// RX 7900 GRE on RADV). The portable CS_FormulaOperation uses the
-// null slot and shared constant-buffer view from view_heap_layout.hlsli.
-const FACE_RIG: ReplacementKey = (ReplacementHash(0x0aa7_9340_9479_4dbf), "compute");
-
-fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u32) -> bool {
-    amd && wine && wave == 64 && null == 999_999 && heap_view == 606_783
-}
-
 // #939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
 // for the known structured -O3 build (DXC 1.8.2502.11, cs_6_6, -Qstrip_reflect).
 // load() validates the container and recalculates this digest. Older packs,
@@ -196,8 +187,8 @@ fn structured_shadow(bytes: &[u8]) -> bool {
 }
 
 /// Called with the selected DXGI adapter, before preparation or gameplay workers start.
-pub(crate) fn needs_shadow_od(vendor: u32, wine: bool, name: &str, umd: impl FnOnce() -> Option<u64>) -> bool {
-    if vendor != 0x10de || wine {
+pub(crate) fn needs_shadow_od(vendor: u32, name: &str, umd: impl FnOnce() -> Option<u64>) -> bool {
+    if vendor != 0x10de {
         return false;
     }
     let name = name.to_ascii_uppercase();
@@ -294,15 +285,6 @@ impl Replacements {
     /// must agree. A missing or refused sidecar never falls back to -O3.
     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
         let base = self.files.get(&key)?;
-        if key == FACE_RIG && !face_rig_supported(
-            larp_shader::emit::host_is_amd(),
-            crate::host::on_wine(),
-            larp_shader::emit::host_max_wave(),
-            larp_shader::emit::view_heap_limit(),
-            larp_shader::emit::heap_view_slot(),
-        ) {
-            return None;
-        }
         if !self.needs_sidecar(key, use_od) {
             return Some(base);
         }
@@ -1059,17 +1041,16 @@ mod tests {
         let name = "NVIDIA GeForce RTX 5070 Ti";
         let umd = |revision: u64| (32u64 << 48) | (16u64 << 16) | revision;
         for (revision, expected) in [(1599, false), (1600, true), (1692, true), (2099, true), (2100, false)] {
-            assert_eq!(needs_shadow_od(0x10de, false, name, || Some(umd(revision))), expected);
+            assert_eq!(needs_shadow_od(0x10de, name, || Some(umd(revision))), expected);
         }
-        assert!(!needs_shadow_od(0x10de, false, name, || None));
-        assert!(!needs_shadow_od(0x10de, false, name, || Some((15 << 16) | 9144)));
-        assert!(!needs_shadow_od(0x10de, true, name, || panic!("Wine")));
-        assert!(!needs_shadow_od(0x1002, false, name, || panic!("AMD")));
+        assert!(!needs_shadow_od(0x10de, name, || None));
+        assert!(!needs_shadow_od(0x10de, name, || Some((15 << 16) | 9144)));
+        assert!(!needs_shadow_od(0x1002, name, || panic!("AMD")));
         for other in ["RTX 4090", "Quadro RTX 5000", "RTX 5000 Ada Generation", "RTX 500", "RTX 50000"] {
-            assert!(!needs_shadow_od(0x10de, false, other, || panic!("{other}")));
+            assert!(!needs_shadow_od(0x10de, other, || panic!("{other}")));
         }
         for model in ["RTX 5060 Ti", "RTX 5070TI", "RTX 5090 Laptop GPU", "RTX PRO 6000 Blackwell"] {
-            assert!(needs_shadow_od(0x10de, false, model, || Some(umd(1692))));
+            assert!(needs_shadow_od(0x10de, model, || Some(umd(1692))));
         }
     }
 
@@ -1111,7 +1092,7 @@ mod tests {
         let replacements = super::read(&dir).expect("read packaged shader replacements");
         let selected = |revision| {
             let umd = (32u64 << 48) | (16u64 << 16) | revision;
-            needs_shadow_od(0x10de, false, "NVIDIA GeForce RTX 5060 Ti", || Some(umd))
+            needs_shadow_od(0x10de, "NVIDIA GeForce RTX 5060 Ti", || Some(umd))
         };
         let name = "191ecaed66eea3b1.compute.dxil";
         let guarded = replacements.active(SHADOW, selected(1692));

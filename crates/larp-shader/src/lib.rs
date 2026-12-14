@@ -75,7 +75,6 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/bitcode.rs"),
         include_str!("emit/bitcode/loops.rs"),
         include_str!("emit/bitcode/opt.rs"),
-        include_str!("emit/bitcode/opt/amd_branches.rs"),
         // A single-wave compute group with a divergent loop barrier can need
         // lane pairs even without an entry in the rules by hash.
         include_str!("emit/bitcode/pairs.rs"),
@@ -123,14 +122,10 @@ pub fn sources() -> &'static [&'static str] {
 /// rows) are not among them: the translator reads none of them, `larp-gpu`'s
 /// `shader_cache` takes them from the settings and keys only the programs they change
 /// ([`emit::with_postfx_strips`]). Both caches include the effective
-/// [`emit::shader_opt`] mask directly, so `LARP_AMD_FAST_FP` changes their
-/// keys only through that mask.
+/// [`emit::shader_opt`] mask directly.
 pub const SWITCHES: &[&str] = &[
-    "LARP_BVH_FENCES",
     "LARP_CLASSIFIER_UINT",
-    "LARP_COHERENT_VIEWS",
     "LARP_F16_NATIVE",
-    "LARP_HEAP_FIRST_LANE",
     "LARP_HEAP_NONUNIFORM",
     "LARP_INTERP_HIGH_HALF",
     "LARP_LOOP_REPORT",
@@ -140,7 +135,6 @@ pub const SWITCHES: &[&str] = &[
     "LARP_MESH_EDGE_FLAGS",
     "LARP_MESH_EXACT",
     "LARP_NO_LIVE_QUADS",
-    "LARP_PLAIN_INTS",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
 ];

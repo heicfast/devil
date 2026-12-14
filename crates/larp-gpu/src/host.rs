@@ -351,14 +351,12 @@ fn keep_copy(number: u64, (lease, list): Small) {
 /// Copy-queue work still needs a fence signal ([`Host::signal_copies`]).
 static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// Adapted from VGLALALA/vodka-rdna b6572d08, via iceboerg00/larp-amd
-// be97eb5 (GPL-3.0). Keep the extra ordering opt-in on other adapters.
-fn new_tiles_after_copies(amd: bool, setting: Option<&str>) -> bool {
-    match setting.map(str::trim) {
-        Some("0") => false,
-        Some("1") => true,
-        _ => amd,
-    }
+/// Whether new tile mappings are ordered behind outstanding copies. The
+/// ordering is opt-in through `LARP_TILES_AFTER_COPIES=1`; adapters other
+/// than the AMD ones it was needed on have measured fine without it
+/// (larpcity/larp#5693).
+fn new_tiles_after_copies(setting: Option<&str>) -> bool {
+    matches!(setting.map(str::trim), Some("1"))
 }
 
 #[cfg(test)]
@@ -366,19 +364,16 @@ mod tile_copy_tests {
     use super::new_tiles_after_copies;
 
     #[test]
-    fn new_mappings_default_to_copy_ordering_only_on_amd() {
+    fn new_mappings_order_only_when_explicitly_enabled() {
         for setting in [None, Some(""), Some("unknown")] {
-            assert!(new_tiles_after_copies(true, setting));
-            assert!(!new_tiles_after_copies(false, setting));
+            assert!(!new_tiles_after_copies(setting));
         }
     }
 
     #[test]
     fn new_mappings_allow_explicit_copy_ordering_overrides() {
-        for amd in [false, true] {
-            assert!(!new_tiles_after_copies(amd, Some(" 0 ")));
-            assert!(new_tiles_after_copies(amd, Some(" 1 ")));
-        }
+        assert!(!new_tiles_after_copies(Some(" 0 ")));
+        assert!(new_tiles_after_copies(Some(" 1 ")));
     }
 }
 
@@ -1849,17 +1844,15 @@ enum HostUse {
 }
 
 impl HostUse {
-    fn needs_streamline(self, xess_fg: bool) -> bool {
-        self == Self::Gameplay && !xess_fg
+    fn needs_streamline(self) -> bool {
+        self == Self::Gameplay
     }
 }
 
 #[test]
-fn only_gameplay_without_xess_fg_loads_streamline() {
-    assert!(HostUse::Gameplay.needs_streamline(false));
-    assert!(!HostUse::Gameplay.needs_streamline(true));
-    assert!(!HostUse::ShaderPreparation.needs_streamline(false));
-    assert!(!HostUse::ShaderPreparation.needs_streamline(true));
+fn only_gameplay_loads_streamline() {
+    assert!(HostUse::Gameplay.needs_streamline());
+    assert!(!HostUse::ShaderPreparation.needs_streamline());
 }
 
 /// Offline commands own their process. Select the same device before probing
@@ -2106,74 +2099,6 @@ fn checked_device(
     }
 }
 
-// Bypass the process-wide host and its high-performance adapter preference.
-// Check the vendor before checked_device can run any vendor-specific setup.
-#[cfg(all(test, windows))]
-pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
-    // SAFETY: DXGI owns the enumerated adapters. Each feature query writes
-    // the matching structure, for node zero on the selected device.
-    unsafe {
-        let factory = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))?;
-        for index in 0.. {
-            let adapter = match factory.EnumAdapters1(index) {
-                Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
-                result => result?,
-            };
-            let desc = adapter.GetDesc1()?;
-            if desc.VendorId != 0x1002
-                || !hardware_adapter(&desc)
-                || desc.Flags & DXGI_ADAPTER_FLAG_REMOTE.0 as u32 != 0
-            {
-                continue;
-            }
-            let name = String::from_utf16_lossy(&desc.Description);
-            eprintln!(
-                "DXGI[{index}] {} {:#06x}:{:#06x}, dedicated {} MiB, shared {} MiB, {:?}",
-                name.trim_end_matches('\0'),
-                desc.VendorId,
-                desc.DeviceId,
-                desc.DedicatedVideoMemory >> 20,
-                desc.SharedSystemMemory >> 20,
-                desc.AdapterLuid
-            );
-            let (device, integrated) =
-                checked_device(&adapter, desc.VendorId, HostUse::ShaderPreparation).map_err(|e| e.error)?;
-            assert_eq!(device.GetAdapterLuid(), desc.AdapterLuid);
-            let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
-            let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
-            let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
-            device.CheckFeatureSupport(
-                D3D12_FEATURE_ARCHITECTURE1,
-                (&raw mut arch).cast(),
-                size_of_val(&arch) as u32,
-            )?;
-            device.CheckFeatureSupport(
-                D3D12_FEATURE_D3D12_OPTIONS5,
-                (&raw mut rt).cast(),
-                size_of_val(&rt) as u32,
-            )?;
-            device.CheckFeatureSupport(
-                D3D12_FEATURE_D3D12_OPTIONS7,
-                (&raw mut mesh).cast(),
-                size_of_val(&mesh) as u32,
-            )?;
-            assert_eq!(integrated, arch.UMA.as_bool());
-            eprintln!(
-                "Passed FL 12.0, SM 6.6, enhanced barriers, Device10 and CommandList7 checks; \
-                 UMA={integrated}, cache-coherent UMA={}, DXR tier={}.{}, mesh shaders={}",
-                arch.CacheCoherentUMA.as_bool(),
-                rt.RaytracingTier.0 / 10,
-                rt.RaytracingTier.0 % 10,
-                mesh.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED
-            );
-            return Ok(device);
-        }
-    }
-    Err(windows::core::Error::new(
-        DXGI_ERROR_NOT_FOUND,
-        "no local AMD hardware adapter",
-    ))
-}
 
 #[test]
 #[ignore = "requires a D3D12 device with WriteBufferImmediate"]
@@ -2288,21 +2213,13 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         let nvidia = desc.VendorId == 0x10de;
-        let amd = desc.VendorId == 0x1002;
-        let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
         // Set these before any worker, heap probe, or translation cache key
-        // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
-        // always reports AMD and is not the host's adapter.
+        // is made. The console DXGI shim always reports AMD and is not the
+        // host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
-        larp_shader::emit::set_host_amd(amd);
-        larp_shader::emit::set_host_rdna2(rdna2);
-        let rx_9000 = larp_shader::emit::set_host_rx_9000(desc.VendorId, desc.DeviceId);
-        if amd {
-            crate::pipeline::set_glass_safe_device(desc.DeviceId);
-        }
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
-        let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, on_wine(), name, || {
+        let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, name, || {
             selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64)
         });
         tracing::info!(
@@ -2310,11 +2227,10 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             vendor = format_args!("{:#06x}", desc.VendorId),
             device = format_args!("{:#06x}", desc.DeviceId),
             vram_mib = desc.DedicatedVideoMemory >> 20,
-            rdna2,
             "host device: selected hardware adapter"
         );
         if nvidia {
-            if usage.needs_streamline(crate::xefg::on()) {
+            if usage.needs_streamline() {
                 crate::streamline::init(&device);
             }
             #[cfg(feature = "aftermath")]
@@ -2362,26 +2278,6 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             tracing::info!(
                 bits = larp_shader::emit::host_float_bits(),
                 "NVIDIA float forms enabled (LARP_HOST_FLOAT: FMax/FMin, med3 clamp, legacy_mul)"
-            );
-        }
-        if amd {
-            tracing::info!(
-                rdna2,
-                rx_9000,
-                bvh_fences = larp_shader::emit::bvh_fences_enabled(),
-                heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
-                coherent_views = larp_shader::emit::coherent_views_enabled(),
-                no_live_quads = larp_shader::emit::no_live_quads(),
-                kills_go_on = larp_shader::emit::kills_go_on_key().as_deref().unwrap_or("off"),
-                shader_opt = larp_shader::emit::shader_opt(),
-                classifier_uint = larp_shader::emit::classifier_uint(),
-                "host device: AMD card, its workarounds are on"
-            );
-        }
-        if let Some(programs) = larp_shader::emit::kills_go_on_elsewhere() {
-            tracing::warn!(
-                programs,
-                "LARP_KILLS_GO_ON: not applied: it is for AMD cards, and this host is not one"
             );
         }
         let unread = larp_shader::emit::kills_go_on_unread();
@@ -6859,7 +6755,6 @@ fn boost_mmcss_games() -> MmcssGuard {
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     };
     if use_mmcss
-        && !on_wine()
         && let Some(fns) = avrt_fns()
     {
         let mut task_index = 0u32;
@@ -10621,7 +10516,7 @@ impl Host {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
             let setting = std::env::var("LARP_TILES_AFTER_COPIES").ok();
-            new_tiles_after_copies(self.is_amd(), setting.as_deref())
+            new_tiles_after_copies(setting.as_deref())
         })
     }
 
@@ -14753,24 +14648,7 @@ pub(crate) fn on_wine() -> bool {
 pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    // Under Wine, writes into our own process (`NtWriteVirtualMemory`,
-    // `WriteProcessMemory`) are wineserver requests, thousands a second
-    // in gameplay behind one busy server thread; a read of our own process
-    // is copied in place, and checks that its destination is writable
-    // first. So there the write is a read from the host copy into the
-    // title page.
-    let wine = on_wine();
-    let write = |at: usize, n: usize| {
-        let from = src.wrapping_add(at - dst as usize);
-        let mut done = 0;
-        if wine {
-            // SAFETY: the source is our mapped host copy; Wine checks the
-            // destination before it copies.
-            return unsafe {
-                ReadProcessMemory(GetCurrentProcess(), from.cast(), at as _, n, &mut done) != 0
-            };
-        }
-        // Elsewhere with the kernel's own call (`NtWriteVirtualMemory`) and
+    // The kernel's own call (`NtWriteVirtualMemory`) and
         // not `WriteProcessMemory`, which first asks what the pages are (as
         // `VirtualQuery` does: about 2 ms a call in the title's big pools,
         // see [`copy_mapped`]): putting back what shaders wrote cost
@@ -14963,7 +14841,7 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 const BUFFERS: u32 = 2;
 
 fn buffers() -> u32 {
-    if !crate::xefg::on() && crate::streamline::active() {
+    if crate::streamline::active() {
         crate::streamline::buffers()
     } else {
         BUFFERS
@@ -15814,9 +15692,8 @@ impl Host {
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
-        let xefg = crate::xefg::presents();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
+        let dlssfg_presented = crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             p.meter.frame(p.hwnd);
@@ -15867,7 +15744,7 @@ impl Host {
             // scene before `planes::record` and `overlay::record` composite the
             // HUD/UI unwarped on top.
             let sl_warped = crate::dlssfg::take_streamline_warped();
-            let direct_warped = if sl_warped.is_none() && !xefg && crate::framewarp::active() {
+            let direct_warped = if sl_warped.is_none() && crate::framewarp::active() {
                 crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
                     let mut work = crate::framewarp::WarpWork::default();
                     let target = crate::framewarp::record_warp(
@@ -15898,11 +15775,6 @@ impl Host {
             list.CopyResource(&back, copy_src);
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
-            }
-            if xefg {
-                if let Some(inputs) = crate::xefg::tag(list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
-                    copy.hold(Box::new(inputs));
-                }
             }
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -15965,16 +15837,10 @@ impl Host {
             {
                 let _zone = larp_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
-                if xefg {
-                    crate::xefg::before_present();
-                }
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
-                if xefg {
-                    crate::xefg::after_present();
-                }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }
@@ -16007,12 +15873,9 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-            // Intel's XeSS frame generation swap chain when requested (`LARP_XESS_FG=2..4`);
-            // otherwise Streamline's factory proxy, else our plain swap chain.
-            if !crate::xefg::on() {
-                if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
-                    factory = proxy;
-                }
+            // Streamline's factory proxy, else our plain swap chain.
+            if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
+                factory = proxy;
             }
             // Presents that the screen's refresh does not hold, where the
             // system has them ([`TEARING`]).
@@ -16063,15 +15926,9 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            let swap_chain = if let Some(intel) =
-                crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
-            {
-                intel
-            } else {
-                factory
-                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                    .cast::<IDXGISwapChain3>()?
-            };
+            let swap_chain = factory
+                .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                .cast::<IDXGISwapChain3>()?;
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -16400,13 +16257,6 @@ impl Host {
             self.log_video_memory("right after that change");
         }
         Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
-    }
-
-    /// Whether the host adapter is an AMD one (VendorId 0x1002): the alias
-    /// pool's tiled copies are measured on other cards so far
-    /// (larpcity/larp#5693).
-    pub(crate) fn is_amd(&self) -> bool {
-        larp_shader::emit::host_is_amd()
     }
 
     /// The host adapter's dedicated video memory in bytes (its physical
@@ -17588,11 +17438,10 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
                 .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
         };
         let composed = env_on("LARP_BORDERLESS_COMPOSED");
-        let wine = on_wine();
         let short = Borderless {
             exact: env_on("LARP_BORDERLESS_EXACT"),
             composed,
-            wine,
+            wine: false,
         }
         .stays_short();
         let m = monitor.rcMonitor;

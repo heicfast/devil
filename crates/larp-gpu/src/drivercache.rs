@@ -45,8 +45,8 @@ impl Schedule {
         })
     }
 
-    fn adaptive(self, nvidia: bool, wine: bool) -> bool {
-        nvidia && !wine && matches!(self, Self::Automatic | Self::Pressure)
+    fn adaptive(self, nvidia: bool) -> bool {
+        nvidia && matches!(self, Self::Automatic | Self::Pressure)
     }
 
     fn keep_waiting(self, look: u32, accelerated: bool) -> bool {
@@ -97,7 +97,7 @@ pub(crate) fn start() {
         let Some(schedule) = Schedule::parse(value.as_deref()) else {
             return;
         };
-        let adaptive = schedule.adaptive(larp_shader::emit::host_nvidia(), crate::host::on_wine());
+        let adaptive = schedule.adaptive(larp_shader::emit::host_nvidia());
         PRESSURE_CHECK.store(adaptive, Ordering::Relaxed);
         if let Err(error) = std::thread::Builder::new()
             .name("larp-driver-cache".into())
@@ -273,9 +273,6 @@ fn allocation_info(at: usize) -> Option<WIN32_MEMORY_REGION_INFORMATION> {
     type Query = unsafe extern "system" fn(*mut c_void, *const c_void, i32, *mut c_void, usize, *mut usize) -> i32;
     static API: std::sync::OnceLock<Option<Query>> = std::sync::OnceLock::new();
     let query = API.get_or_init(|| {
-        if crate::host::on_wine() {
-            return None;
-        }
         // SAFETY: the memory API set resolves to an already loaded system
         // module. The signature matches QueryVirtualMemoryInformation.
         unsafe {
@@ -532,13 +529,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn early_check_preserves_explicit_schedules_and_non_native_paths() {
+    fn early_check_preserves_explicit_schedules() {
         assert_eq!(Schedule::parse(None), Some(Schedule::Automatic));
         assert_eq!(Schedule::parse(Some(" 1 ")), Some(Schedule::Automatic));
         for schedule in [Schedule::Automatic, Schedule::Pressure] {
-            assert!(schedule.adaptive(true, false));
-            assert!(!schedule.adaptive(false, false));
-            assert!(!schedule.adaptive(true, true));
+            assert!(schedule.adaptive(true));
+            assert!(!schedule.adaptive(false));
         }
         assert!(!Schedule::Automatic.keep_waiting(1, false));
         for (value, secs) in [("report", 60), ("60", 60), ("8", 8), ("2", 2)] {
@@ -680,7 +676,7 @@ mod tests {
             !module.is_null()
                 && GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast()).is_some()
         };
-        if supported && !crate::host::on_wine() {
+        if supported {
             assert!(info.is_some(), "native query rejected the test file mapping");
         }
         if let Some(info) = info {

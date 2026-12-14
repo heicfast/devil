@@ -349,9 +349,6 @@ pub fn ensure() -> Outcome {
     if cfg!(test) {
         return Outcome::NotHere("driver profile changes disabled in GPU tests".to_owned());
     }
-    if crate::host::on_wine() {
-        return Outcome::NotHere("under Wine, whose driver has no settings database".to_owned());
-    }
     let api = match load() {
         Ok(api) => api,
         Err(why) => return Outcome::NotHere(why),

@@ -1446,32 +1446,28 @@ fn in_structure_memory(at: u64) -> bool {
     b.by_gpu.range(..=at).next_back().is_some_and(|(&gpu, block)| at - gpu < block.width)
 }
 
-/// Radeon can hang while tracing a top level that is still waiting
-/// for its first build (vodka-rdna 48c2cb4, SousaTrashBin 747eec1).
-/// Other adapters retain the existing empty-TLAS fallback by default.
+/// Drop a dispatch of a top level still waiting for its first build
+/// (`LARP_DROP_UNBUILT_RT`, default off: the empty-TLAS fallback runs).
 fn drop_unbuilt() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| drop_unbuilt_for(
-        larp_shader::emit::host_is_amd(),
         std::env::var("LARP_DROP_UNBUILT_RT").ok().as_deref(),
     ))
 }
 
-fn drop_unbuilt_for(amd: bool, asked: Option<&str>) -> bool {
+fn drop_unbuilt_for(asked: Option<&str>) -> bool {
     match asked.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("1" | "on" | "true") => true,
-        Some("0" | "off" | "false") => false,
-        _ => amd,
+        _ => false,
     }
 }
 
 #[test]
-fn unbuilt_rt_guard_defaults_to_radeon_only() {
-    assert!(drop_unbuilt_for(true, None));
-    assert!(!drop_unbuilt_for(false, None));
-    assert!(!drop_unbuilt_for(true, Some(" OFF ")));
-    assert!(drop_unbuilt_for(false, Some("1")));
-    assert!(!drop_unbuilt_for(false, Some("invalid")));
+fn unbuilt_rt_guard_is_opt_in() {
+    assert!(!drop_unbuilt_for(None));
+    assert!(!drop_unbuilt_for(Some(" OFF ")));
+    assert!(drop_unbuilt_for(Some("1")));
+    assert!(!drop_unbuilt_for(Some("invalid")));
 }
 
 /// A dispatch of the program `hash` dropped by [`drop_unbuilt`]'s rule: said once per program.
@@ -2362,7 +2358,6 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     // the call begins.
     let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
     let ordered_scratches = ordered_scratch_addresses(&scratches);
-    let amd = larp_shader::emit::host_is_amd();
     let mut jobs = Vec::new();
     for i in 0..count {
         let d = descs as u64 + i * 80;
@@ -2382,7 +2377,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             let standing = if job.flags & PERFORM_UPDATE != 0 {
                 let m = map_read();
                 m.as_ref().and_then(|m| m.get(&dest)).and_then(|s| {
-                    let flags = resolved_build_flags(job.flags, Some(s.update_source()), job.top, job.geom_sig, amd);
+                    let flags = resolved_build_flags(job.flags, Some(s.update_source()), job.top, job.geom_sig);
                     (flags & PERFORM_UPDATE != 0).then_some(s.size)
                 })
             } else {
@@ -3064,29 +3059,24 @@ fn fast_trace_flags(top: bool, flags: u32) -> u32 {
     }
 }
 
-/// Adapted from iceboerg00/larp-amd 5414ec2 via VGLALALA/vodka-rdna 6b35050
-/// and VGLALALA's VODKA #1160.
-/// DXR forbids adding compaction to a source built without it. Dropping
-/// it on Radeon can lose compacted copies, so rebuild on either mismatch
-/// with the flags already sized in `size_job`.
+/// DXR forbids adding compaction to a source built without it. NVIDIA can
+/// hang (Xid 109 / CardWait) on the flag or its compacted-size query
+/// during an update, so compaction is stripped from updates (and an
+/// incompatible source promotes the refit to a full build with the flags
+/// already sized in `size_job`).
 fn resolved_build_flags(
     flags: u32,
     existing: Option<(bool, bool, u32, u64)>,
     top: bool,
     geom_sig: u64,
-    amd: bool,
 ) -> u32 {
     if flags & PERFORM_UPDATE == 0 {
         return flags;
     }
-    if !existing.is_some_and(|s| {
-        update_compatible(s, top, flags, geom_sig) && (!amd || (s.2 ^ flags) & ALLOW_COMPACTION == 0)
-    }) {
+    if !existing.is_some_and(|s| update_compatible(s, top, flags, geom_sig)) {
         return flags & !PERFORM_UPDATE;
     }
-    // Preserve the old policy elsewhere. NVIDIA can hang (Xid 109 /
-    // CardWait) on the flag or its compacted-size query during an update.
-    if amd { flags } else { flags & !ALLOW_COMPACTION }
+    flags & !ALLOW_COMPACTION
 }
 
 /// An update inherits eligibility for a later COMPACT copy (#66), even if
@@ -3121,19 +3111,19 @@ mod compaction_tests {
         let (compact, full) = (39_168, 62_848);
         let flags = 0x05 | ALLOW_COMPACTION;
         for top in [false, true] {
-            let resolve = |source, amd| resolved_build_flags(flags | PERFORM_UPDATE, source, top, 123, amd);
+            let resolve = |source| resolved_build_flags(flags | PERFORM_UPDATE, source, top, 123);
             let matching = Some((top, true, flags, 123));
             let mismatch = Some((top, true, flags & !ALLOW_COMPACTION, 123));
             // A matching update still fits the compacted range. NVIDIA's
             // existing compaction workaround also keeps the refit in place.
-            for refit in [resolve(matching, true), resolve(mismatch, false)] {
+            for refit in [resolve(matching), resolve(mismatch)] {
                 assert_eq!(build_write_size(refit, full, Some(compact), compact), Some(compact));
                 assert_eq!(build_write_size(refit, full, Some(compact + 1), compact), None);
                 assert_eq!(build_write_size(refit, full, None, compact), None);
             }
             // An incompatible or lost source forces a full build. Only a
             // BLAS can move to a slab, and only before placement is fixed.
-            for rebuild in [resolve(mismatch, true), resolve(None, true)] {
+            for rebuild in [resolve(mismatch), resolve(None)] {
                 let size = build_write_size(rebuild, full, Some(compact), full).unwrap();
                 assert_eq!(size, full);
                 assert_eq!(needs_blas_slab(top, compact, size), !top);
@@ -3144,33 +3134,31 @@ mod compaction_tests {
     }
 
     #[test]
-    fn amd_refits_keep_matching_compaction_flags_for_both_levels() {
+    fn refits_strip_compaction_flags_for_both_levels() {
         for top in [false, true] {
             let source = (top, true, 0x05 | ALLOW_COMPACTION, 123);
             let flags = source.2 | PERFORM_UPDATE;
-            let resolve = |amd| resolved_build_flags(flags, Some(source), top, 123, amd);
-            assert_eq!(resolve(true), flags);
-            assert_eq!(resolve(false), flags & !ALLOW_COMPACTION);
+            let resolve = || resolved_build_flags(flags, Some(source), top, 123);
+            assert_eq!(resolve(), flags & !ALLOW_COMPACTION);
             let sized = host_inputs(top, source.2, 0, &[], 0);
-            let refit = host_inputs(top, resolve(true), 0, &[], 0);
-            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 | PERFORM_UPDATE);
-            // Only the AMD update queries a fresh size. A promoted build
-            // can share its allocation in the same batch.
+            let refit = host_inputs(top, resolve(), 0, &[], 0);
+            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 | PERFORM_UPDATE & !ALLOW_COMPACTION);
+            // A refit does not query a fresh size. A promoted build can
+            // share its allocation in the same batch.
             let post = std::cell::OnceCell::new();
-            assert_eq!(compaction_buffer(&post, resolve(false), || panic!()), None);
+            assert_eq!(compaction_buffer(&post, resolve(), || panic!()), None);
             assert!(post.get().is_none());
-            assert_eq!(compaction_buffer(&post, resolve(true), || Some(42)), Some(&42));
             assert_eq!(compaction_buffer(&post, source.2, || panic!()), Some(&42));
         }
     }
 
     #[test]
-    fn amd_rebuilds_with_the_sized_flags_when_refits_are_incompatible() {
+    fn rebuilds_with_the_sized_flags_when_refits_are_incompatible() {
         for top in [false, true] {
             for flags in [0x05, 0x05 | ALLOW_COMPACTION] {
                 let request = flags | PERFORM_UPDATE;
                 let source = (top, true, flags, 123);
-                assert_eq!(resolved_build_flags(request, Some(source), top, 123, true), request);
+                assert_eq!(resolved_build_flags(request, Some(source), top, 123), flags & !ALLOW_COMPACTION);
                 for incompatible in [
                     None,
                     Some((top, true, flags ^ ALLOW_COMPACTION, 123)),
@@ -3178,9 +3166,9 @@ mod compaction_tests {
                     Some((!top, true, flags, 123)),
                     Some((top, true, flags, 124)),
                 ] {
-                    assert_eq!(resolved_build_flags(request, incompatible, top, 123, true), flags);
+                    assert_eq!(resolved_build_flags(request, incompatible, top, 123), flags);
                 }
-                assert_eq!(resolved_build_flags(flags, None, top, 123, true), flags);
+                assert_eq!(resolved_build_flags(flags, None, top, 123), flags);
             }
         }
     }
@@ -3825,7 +3813,6 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // An incompatible refit can revert to a full build, so count the original
     // flags for capacity but allocate only after resolving the effective flags.
     let max_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
-    let amd = larp_shader::emit::host_is_amd();
     let post = std::cell::OnceCell::new();
     let mut slots = 0u32;
     // The top levels built (dest, buffer, address, span, holds): the heap slots that show them
@@ -3852,7 +3839,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 .and_then(|m| m.get(&job.dest))
                 .map_or((None, false, None), |s| (Some(s.update_source()), s.compactable, s.lease.clone()));
             let geom_sig = job.geom_sig;
-            let flags = resolved_build_flags(job.flags, source, job.top, geom_sig, amd);
+            let flags = resolved_build_flags(job.flags, source, job.top, geom_sig);
             let updating = flags & PERFORM_UPDATE != 0;
             if job.flags & PERFORM_UPDATE != 0 && !updating {
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
@@ -3891,17 +3878,11 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 gone(m, job.dest);
                 continue;
             };
-            // The mapping could change across an allocation. Do not use a
-            // Radeon query or flags resolved for a different source.
+            // The mapping could change across an allocation. Do not use
+            // flags resolved for a different source.
             if updating
                 && !m.get(&job.dest).is_some_and(|s| {
-                    s.gpu == gpu
-                        && s.top == job.top
-                        && s.updatable
-                        && (!amd
-                            || (s.build_flags == (flags & !PERFORM_UPDATE)
-                                && s.geom_sig == geom_sig
-                                && s.compactable == was_compactable))
+                    s.gpu == gpu && s.top == job.top && s.updatable
                 })
             {
                 gone(m, job.dest);

@@ -33,7 +33,6 @@ pub(crate) struct HostHeap {
     dynamic_base: u32,
     sampler: bool,
     /// Fixed at adapter selection, just like the shader translation policy.
-    pub(super) amd: bool,
     /// View heaps: the title memory the raw view at the first dynamic slot
     /// shows, its first address and its end (both 0: no view), and under
     /// the lock whether its making was tried ([`HostHeap::heap_view`]).
@@ -299,11 +298,10 @@ fn view_stride(view: &View) -> Option<u32> {
 
 // t255 layout adapted from lemonteaau's iceboerg00/larp-amd#209 via
 // VGLALALA/vodka-rdna 1d86ea3. Keep the original flags and slot tracking:
-// a CBV has a discriminator on AMD, but never a raw buffer's element stride.
-fn stride_word(stride: Option<u32>, kind: u32, constant: bool, amd: bool) -> u32 {
+// a raw buffer's element stride never loses its kind bits.
+fn stride_word(stride: Option<u32>, kind: u32) -> u32 {
     match stride {
         Some(bytes) => bytes | kind,
-        None if amd && constant => larp_shader::emit::SLOT_STRIDE_CBV,
         None => 0,
     }
 }
@@ -351,10 +349,9 @@ const PORTABLE_VIEWS: u32 = 1_000_000;
 /// or past it reads.
 const UNCAPPED_VIEWS: u32 = 1 << 21;
 
-// vkd3d can accept a larger heap even though replacement shaders still
-// require the portable layout (PR #204).
-fn probe_large_heap(wine: bool, amd: bool, uncapped: Option<&str>) -> bool {
-    !wine && (!amd || uncapped.is_some_and(|v| v.trim() == "1"))
+// `LARP_UNCAPPED_VIEWS=1` allows the larger heap ([`UNCAPPED_VIEWS`]).
+fn probe_large_heap(uncapped: Option<&str>) -> bool {
+    uncapped.is_some_and(|v| v.trim() == "1")
 }
 
 /// Picks, once, the null slot at the end of every host view heap and tells
@@ -392,14 +389,9 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        // The replacement lighting shaders use the portable heap's fixed slots.
-        // On Radeon, translating for the larger heap also crashes amdxc64
-        // on RT resolves (vodka-rdna 1e96b93). Other drivers keep the probe.
-        let probe = probe_large_heap(
-            crate::host::on_wine(),
-            larp_shader::emit::host_is_amd(),
-            std::env::var("LARP_UNCAPPED_VIEWS").ok().as_deref(),
-        );
+        // The replacement lighting shaders use the portable heap's fixed
+        // slots; the larger heap stays opt-in through LARP_UNCAPPED_VIEWS.
+        let probe = probe_large_heap(std::env::var("LARP_UNCAPPED_VIEWS").ok().as_deref());
         let views = if probe && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
@@ -622,7 +614,6 @@ impl HostHeap {
             dynamic,
             dynamic_base,
             sampler,
-            amd: larp_shader::emit::host_is_amd(),
             heap_view: Default::default(),
             made: crate::renderopt::Made::new(count as usize),
             made_ready: (0..count).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
@@ -1516,17 +1507,8 @@ impl HostHeap {
         let old_key = made.get();
         made.set(0);
         self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
-        if self.amd {
-            let was_buffer = !self.sampler && self.mirrored_buffer(index);
-            let old = (old_key != 0 && old_key != REMADE_AWAY)
-                .then(|| view_at(old_key as u32, (old_key >> 32) as u32))
-                .flatten();
-            self.note_buffer(index, None);
-            self.make_null(index, old.as_ref(), was_buffer);
-        } else {
-            self.make_null(index, None, false);
-            self.note_buffer(index, None);
-        }
+        self.make_null(index, None, false);
+        self.note_buffer(index, None);
     }
 
     /// Whether title slot `index` holds a host resource for what it shows.
@@ -1660,7 +1642,7 @@ impl HostHeap {
         }
         let stride = view.and_then(view_stride);
         let kind = view.map_or(0, view_kind);
-        let stride_val = stride_word(stride, kind, matches!(view, Some(View::Constant(..))), self.amd);
+        let stride_val = stride_word(stride, kind);
         if let Some((_, _, data)) = &self.strides
             && index < larp_shader::emit::SLOT_STRIDES_COUNT
         {
@@ -2085,9 +2067,6 @@ impl HostHeap {
         if (again || made.get() != current) && crate::texevents::freed_held(handle, view.as_ref(), for_draw) {
             return Mirrored::Resolved(view);
         }
-        if self.amd && view.is_none() && crate::slotfree::waits(handle) {
-            return Mirrored::Held;
-        }
         let Some(view) = view else {
             // Not a view of ours (never written, or of a resource the
             // title released): nothing to read.
@@ -2168,7 +2147,7 @@ impl HostHeap {
                 self.clear_stale(&mut made, index);
                 crate::texevents::not_shown(handle);
             } else {
-                if for_draw || (by == By::Drain && self.amd) {
+                if for_draw {
                     // A deferred view can have a stride or CBV marker even
                     // when it never got a made key or a retained resource.
                     self.note_buffer(index, None);
@@ -2229,12 +2208,7 @@ impl HostHeap {
                 }
             }
             // Clear an old stride before a texture replaces the buffer.
-            // Publish a live stride only after installing the new view.
-            let publish_late = self.amd
-                && (matches!(view, View::Constant(..)) || view_stride(&view).is_some());
-            if !publish_late {
-                self.note_buffer(index, Some((&view, by)));
-            }
+            self.note_buffer(index, Some((&view, by)));
             // A view of a texture object that has no host copy yet waits
             // for it, as buffer views wait for a draw: the slot is made
             // when the texture gets its copy (`super::make_waiting`), or
@@ -4570,21 +4544,17 @@ mod tests {
     }
 
     #[test]
-    fn stride_word_distinguishes_amd_constants_from_null_without_losing_flags() {
+    fn stride_word_keeps_stride_and_flags_separate() {
         use larp_shader::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
-        for amd in [false, true] {
-            assert_eq!(stride_word(None, 0, false, amd), 0);
-            for bytes in [1, 4, 16, 2048] {
-                for flags in [0, VIEW_INTEGER, VIEW_INTEGER | VIEW_SIGNED] {
-                    let word = stride_word(Some(bytes), flags, false, amd);
-                    assert_eq!(word & VIEW_STRIDE_BITS, bytes);
-                    assert_eq!(word & !VIEW_STRIDE_BITS, flags);
-                    assert_ne!(word & VIEW_STRIDE_BITS, SLOT_STRIDE_CBV);
-                }
+        assert_eq!(stride_word(None, 0), 0);
+        for bytes in [1, 4, 16, 2048] {
+            for flags in [0, VIEW_INTEGER, VIEW_INTEGER | VIEW_SIGNED] {
+                let word = stride_word(Some(bytes), flags);
+                assert_eq!(word & VIEW_STRIDE_BITS, bytes);
+                assert_eq!(word & !VIEW_STRIDE_BITS, flags);
+                assert_ne!(word & VIEW_STRIDE_BITS, SLOT_STRIDE_CBV);
             }
         }
-        assert_eq!(stride_word(None, 0, true, false), 0);
-        assert_eq!(stride_word(None, 0, true, true), SLOT_STRIDE_CBV);
         assert_eq!(SLOT_STRIDE_CBV & (VIEW_INTEGER | VIEW_SIGNED), 0);
     }
 

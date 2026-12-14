@@ -1,6 +1,7 @@
 //! Adapted from ka1qux/clancy-larp d2050385 (CLANCY_HEAP_NONUNIFORM).
-//! The workaround is program-specific. Forcing every dynamic index can
-//! crash the driver on other generations of Radeon hardware.
+//! The workaround is program-specific: only the hashes named by
+//! `LARP_HEAP_NONUNIFORM` (and the program the conservative unset default
+//! keeps) are forced.
 
 use super::super::{bitcode::V, by_hash, lower};
 use std::sync::OnceLock;
@@ -44,10 +45,8 @@ impl Policy {
         }
     }
 
-    fn applies(&self, hash: u64, amd: bool, rdna2: bool) -> bool {
-        hash != 0
-            && ((self.include_default && hash == RDNA2_PROGRAM && amd && rdna2)
-                || self.hashes.contains(&hash))
+    fn applies(&self, hash: u64) -> bool {
+        hash != 0 && (self.hashes.contains(&hash) || self.include_default && hash == RDNA2_PROGRAM)
     }
 }
 
@@ -58,11 +57,7 @@ pub(super) fn for_index(index: V, per_lane: bool) -> bool {
     static POLICY: OnceLock<Policy> = OnceLock::new();
     let policy = POLICY
         .get_or_init(|| Policy::parse(&std::env::var("LARP_HEAP_NONUNIFORM").unwrap_or_default()));
-    policy.applies(
-        by_hash::current_hash(),
-        lower::host_is_amd(),
-        lower::host_is_rdna2(),
-    )
+    policy.applies(by_hash::current_hash())
 }
 
 #[cfg(test)]
@@ -80,29 +75,26 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_specific_to_one_program_and_generation() {
+    fn empty_or_misspelled_values_keep_the_conservative_default() {
         for value in ["", " Default ", "all", "3e28ebd6", "invalid"] {
             let policy = Policy::parse(value);
-            assert!(policy.applies(RDNA2_PROGRAM, true, true));
-            assert!(!policy.applies(OTHER, true, true));
-            assert!(!policy.applies(RDNA2_PROGRAM, true, false));
-            assert!(!policy.applies(RDNA2_PROGRAM, false, true));
+            assert!(policy.applies(RDNA2_PROGRAM));
+            assert!(!policy.applies(OTHER));
         }
     }
 
     #[test]
     fn explicit_programs_replace_or_extend_the_default() {
-        assert!(!Policy::parse("OFF").applies(RDNA2_PROGRAM, true, true));
+        assert!(!Policy::parse("OFF").applies(RDNA2_PROGRAM));
         let forced = Policy::parse("1");
-        assert!(forced.applies(RDNA2_PROGRAM, false, false));
-        assert!(!forced.applies(OTHER, true, true));
+        assert!(forced.applies(RDNA2_PROGRAM));
+        assert!(!forced.applies(OTHER));
         let one = Policy::parse("0X3E7C51F5A390D0F0, garbage");
-        assert!(one.applies(OTHER, false, false));
-        assert!(!one.applies(RDNA2_PROGRAM, true, true));
+        assert!(one.applies(OTHER));
+        assert!(!one.applies(RDNA2_PROGRAM));
         let both = Policy::parse("default, 3e7c51f5a390d0f0, 0000000000000000");
-        assert!(both.applies(RDNA2_PROGRAM, true, true));
-        assert!(!both.applies(RDNA2_PROGRAM, false, false));
-        assert!(both.applies(OTHER, true, false));
-        assert!(!both.applies(0, true, true));
+        assert!(both.applies(RDNA2_PROGRAM));
+        assert!(both.applies(OTHER));
+        assert!(!both.applies(0));
     }
 }

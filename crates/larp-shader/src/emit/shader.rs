@@ -766,7 +766,6 @@ impl Shader {
             && !nonuniform
             && !matches!(index, V::Const(_))
             && !super::lower::in_lane_pairs()
-            && super::lower::heap_first_lane_enabled()
         {
             self.flags |= flags::WAVE_OPS;
             let i32t = self.t.i32;
