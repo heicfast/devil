@@ -859,6 +859,12 @@ mod tests {
     #[test]
     fn missing_or_tampered_compatibility_gives_f10_guidance() {
         let root = std::env::temp_dir().join(format!("larp-nr-compat-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // GitHub's Windows runners set TEMP to its 8.3 short-name form
+        // (`RUNNER~1`), an alias the pinning rightly refuses; build the
+        // fixture from the resolved path, as the pinning test does.
+        let root = std::fs::canonicalize(&root).unwrap();
+        let root = root.strip_prefix(r"\\?\").map(Path::to_path_buf).unwrap_or(root);
         let compat = root.join("dlss-nr-compat");
         std::fs::create_dir_all(&compat).unwrap();
         assert!(matches!(compatibility(&root), Err(MISSING)));
@@ -913,6 +919,12 @@ mod tests {
     fn ordinary_local_model_is_pinned_and_still_requires_a_signature() {
         let root = std::env::temp_dir().join(format!("larp-nr-path-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        // GitHub's Windows runners set TEMP to its 8.3 short-name form
+        // (`RUNNER~1`), an alias the pinning rightly refuses; build the
+        // fixture from the resolved path. canonicalize answers a verbatim
+        // path, and the runtime is given plain DOS paths, so keep that form.
+        let root = std::fs::canonicalize(&root).unwrap();
+        let root = root.strip_prefix(r"\\?\").map(Path::to_path_buf).unwrap_or(root);
         let path = root.join(RUNTIME);
         std::fs::write(&path, b"unsigned model").unwrap();
         let direct = local_copy(&root).unwrap().unwrap();
