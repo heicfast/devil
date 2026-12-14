@@ -138,7 +138,9 @@ pub struct Connection {
 
 enum Decoder {
     Lib(larp_opus::Decoder),
-    Pure(OpusDecoder),
+    /// Boxed: `opus-pure`'s decoder is ~10 KiB against libopus's 16 bytes,
+    /// and the enum sits in per-stream slots and a spare list.
+    Pure(Box<OpusDecoder>),
 }
 
 /// Whether `libopus 1.5.2` is used for Opus decoding (default ON;
@@ -165,7 +167,7 @@ impl Decoder {
                 .map_err(|e| format!("libopus {}", e.0))
         } else {
             OpusDecoder::new(rate as i32, channels)
-                .map(Self::Pure)
+                .map(|d| Self::Pure(Box::new(d)))
                 .map_err(|e| format!("{e:?}"))
         }
     }
