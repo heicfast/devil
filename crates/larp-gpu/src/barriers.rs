@@ -1337,6 +1337,16 @@ pub(crate) enum Wait {
     /// Before the byte dump's copies (`LARP_DUMP_DRAW_BYTES`).
     #[cfg(feature = "diagnostics")]
     Dump,
+    /// A wait whose copy's resources are named, so a scoped buffer barrier
+    /// can stand in for the global one (`wait_for_copy`): before it.
+    CopyBefore,
+    /// A wait whose copy's resources are named, so a scoped buffer barrier
+    /// can stand in for the global one (`wait_for_copy`): between its two
+    /// copies through a list buffer.
+    CopyBetween,
+    /// A wait whose copy's resources are named, so a scoped buffer barrier
+    /// can stand in for the global one (`wait_for_copy`): after it.
+    CopyAfter,
 }
 
 impl Wait {
@@ -1360,6 +1370,12 @@ impl Wait {
             Wait::After => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
             #[cfg(feature = "diagnostics")]
             Wait::Dump => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
+            // The fallback when scoped barriers are off: the same global
+            // barrier the unnamed copy waits use, before and after it;
+            // the two copies through a list buffer, between them.
+            Wait::CopyBefore => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
+            Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
+            Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
         }
     }
 
@@ -1370,6 +1386,9 @@ impl Wait {
             Wait::Between => "between the copies through a list buffer",
             Wait::After => "after a copy on the card",
             Wait::Dump => "before the dump's copies of the draw above",
+            Wait::CopyBefore => "before a copy on the card (named resources)",
+            Wait::CopyBetween => "between the copies through a list buffer (named resources)",
+            Wait::CopyAfter => "after a copy on the card (named resources)",
         }
     }
 
@@ -1380,6 +1399,9 @@ impl Wait {
             Wait::Between => stats::SITE_COPY_BETWEEN,
             Wait::After => stats::SITE_COPY_AFTER,
             Wait::Dump => stats::SITE_DUMP,
+            Wait::CopyBefore => stats::SITE_COPY_BEFORE,
+            Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
+            Wait::CopyAfter => stats::SITE_COPY_AFTER,
         }
     }
 }
