@@ -1772,11 +1772,15 @@ pub(crate) fn frame_thread() {
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut text = what.to_string();
+    #[cfg(feature = "aftermath")]
     let mut removed = false;
     if let Some(host) = host() {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
-            removed = true;
+            #[cfg(feature = "aftermath")]
+            {
+                removed = true;
+            }
             text.push_str(&format!("; device removed: {e}"));
             log_removal_context();
         }
