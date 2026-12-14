@@ -1871,7 +1871,7 @@ fn reuse_built_vec<T>(v: &mut Vec<T>) {
 
 #[derive(Default)]
 struct BuiltPool {
-    items: Vec<Box<Built>>,
+    items: Vec<Built>,
     bytes: usize,
 }
 
@@ -1881,7 +1881,9 @@ impl BuiltPool {
         let bytes = b.retained_bytes();
         if self.items.len() < BUILT_POOL_MOST && self.bytes.saturating_add(bytes) <= BUILT_POOL_BUDGET_BYTES {
             self.bytes += bytes;
-            self.items.push(b);
+            // The pool stores the built draws by value; the box the caller
+            // held is returned to the allocator here.
+            self.items.push(*b);
         }
     }
 
@@ -1889,7 +1891,7 @@ impl BuiltPool {
         match self.items.pop() {
             Some(b) => {
                 self.bytes = self.bytes.saturating_sub(b.retained_bytes());
-                b
+                Box::new(b)
             }
             None => Box::default(),
         }
@@ -3258,7 +3260,7 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Looku
     let gpu = shadow.gpu(address);
     // Who asks: with the engine's size, it is what the reader may read.
     let ask = if size != 0 { Ask::sized(Who::RootCbv, size) } else { Ask::sizeless(Who::RootCbv) };
-    if gpu % 256 == 0 {
+    if gpu.is_multiple_of(256) {
         shadow.refresh(list, address, len, ask);
         return Ok(Some(gpu));
     }
@@ -5372,7 +5374,7 @@ impl State {
                         .then(|| self.upload_view(list, address))
                         .flatten()
                         .map(|(_, gpu)| gpu)
-                        .filter(|gpu| gpu % 256 == 0);
+                        .filter(|gpu| gpu.is_multiple_of(256));
                     let gpu = match block {
                         Some(gpu) => gpu,
                         None => match root_view(list, &mut self.memo, address, size) {
@@ -6329,7 +6331,7 @@ impl State {
                     // A view inside a block the list handed out: the
                     // block's bytes in the list's upload memory.
                     Some(UploadBlock { start, len, copy: Some((buffer, offset, gpu)) })
-                        if what != "uav" && (what == "srv" || (gpu + address - start) % 256 == 0) =>
+                        if what != "uav" && (what == "srv" || (gpu + address - start).is_multiple_of(256)) =>
                     {
                         let into = address - start;
                         Ok((buffer.clone(), offset + into, "list upload block".to_owned(), len - into))
@@ -6341,7 +6343,7 @@ impl State {
                         None => Err("no host copy".to_owned()),
                         // A root constant view not on 256 bytes of a copy
                         // the GPU does not own: filled in scratch (`root_view`).
-                        Some(s) if what == "cbv" && s.gpu(address) % 256 != 0 && !s.owned() => Err(
+                        Some(s) if what == "cbv" && !s.gpu(address).is_multiple_of(256) && !s.owned() => Err(
                             "constants not on 256 bytes of their copy: filled from title memory into list scratch at \
                              submission"
                                 .to_owned(),
@@ -7145,7 +7147,6 @@ impl State {
                 }
             }
             let _ = list;
-            return;
         }
         #[cfg(feature = "diagnostics")]
         for u in used {
@@ -7193,7 +7194,6 @@ impl State {
                 }
             }
             let _ = list;
-            return;
         }
         // (The plan's entries read through tables.)
         #[cfg(feature = "diagnostics")]
@@ -7231,7 +7231,7 @@ impl State {
             hold_fed_once(&mut self.fed_held, list, shadow, address, u64::from(size), Who::TableCbv);
             let gpu = shadow.gpu(address);
             let need = u64::from(size).next_multiple_of(256);
-            if gpu % 256 == 0 && shadow.room(address) >= need {
+            if gpu.is_multiple_of(256) && shadow.room(address) >= need {
                 return Ok(gpu);
             }
             if crate::heapfeed::touches_cards_own(address, u64::from(size)) {
@@ -7258,7 +7258,7 @@ impl State {
         // Upload block handed out by this list (if 256-byte aligned).
         if !self.upload_blocks.is_empty()
             && let Some((_, gpu)) = self.upload_view(list, address)
-            && gpu % 256 == 0
+            && gpu.is_multiple_of(256)
         {
             self.cbv_gpu_cache.insert((address, size), gpu);
             return Ok(gpu);
@@ -7269,7 +7269,7 @@ impl State {
         let on_card = |shadow: &std::sync::Arc<crate::shadow::Shadow>| -> Option<(u64, bool)> {
             shadow.refresh(list, address, u64::from(size), Ask::sized(Who::TableCbv, u64::from(size)));
             let gpu = shadow.gpu(address);
-            if gpu % 256 == 0 && shadow.room(address) >= u64::from(size).next_multiple_of(256) {
+            if gpu.is_multiple_of(256) && shadow.room(address) >= u64::from(size).next_multiple_of(256) {
                 return Some((gpu, true));
             }
             if shadow.pieces_buffer()
@@ -7447,7 +7447,7 @@ impl State {
             && self.in_upload_block(address)
             && let Some((offset, gpu, block_left)) = self.upload_view_left(list, address)
         {
-            let view_len = u64::from(len);
+            let view_len = len;
             let bias = (offset & 15) as u32;
             if view_len >= need && block_left >= need && offset >= u64::from(bias) && gpu >= u64::from(bias) {
                 let ans = (gpu - u64::from(bias), bias);
@@ -8006,7 +8006,7 @@ impl State {
                 && let Some((buf, offset, block_left)) = self.upload_view_resource(list, address)
             {
                 let bias = (offset & 15) as u32;
-                let avail = u64::from(len).min(block_left);
+                let avail = len.min(block_left);
                 if offset >= u64::from(bias) && avail > 0 {
                     let slot = self.single(heap_key, host)?;
                     host.raw_at(slot, &buf, offset - u64::from(bias), avail + u64::from(bias));

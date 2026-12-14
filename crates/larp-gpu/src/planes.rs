@@ -247,16 +247,20 @@ impl Pass {
 /// what `back` holds (`blend`) or in place of it. The draw sets the list's
 /// descriptor heap, root signature, pipeline, target, viewport, scissor
 /// and topology and puts none of them back. False if nothing was drawn.
-pub(crate) fn record(
-    host: &crate::host::Host,
-    list: &ID3D12GraphicsCommandList,
-    back: &ID3D12Resource,
-    size: [u32; 2],
-    format: DXGI_FORMAT,
-    plane: &ID3D12Resource,
-    viewed: DXGI_FORMAT,
-    blend: bool,
-) -> bool {
+/// One plane-over draw: the back buffer (a render target of `size` and
+/// `format`) and the plane drawn over it (read by pixel shaders, viewed as
+/// `viewed`), blended over what `back` holds or replacing it.
+pub(crate) struct Plane<'a> {
+    pub(crate) back: &'a ID3D12Resource,
+    pub(crate) size: [u32; 2],
+    pub(crate) format: DXGI_FORMAT,
+    pub(crate) plane: &'a ID3D12Resource,
+    pub(crate) viewed: DXGI_FORMAT,
+    pub(crate) blend: bool,
+}
+
+pub(crate) fn record(host: &crate::host::Host, list: &ID3D12GraphicsCommandList, plane: Plane<'_>) -> bool {
+    let Plane { back, size, format, plane: res, viewed, blend } = plane;
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;

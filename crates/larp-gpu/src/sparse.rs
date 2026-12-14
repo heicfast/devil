@@ -216,7 +216,7 @@ fn tier(device: &ID3D12Device) -> i32 {
     let mut tier = if asked.is_ok() { options.TiledResourcesTier.0 } else { 0 };
     // `LARP_NO_SPARSE=1`: use whole buffers instead of reserved ones where
     // the device could.
-    let whole = std::env::var("LARP_NO_SPARSE").map_or(false, |v| v.trim() != "0");
+    let whole = std::env::var("LARP_NO_SPARSE").is_ok_and(|v| v.trim() != "0");
     if whole && tier >= D3D12_TILED_RESOURCES_TIER_1.0 {
         tracing::info!(tier, "LARP_NO_SPARSE: using whole buffers");
         TIER.store(0, Ordering::Relaxed);

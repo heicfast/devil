@@ -1258,11 +1258,11 @@ pub(crate) fn describe(count: u32, groups: *const u8, read: &Read, recorded: &st
 pub(crate) enum Wait {
     /// Before a copy on the card (`crate::list` `copy_owned`, the texture
     /// and buffer copies of memory the GPU owns).
-    CopyBefore,
+    Before,
     /// Between the two copies through a list buffer of `copy_owned`.
-    CopyBetween,
+    Between,
     /// After a copy on the card.
-    CopyAfter,
+    After,
     /// Before the byte dump's copies (`LARP_DUMP_DRAW_BYTES`).
     #[cfg(feature = "diagnostics")]
     Dump,
@@ -1284,9 +1284,9 @@ impl Wait {
     /// it), so such a wait names what follows by its sync.
     fn global(self) -> Global {
         match self {
-            Wait::CopyBefore => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
-            Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
-            Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
+            Wait::Before => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
+            Wait::Between => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
+            Wait::After => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
             #[cfg(feature = "diagnostics")]
             Wait::Dump => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
         }
@@ -1295,9 +1295,9 @@ impl Wait {
     #[cfg(feature = "diagnostics")]
     fn name(self) -> &'static str {
         match self {
-            Wait::CopyBefore => "before a copy on the card",
-            Wait::CopyBetween => "between the copies through a list buffer",
-            Wait::CopyAfter => "after a copy on the card",
+            Wait::Before => "before a copy on the card",
+            Wait::Between => "between the copies through a list buffer",
+            Wait::After => "after a copy on the card",
             Wait::Dump => "before the dump's copies of the draw above",
         }
     }
@@ -1305,9 +1305,9 @@ impl Wait {
     #[cfg(feature = "diagnostics")]
     fn site(self) -> usize {
         match self {
-            Wait::CopyBefore => stats::SITE_COPY_BEFORE,
-            Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
-            Wait::CopyAfter => stats::SITE_COPY_AFTER,
+            Wait::Before => stats::SITE_COPY_BEFORE,
+            Wait::Between => stats::SITE_COPY_BETWEEN,
+            Wait::After => stats::SITE_COPY_AFTER,
             Wait::Dump => stats::SITE_DUMP,
         }
     }

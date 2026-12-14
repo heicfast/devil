@@ -1381,10 +1381,7 @@ fn hot() -> Option<std::time::Duration> {
     static HOT: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
     *HOT.get_or_init(|| {
         let given = std::env::var("LARP_GUARD_HOT").ok().and_then(|v| v.trim().parse::<f64>().ok());
-        let ms = match given {
-            Some(ms) => ms,
-            None => 0.0,
-        };
+        let ms = given.unwrap_or(0.0);
         let keep = (ms > 0.0 && ms.is_finite()).then(|| std::time::Duration::from_secs_f64(ms.min(10_000.0) / 1000.0));
         tracing::info!(ms = keep.map_or(0.0, |d| d.as_secs_f64() * 1000.0), "guards: hot blocks rest unguarded");
         keep

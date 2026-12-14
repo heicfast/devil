@@ -41,6 +41,10 @@
 //! Its parameter maps are a C++ interface, called through its table of
 //! virtual functions, whose layout is checked at start ([`Layout`]).
 
+// The FidelityFX ABI the title calls: every exported entry point takes the
+// title's raw pointers (clippy::not_unsafe_ptr_arg_deref is the point of it).
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -254,10 +258,12 @@ pub fn status() -> String {
         taken if taken != NOT_TAKEN && native_fallback(taken) => {
             said.push("Series S native mode unavailable. Using Quality.".to_owned());
         }
-        taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
-            DLSS => said.push("DLSS answers.".to_owned()),
-            _ => {}
-        },
+        taken => {
+            let upscaler = upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken });
+            if upscaler == DLSS {
+                said.push("DLSS answers.".to_owned());
+            }
+        }
     }
     said.join(" ")
 }

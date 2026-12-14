@@ -2956,7 +2956,7 @@ pub(crate) fn slot_freed(handle: u64) {
             // it twice (must be 0).
             add(FREED_RENEWED, 1);
         } else if let Some(hosted) = &showed {
-            freed.insert(handle, Freed { began, frame, showed: hosted.clone() });
+            freed.entry(handle).insert(Freed { began, frame, showed: hosted.clone() });
             FREED_COUNT.fetch_add(1, Relaxed);
             add(FREED_BEGUN, 1);
         }
@@ -3533,12 +3533,12 @@ pub(crate) fn object_created(resource: crate::object::This, kind: crate::resourc
     // events said of the bytes there says nothing of this one's (seen in a run:
     // streamed textures created where another object had been filled by an
     // event were taken as filled at their making).
-    if kind != crate::resource::Creation::PlacedView {
-        if let Some((memory, _)) = crate::resource::texture_memory(resource) {
-            with_objects(|o| {
-                o.filled.remove(&(memory as u64));
-            });
-        }
+    if kind != crate::resource::Creation::PlacedView
+        && let Some((memory, _)) = crate::resource::texture_memory(resource)
+    {
+        with_objects(|o| {
+            o.filled.remove(&(memory as u64));
+        });
     }
     #[cfg(feature = "diagnostics")]
     {

@@ -1119,16 +1119,24 @@ fn plan_stale_spans(
     }
 }
 
+/// The tracked state the stale-span planner reads together: the dirty
+/// page words copied back, the pieces the buffer is cut into, the writes
+/// seen since the last copy, and the substitutions laid over them.
+struct Tracked<'a> {
+    copied: &'a mut [u64],
+    pieces: &'a [(usize, usize)],
+    written: &'a [(usize, u64)],
+    subs: &'a [(usize, u64, u64, u16)],
+}
+
 fn plan_stale_piece_spans(
     start: usize,
     len: usize,
-    copied: &mut [u64],
-    pieces: &[(usize, usize)],
+    tracked: Tracked,
     span: (usize, usize),
     now: u64,
-    written: &[(usize, u64)],
-    subs: &[(usize, u64, u64, u16)],
 ) -> (Vec<(usize, usize)>, Vec<(usize, usize, bool)>) {
+    let Tracked { copied, pieces, written, subs } = tracked;
     const KERNEL_PAGE: usize = 4096;
     const SUB_PAGES: usize = PAGE / KERNEL_PAGE;
     let base = start / PAGE;
@@ -3348,10 +3356,10 @@ impl Shadow {
         }
         // Final ranges there (`crate::finals`): taken once per generation,
         // never asked about; the rest as below.
-        if crate::finals::touches(from, to) {
-            if let Some(bytes) = self.update_final(&outside(from, to, busy.clone())) {
-                return bytes;
-            }
+        if crate::finals::touches(from, to)
+            && let Some(bytes) = self.update_final(&outside(from, to, busy.clone()))
+        {
+            return bytes;
         }
         if !busy.is_empty() {
             // Around ranges shaders are writing: the gaps, each as below
@@ -3500,12 +3508,9 @@ impl Shadow {
             plan_stale_piece_spans(
                 self.start as usize,
                 self.len as usize,
-                &mut copied,
-                pieces,
+                Tracked { copied: &mut copied, pieces, written, subs },
                 span,
                 now,
-                written,
-                subs,
             )
         };
         #[cfg(feature = "diagnostics")]
@@ -4132,6 +4137,10 @@ struct Kept {
     from: u64,
     until: u64,
     end: u64,
+    // `Rc` over the shared `Arc`: the kept answer stays on its thread, and
+    // the cheap `Rc` clone avoids a per-lookup write of the `Arc`'s shared
+    // count (`clippy::rc_arc` would rather lose the thread-local cache).
+    #[allow(clippy::rc_arc)]
     copy: std::rc::Rc<Arc<Shadow>>,
 }
 
@@ -4142,6 +4151,7 @@ struct Kept {
 /// address looked up. [`Found::shared`] takes the copy's own count, for
 /// what outlives the ask or leaves the thread.
 pub(crate) enum Found {
+    #[allow(clippy::rc_arc)]
     Kept(std::rc::Rc<Arc<Shadow>>),
     Shared(Arc<Shadow>),
 }
@@ -4892,27 +4902,27 @@ pub(crate) fn try_find_with_span(
     // Fast read-lock lookup returning the full valid span when already materialized.
     {
         let map = buffers();
-        if let Some((_, entry, from)) = holding_entry(&map, address, end) {
-            if let Some(shadow) = &entry.shadow {
-                if entry.object.is_none() {
-                    let until = next_start_above(&map, address);
-                    if shadow.fed {
-                        #[cfg(feature = "diagnostics")]
-                        KEPT_ASKS[1].fetch_add(1, Ordering::Relaxed);
-                        keep(Kept {
-                            opened: OPENED.load(Ordering::Acquire),
-                            from,
-                            until,
-                            end: entry.end,
-                            copy: std::rc::Rc::new(shadow.clone()),
-                        });
-                    }
-                    note_small(shadow);
-                    return Ok(Some((shadow.clone(), from, until, entry.end)));
+        if let Some((_, entry, from)) = holding_entry(&map, address, end)
+            && let Some(shadow) = &entry.shadow
+        {
+            if entry.object.is_none() {
+                let until = next_start_above(&map, address);
+                if shadow.fed {
+                    #[cfg(feature = "diagnostics")]
+                    KEPT_ASKS[1].fetch_add(1, Ordering::Relaxed);
+                    keep(Kept {
+                        opened: OPENED.load(Ordering::Acquire),
+                        from,
+                        until,
+                        end: entry.end,
+                        copy: std::rc::Rc::new(shadow.clone()),
+                    });
                 }
-                if let Some(object) = &entry.object && object.in_class() {
-                    return Ok(Some((shadow.clone(), address, address.saturating_add(1), end)));
-                }
+                note_small(shadow);
+                return Ok(Some((shadow.clone(), from, until, entry.end)));
+            }
+            if let Some(object) = &entry.object && object.in_class() {
+                return Ok(Some((shadow.clone(), address, address.saturating_add(1), end)));
             }
         }
     }
@@ -7163,15 +7173,17 @@ mod wide_pool_tests {
         let (runs, _) = super::plan_stale_piece_spans(
             start,
             len,
-            &mut copied,
-            &pieces,
+            super::Tracked {
+                copied: &mut copied,
+                pieces: &pieces,
+                written: &[(base_page, 20), (base_page + 1, 20)],
+                subs: &[
+                    (base_page, 20, 10, (1u16 << 0) | (1u16 << 3) | (1u16 << 4) | (1u16 << 12)),
+                    (base_page + 1, 20, 10, 1u16 << 1),
+                ],
+            },
             (start, start + len),
             20,
-            &[(base_page, 20), (base_page + 1, 20)],
-            &[
-                (base_page, 20, 10, (1u16 << 0) | (1u16 << 3) | (1u16 << 4) | (1u16 << 12)),
-                (base_page + 1, 20, 10, 1u16 << 1),
-            ],
         );
         assert_eq!(
             runs,
@@ -7186,12 +7198,14 @@ mod wide_pool_tests {
         let (fallback, _) = super::plan_stale_piece_spans(
             start,
             len,
-            &mut copied,
-            &pieces,
+            super::Tracked {
+                copied: &mut copied,
+                pieces: &pieces,
+                written: &[(base_page, 30)],
+                subs: &[(base_page, 30, 20, u16::MAX)],
+            },
             (start, start + len),
             30,
-            &[(base_page, 30)],
-            &[(base_page, 30, 20, u16::MAX)],
         );
         assert_eq!(
             fallback,

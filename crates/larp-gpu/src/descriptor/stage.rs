@@ -1597,6 +1597,10 @@ impl Taken {
 }
 
 /// What a record's entry of a table's list is.
+// A `Got` moves by value through the staging paths on every bind; boxing
+// its view-carrying variants would put a heap allocation on that path, so
+// the large variants stay inline (`clippy::result_large_err` waived).
+#[allow(clippy::result_large_err)]
 pub(crate) enum Got {
     /// A staged view.
     Staged(Taken),
@@ -2020,6 +2024,7 @@ fn staged_upload<T>(
 /// Makes `view`'s host view in a staging slot, as a kept view of record
 /// words `key`; what the list's entry is instead if it cannot. The mip
 /// stamp is needed only until publication, so keep it out of Kept.
+#[allow(clippy::result_large_err)]
 fn make_kept(view: View, key: u64) -> Result<(Arc<Kept>, u64), Got> {
     let Some(heap) = heap() else {
         count(N::Direct);
@@ -2271,6 +2276,7 @@ impl Mine {
     /// Makes `view`, a placed buffer view of per-frame memory `range`, in a
     /// slot of the thread's set: it and its place in the set; what the
     /// list's entry is instead if it cannot.
+    #[allow(clippy::result_large_err)]
     fn frame(&mut self, heap: &Heap, view: View, range: (u64, u64)) -> Result<(Arc<Framed>, u32), Got> {
         let Some(slot) = self.slot(heap) else {
             count(N::Direct);

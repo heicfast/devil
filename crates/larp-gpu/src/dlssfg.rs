@@ -189,12 +189,7 @@ pub fn ask(count: u32) -> u32 {
 /// Asks for a generator (1 DLSS; `None`: the default), from any thread at
 /// any time; taken at the title's next present.
 pub fn ask_generator(which: Option<u32>) {
-    ASKED_GENERATOR.store(
-        match which {
-            Some(n @ 1) => n,
-            _ => 0,
-        },
-        Relaxed,
+    ASKED_GENERATOR.store(which.filter(|&n| n == 1).unwrap_or(0), Relaxed,
     );
 }
 
@@ -1097,15 +1092,22 @@ fn drop_finished(presenting: &mut Option<Presenting>) {
 /// after the frames generated before it. False: the caller presents it as
 /// it always did (`plain`: it has to, the frame is read back at once), and
 /// nothing of ours waits to be shown.
+/// The presented surface's shape: the output size it is shown at, the
+/// window it fills, its format, and whether it is plain (no overlay).
+#[derive(Clone, Copy)]
+pub(crate) struct Surface {
+    pub(crate) size: [u32; 2],
+    pub(crate) window: [u32; 2],
+    pub(crate) format: DXGI_FORMAT,
+    pub(crate) plain: bool,
+}
+
 pub(crate) fn present(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
     shown: &crate::resource::HostTexture,
     over: &[Over],
-    size: [u32; 2],
-    window: [u32; 2],
-    format: DXGI_FORMAT,
-    plain: bool,
+    surface: Surface,
 ) -> bool {
     let target = wanted();
     // DLSS: Streamline generates, presents and paces.
@@ -1113,7 +1115,7 @@ pub(crate) fn present(
         let mut presenting = held(&PRESENTING);
         drop_finished(&mut presenting);
     }
-    streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1)
+    streamline_frame(host, swap_chain, shown, over, surface, target.1)
 }
 
 /// DLSS, through Streamline: the frames generated to each of the title's
@@ -1231,10 +1233,7 @@ fn streamline_frame(
     swap_chain: &IDXGISwapChain3,
     shown: &crate::resource::HostTexture,
     _over: &[Over],
-    size: [u32; 2],
-    window: [u32; 2],
-    format: DXGI_FORMAT,
-    plain: bool,
+    surface: Surface,
     count: u32,
 ) -> bool {
     let _zone = larp_tracy::zone!("frame generation: Streamline's inputs");
@@ -1277,7 +1276,7 @@ fn streamline_frame(
         crate::streamline::dlssg(false, count);
         false
     };
-    if plain {
+    if surface.plain {
         return off(&mut earlier, &STEPPED_ASIDE, "plain");
     }
     let Some(inputs) = inputs else { return off(&mut earlier, &NO_INPUTS, "no_inputs") };
@@ -1346,12 +1345,12 @@ fn streamline_frame(
     // before its interface planes and our panel go over it (a copy where it
     // has the window's size, drawn stretched where not). With it DLSS-G
     // leaves the interface and the panel out of what it moves.
-    let hudless: Option<ID3D12Resource> = if size == window {
-        p.pictures_for(size, format).map(|pictures| pictures.kept.clone())
+    let hudless: Option<ID3D12Resource> = if surface.size == surface.window {
+        p.pictures_for(surface.size, surface.format).map(|pictures| pictures.kept.clone())
     } else {
-        sl_stretched(p, window, format)
+        sl_stretched(p, surface.window, surface.format)
     };
-    let stretch = size != window;
+    let stretch = surface.size != surface.window;
     let mut tagged = false;
     let mut warped_for_present: Option<ID3D12Resource> = None;
     let path = crate::framewarp::generation_path(p.field_refused);
@@ -1369,7 +1368,18 @@ fn streamline_frame(
                     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
                     crate::barriers::record_textures(list, &read);
                     list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
-                    crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
+                    crate::planes::record(
+                        host,
+                        list,
+                        crate::planes::Plane {
+                            back: kept,
+                            size: surface.window,
+                            format: surface.format,
+                            plane: &shown.texture,
+                            viewed: surface.format,
+                            blend: false,
+                        },
+                    );
                     list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
                     crate::barriers::record_textures(list, &unread);
                 } else {
@@ -1386,8 +1396,8 @@ fn streamline_frame(
                             host,
                             list,
                             shown,
-                            window,
-                            format,
+                            surface.window,
+                            surface.format,
                             &fw_in,
                             path,
                             &mut work,
@@ -1396,7 +1406,7 @@ fn streamline_frame(
                     // After the first warp explicitly write a zero field on
                     // still frames. Never recycle the preceding rotation.
                     if path == Some(crate::framewarp::WarpPath::RotationField) && (target.is_some() || field.is_some()) {
-                        match crate::framewarp::field::Field::ensure(&mut field, &host.device, window) {
+                        match crate::framewarp::field::Field::ensure(&mut field, &host.device, surface.window) {
                             Ok(()) => {
                                 field_recorded = field.as_ref().is_some_and(|f| {
                                     f.record(list, &view, &target.unwrap_or(view), constants.mvec_scale)
@@ -1443,7 +1453,7 @@ fn streamline_frame(
             hudless.as_ref().map(|kept| crate::streamline::Tag {
                 texture: kept,
                 state: PICTURE_REST.0 as u32,
-                extent: extent(window[0], window[1]),
+                extent: extent(surface.window[0], surface.window[1]),
             }),
             field.as_ref().filter(|_| field_recorded).map(|f| crate::streamline::Tag {
                 texture: &f.texture,

@@ -919,7 +919,7 @@ fn try_layout(
             );
             return Err(Why::NoHeap);
         };
-        crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+        crate::hostmem::heap(crate::hostmem::Pool::Aliased, &heap);
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         // larpcity #3789 / #4650: the pool's members are the title's render targets and
         // depth buffers. Left at WDDM's default priority on cards under 10 GiB, this heap

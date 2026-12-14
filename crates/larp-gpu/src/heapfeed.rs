@@ -911,25 +911,25 @@ fn append_taken(scratch: &mut Vec<u8>, src: usize, len: usize) -> usize {
 /// Whether a consecutive queued copy `(arena, offset, at, len)` from the same
 /// staging arena buffer can be coalesced into the previous entry `(prev_arena,
 /// prev_offset, prev_at, prev_len, prev_pieces)` without introducing any gap.
-#[inline]
-fn can_coalesce_span(
-    prev_arena: Option<usize>,
-    prev_offset: u64,
-    prev_at: u64,
-    prev_len: u64,
-    prev_pieces: u32,
+/// One queued write's placement: its arena and its offset in it, where it
+/// sits in the title's buffer and how much it writes.
+#[derive(Clone, Copy)]
+struct Span {
     arena: Option<usize>,
     offset: u64,
     at: u64,
     len: u64,
-) -> Option<u64> {
-    if arena.is_some()
-        && prev_arena == arena
-        && prev_offset.checked_add(prev_len) == Some(offset)
-        && prev_at.checked_add(prev_len) == Some(at)
+}
+
+#[inline]
+fn can_coalesce_span(prev: Span, prev_pieces: u32, next: Span) -> Option<u64> {
+    if next.arena.is_some()
+        && prev.arena == next.arena
+        && prev.offset.checked_add(prev.len) == Some(next.offset)
+        && prev.at.checked_add(prev.len) == Some(next.at)
         && prev_pieces < u32::MAX
     {
-        prev_len.checked_add(len)
+        prev.len.checked_add(next.len)
     } else {
         None
     }
@@ -1076,7 +1076,11 @@ impl Feed {
         let merged = merge_if_next(&mut self.queued, seq, |q| q.seq, |prev| {
             if prev.buffer == buffer
                 && let Some(merged_len) =
-                    can_coalesce_span(prev.arena, prev.offset, prev.at, prev.len, prev.pieces, arena, offset, at, len)
+                    can_coalesce_span(
+                        Span { arena: prev.arena, offset: prev.offset, at: prev.at, len: prev.len },
+                        prev.pieces,
+                        Span { arena, offset, at, len },
+                    )
             {
                 prev.room = prev.len + room;
                 prev.len = merged_len;
@@ -1740,7 +1744,9 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
                         let merged = merge_if_next(&mut s.queued, seq, |q| q.seq, |prev| {
                             if prev.buffer == buffer
                                 && let Some(merged) = can_coalesce_span(
-                                    prev.arena, prev.offset, prev.at, prev.len, prev.pieces, arena, offset, at, len,
+                                    Span { arena: prev.arena, offset: prev.offset, at: prev.at, len: prev.len },
+                                    prev.pieces,
+                                    Span { arena, offset, at, len },
                                 )
                             {
                                 prev.room = prev.len + room;
@@ -1833,7 +1839,7 @@ fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer
             } = &mut **guard;
             if !queued.is_empty() {
                 take_queued_pieces(queued, |x| (x.arena, x.pieces), |arena| staging.taken(arena, number));
-                feed_queued.extend(queued.drain(..));
+                feed_queued.append(queued);
                 if queued.capacity() > 4096 {
                     queued.shrink_to(4096);
                 }
@@ -1842,7 +1848,7 @@ fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer
             if !pending_small.is_empty() {
                 std::mem::swap(scratch, &mut sc.scratch_pool[idx]);
                 scratch.clear();
-                sc.writes.extend(pending_small.drain(..));
+                sc.writes.append(pending_small);
                 small_min = small_min.min(*pending_min_at);
                 small_max = small_max.max(*pending_max_end);
                 *pending_min_at = u64::MAX;
@@ -4378,19 +4384,19 @@ mod tests {
     #[test]
     fn coalesce_span_merges_only_contiguous_arena_copies_and_tracks_pieces() {
         // Touching arena cuts merge cleanly.
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 256, 1, Some(0), 256, 1280, 512), Some(768));
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 256 }, 1, Span { arena: Some(0), offset: 256, at: 1280, len: 512 }), Some(768));
         // Non-16-aligned previous length -> next staging cut padded, offset does not touch -> no merge.
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 20, 1, Some(0), 32, 1044, 16), None);
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 20 }, 1, Span { arena: Some(0), offset: 32, at: 1044, len: 16 }), None);
         // Destination gap -> no merge (never overwrites gap bytes).
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 256, 1, Some(0), 256, 1280 + 64, 256), None);
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 256 }, 1, Span { arena: Some(0), offset: 256, at: 1280 + 64, len: 256 }), None);
         // Overlapping / out-of-order destination -> no merge.
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 256, 1, Some(0), 256, 1024, 256), None);
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 256 }, 1, Span { arena: Some(0), offset: 256, at: 1024, len: 256 }), None);
         // Different staging arena -> no merge.
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 256, 1, Some(1), 256, 1280, 256), None);
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 256 }, 1, Span { arena: Some(1), offset: 256, at: 1280, len: 256 }), None);
         // Standalone upload buffer (`arena: None`) -> never merged (each must retire separately).
-        assert_eq!(can_coalesce_span(None, 0, 1024, 256, 1, None, 256, 1280, 256), None);
+        assert_eq!(can_coalesce_span(Span { arena: None, offset: 0, at: 1024, len: 256 }, 1, Span { arena: None, offset: 256, at: 1280, len: 256 }), None);
         // Piece count saturation guard.
-        assert_eq!(can_coalesce_span(Some(0), 0, 1024, 256, u32::MAX, Some(0), 256, 1280, 256), None);
+        assert_eq!(can_coalesce_span(Span { arena: Some(0), offset: 0, at: 1024, len: 256 }, u32::MAX, Span { arena: Some(0), offset: 256, at: 1280, len: 256 }), None);
 
         // Simulate a stream of cuts and verify total `pieces` equals total cuts (preserving Staging::waiting).
         struct FakeQueued {
@@ -4458,7 +4464,11 @@ mod tests {
             };
             if let Some(prev) = queued.last_mut()
                 && let Some(merged_len) =
-                    can_coalesce_span(prev.arena, prev.offset, prev.at, prev.len, prev.pieces, arena, offset, at, len)
+                    can_coalesce_span(
+                        Span { arena: prev.arena, offset: prev.offset, at: prev.at, len: prev.len },
+                        prev.pieces,
+                        Span { arena, offset, at, len },
+                    )
             {
                 prev.len = merged_len;
                 prev.pieces += 1;
