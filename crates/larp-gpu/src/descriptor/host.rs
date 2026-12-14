@@ -4660,12 +4660,12 @@ mod tests {
     }
 
     #[test]
-    fn portable_layout_on_wine_and_radeon() {
-        assert!(super::probe_large_heap(false, false, None));
-        assert!(!super::probe_large_heap(false, true, None));
-        assert!(super::probe_large_heap(false, true, Some("1")));
-        assert!(!super::probe_large_heap(true, false, None));
-        assert!(!super::probe_large_heap(true, true, Some("1")));
+    fn large_heap_needs_the_uncapped_env() {
+        assert!(!super::probe_large_heap(None));
+        assert!(!super::probe_large_heap(Some("")));
+        assert!(!super::probe_large_heap(Some("0")));
+        assert!(super::probe_large_heap(Some("1")));
+        assert!(super::probe_large_heap(Some(" 1 ")));
     }
 
     #[test]

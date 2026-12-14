@@ -1020,23 +1020,6 @@ mod tests {
     use std::sync::OnceLock;
 
     #[test]
-    fn facial_rig_requires_wave64_on_wine_and_the_portable_heap_layout() {
-        use super::face_rig_supported;
-        assert!(face_rig_supported(true, true, 64, 999_999, 606_783));
-        for (amd, wine, wave, null, heap_view) in [
-            (false, true, 64, 999_999, 606_783),
-            (true, false, 64, 999_999, 606_783),
-            (true, true, 32, 999_999, 606_783),
-            (true, true, 0, 999_999, 606_783),
-            (true, true, 64, 0, 1),
-            (true, true, 64, 2_097_151, 1_703_935),
-            (true, true, 64, 999_999, 606_782),
-        ] {
-            assert!(!face_rig_supported(amd, wine, wave, null, heap_view));
-        }
-    }
-
-    #[test]
     fn shadow_guard_requires_native_blackwell_and_an_affected_driver() {
         let name = "NVIDIA GeForce RTX 5070 Ti";
         let umd = |revision: u64| (32u64 << 48) | (16u64 << 16) | revision;
@@ -1060,31 +1043,6 @@ mod tests {
         })
     }
 
-    // #1107: verify the actual DXIL and its fixed bindings even on a
-    // build machine where the Radeon/Wine replacement stays inactive.
-    #[test]
-    #[ignore = "requires the unpacked release or LARP_SHADER_REPLACE"]
-    fn packaged_facial_rig_uses_only_user_data_and_the_table_srv() {
-        let replacements = super::read(&packaged_dir()).expect("read packaged shader replacements");
-        let file = replacements.files.get(&super::FACE_RIG).expect("packaged CS_FormulaOperation");
-        let mut bindings: Vec<_> = file.bindings
-            .iter()
-            .map(|b| (b.kind, b.space, b.lower, b.upper, b.structure))
-            .collect();
-        bindings.sort_unstable();
-        let tables = u32::from(super::SLOT_TABLES);
-        assert_eq!(
-            bindings,
-            [
-                (2, super::USER_DATA_SPACE, 0, 0, false),
-                (4, super::ROOT_CBV_SPACE, tables, tables, false),
-            ]
-        );
-        assert!(file.views.is_empty() && !file.heap && file.interface.is_none());
-    }
-
-    // Packaging checks file names and digests. Also run both actual files
-    // through the runtime parser and selector for the system in #894.
     #[test]
     #[ignore = "requires the unpacked Windows release from scripts/build-release.ps1"]
     fn packaged_shadow_variant_for_blackwell_616_92() {
@@ -1168,11 +1126,12 @@ mod tests {
             shadow_od: od.map_or_else(OnceLock::new, |byte| OnceLock::from(Some(file(byte)))),
         };
         let mut portable = folder(1, None);
-        let without_face = portable.identity(false);
-        portable.files.insert(super::FACE_RIG, file(9));
+        let without_new = portable.identity(false);
+        let pixel = (ReplacementHash(77), "pixel");
+        portable.files.insert(pixel, file(9));
         assert_eq!(
-            portable.identity(false) != without_face,
-            portable.active(super::FACE_RIG, false).is_some()
+            portable.identity(false) != without_new,
+            portable.active(pixel, false).is_some()
         );
         let mut structured = folder(1, None);
         let base = structured.files.get_mut(&SHADOW).unwrap();

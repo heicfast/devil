@@ -539,7 +539,7 @@ mod tests {
         assert!(!Schedule::Automatic.keep_waiting(1, false));
         for (value, secs) in [("report", 60), ("60", 60), ("8", 8), ("2", 2)] {
             let schedule = Schedule::parse(Some(value)).unwrap();
-            assert!(!schedule.adaptive(true, false));
+            assert!(!schedule.adaptive(true));
             assert_eq!(schedule.interval(), Duration::from_secs(secs));
             assert_eq!(schedule == Schedule::Report, value == "report");
         }
