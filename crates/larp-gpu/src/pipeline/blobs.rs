@@ -28,18 +28,11 @@
 //!   eighth of the commit headroom); a title thread does not wait, and its
 //!   blob is then not kept. What the queue holds
 //!   when the process is killed is lost and compiled again by the next run.
-//! - The host refuses a blob of another adapter, driver or vkd3d-proton
-//!   build (`D3D12_ERROR_ADAPTER_NOT_FOUND`, `D3D12_ERROR_DRIVER_VERSION_MISMATCH`,
+//! - The host refuses a blob of another adapter or driver
+//!   (`D3D12_ERROR_ADAPTER_NOT_FOUND`, `D3D12_ERROR_DRIVER_VERSION_MISMATCH`,
 //!   also for a blob it finds damaged) or of another description
-//!   (`E_INVALIDARG`): vkd3d-proton's `d3d12_cached_pipeline_state_validate`.
-//!   The pipeline is then created without it, the code counted, and the
-//!   entry replaced.
-//!   Under vkd3d-proton each such host has a folder of its own
-//!   ([`vkd3d_host`]), so only a blob it finds damaged is refused there.
-//! - Under vkd3d-proton a pipeline made without a library has a
-//!   `VkPipelineCache` of its own, and its blob holds that cache's data and
-//!   the pipeline's SPIR-V, while vkd3d-proton keeps no cache of its own
-//!   ([`prepare_host`]); with its own cache a blob holds no driver data.
+//!   (`E_INVALIDARG`). The pipeline is then created without it, the code
+//!   counted, and the entry replaced.
 //! - The list of the title's creations (`created`) is appended to by the
 //!   writer (at most every 20 s, from the sweep), and at the end.
 
@@ -73,8 +66,7 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
 
 /// The entries' folder: one of its own with the GPU capture library in
 /// the process, which the host takes no other run's pipelines with
-/// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
-/// made for ([`vkd3d_host`]).
+/// (`crate::pix`).
 fn entries() -> Option<&'static Path> {
     static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
     let dir = DIR.get()?;
@@ -83,24 +75,12 @@ fn entries() -> Option<&'static Path> {
             .get_or_init(|| {
                 if crate::pix::capturing() {
                     dir.join("blobs-pix")
-                } else if let Some(host) = vkd3d_host() {
-                    dir.join(format!("blobs-{host}"))
                 } else {
                     dir.join("blobs")
                 }
             })
             .as_path(),
     )
-}
-
-/// Under vkd3d-proton (Wine), what it took a cached blob by. This fork runs
-/// on native Windows only, so it is always `None` and the entries live in
-/// the plain `blobs` folder.
-fn vkd3d_host() -> Option<&'static str> {
-    // vkd3d-proton (Wine) is out of scope for this fork: on native Windows
-    // with the NVIDIA driver, a cached blob's layout is the driver's own and
-    // no host is read from a pipeline of ours.
-    None
 }
 
 /// Appends the title's creations the list on disk lacks
@@ -120,34 +100,6 @@ pub(crate) fn save_created() {
         Some(Err(e)) => tracing::warn!(error = %e, "pipeline warm manifest: not saved"),
         None => {}
     }
-}
-
-
-/// Called before the host device is made: under Wine (vkd3d-proton), with
-/// pipelines kept on disk, asks vkd3d-proton to keep no cache of its own,
-/// so that a pipeline's cached blob holds what it is made from.
-///
-/// vkd3d-proton keeps a shader cache of its own (`vkd3d-proton.cache` in
-/// the working folder) and then gives the application a library of names
-/// only: it enforces `global_pipeline_cache` (`device_workarounds.c`,
-/// "shader_cache is used, global_pipeline_cache is enforced"), with which
-/// `CreatePipelineLibrary` stores neither the SPIR-V nor the driver's
-/// compiled pipeline (`d3d12_device_CreatePipelineLibrary`). Its own cache
-/// on an NVIDIA card holds shader module identifiers only (2,407 entries of
-/// 200 bytes in one), which answer only while the driver's cache
-/// still has the pipeline; else the DXIL is converted and compiled again.
-/// Measured offline under Proton on the RTX 5090 with the driver's cache
-/// off, 11 compute pipelines, made by one process and loaded by the next:
-/// as before, a library of 1,816 bytes and every load as slow as a compile
-/// (1.7-2.6 s for the 300 KB programs); with this option, 4.2 MB and each
-/// load 1-23 ms. A pipeline made without a library then has a
-/// `VkPipelineCache` of its own, and its cached blob holds that cache's
-/// data and the pipeline's SPIR-V (`vkd3d_serialize_pipeline_state`).
-/// vkd3d-proton reads `VKD3D_CONFIG` once, when the first
-/// device is made, from this process's environment.
-pub(crate) fn prepare_host() {
-    // vkd3d-proton (Wine) is out of scope for this fork: nothing prepares a
-    // `VKD3D_CONFIG` for it on native Windows.
 }
 
 /// Host pipelines made, and created from their blobs, since the start.
@@ -699,9 +651,9 @@ pub(super) fn pipeline(
                     if first {
                         tracing::debug!(
                             error = %e,
-                            "pipeline blobs: the host refused a cached blob (another driver, adapter or vkd3d-proton \
-                             build, or a damaged blob), the pipeline is made without it and its entry replaced; the \
-                             counts line has them by code"
+                            "pipeline blobs: the host refused a cached blob (another driver or adapter, or a damaged \
+                             blob), the pipeline is made without it and its entry replaced; the counts line has them \
+                             by code"
                         );
                     }
                     (format!("its blob refused: {e}"), true)

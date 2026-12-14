@@ -1381,8 +1381,7 @@ pub fn drawn_shaders_to_prepare() -> std::collections::HashSet<String> {
 
 
 /// Shader translation and pipeline creation can share a deferred list
-/// worker's stack (#481). Reserve 8 MiB by default, or 64 MiB on Wine
-/// for vkd3d's DXIL-to-SPIR-V compiler (PR #204). An explicit zero in
+/// worker's stack (#481). Reserve 8 MiB by default; an explicit zero in
 /// LARP_WORKER_STACK_MB leaves the stack size to Rust.
 pub fn worker_builder() -> std::thread::Builder {
     let builder = std::thread::Builder::new();
@@ -1407,11 +1406,6 @@ fn worker_stack_override_preserves_zero_and_caps_large_requests() {
     assert_eq!(worker_stack_mb(Some("1")), 1);
     assert_eq!(worker_stack_mb(Some(" 32 ")), 32);
     assert_eq!(worker_stack_mb(Some("4096")), 1024);
-}
-
-/// Before the host device is made (`blobs::prepare_host`).
-pub(crate) fn prepare_host() {
-    blobs::prepare_host();
 }
 
 /// At the end of a run: the pipelines' blobs still queued are written

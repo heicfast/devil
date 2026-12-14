@@ -1364,18 +1364,19 @@ impl Guards {
 }
 
 /// How long a block the title writes again soon after it was guarded is
-/// left open (`LARP_GUARD_HOT=<ms>`; 20 under Wine unless set, off
-/// elsewhere; `0`: off). Ported from the Darner fork (`DARNER_GUARD_HOT`,
-/// commit de5c6f678): a write fault that opens a block within that time of
-/// its guarding makes it rest that long unguarded. Meanwhile every
-/// guarding of a range holding it reports it written (it is not clean), so
-/// its copy takes it at every refresh: no write is missed, with no fault and
-/// no change of protection. Under Wine both cost far more than on Windows
-/// (a fault is a signal, and each protection change waits for Wine's one
-/// lock over the address space); the prologue's streaming makes thousands a
-/// second. Measured there (RTX 5070 Ti, Proton): frames over 70 ms 331 ->
-/// 286 with 20 ms, the frame rate after it unchanged; 50 ms cut as many
-/// but cost 1.4 fps.
+/// left open (`LARP_GUARD_HOT=<ms>`; off unless set; `0`: off). Ported
+/// from the Darner fork (`DARNER_GUARD_HOT`, commit de5c6f678): a write
+/// fault that opens a block within that time of its guarding makes it
+/// rest that long unguarded. Meanwhile every guarding of a range holding
+/// it reports it written (it is not clean), so its copy takes it at
+/// every refresh: no write is missed, with no fault and no change of
+/// protection. (The knob dates from under Wine, where a fault is a
+/// signal and each protection change waits for Wine's one lock over the
+/// address space, and the prologue's streaming made thousands a second;
+/// measured there, RTX 5070 Ti, Proton: frames over 70 ms 331 -> 286
+/// with 20 ms, the frame rate after it unchanged; 50 ms cut as many but
+/// cost 1.4 fps. Under Wine both cost far more than on Windows, so it
+/// stays off here.)
 fn hot() -> Option<std::time::Duration> {
     static HOT: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
     *HOT.get_or_init(|| {

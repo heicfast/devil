@@ -2134,8 +2134,6 @@ fn adapter_filter_rejects_software_and_accepts_both_hardware_vendors() {
 }
 
 fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
-    // Before the device: vkd3d-proton reads its options when it is made.
-    crate::pipeline::prepare_host();
     // And PIX's capture libraries hook its making.
     crate::pix::load();
     // SAFETY: plain D3D12 object creation with valid descriptions.
@@ -2211,6 +2209,15 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             vram_mib = desc.DedicatedVideoMemory >> 20,
             "host device: selected hardware adapter"
         );
+        if !nvidia {
+            tracing::warn!(
+                name,
+                vendor = format_args!("{:#06x}", desc.VendorId),
+                "host device: this adapter is outside the fork's scope (Windows 11, Intel CPU, \
+                 NVIDIA RTX 50); DLSS, Streamline frame generation and the NVIDIA driver \
+                 integrations stay off, and nothing about it is tested"
+            );
+        }
         if nvidia {
             if usage.needs_streamline() {
                 crate::streamline::init(&device);
@@ -10509,8 +10516,10 @@ impl Host {
     /// flight ([`Host::behind_copies`], [`Host::graphics_send`]): a list
     /// that holds nothing of the tiles may still read or write them there.
     /// Even a new mapping can race a copy to another chunk of the same
-    /// resource (D3D12 message 1047). Order these on AMD by default, with
-    /// `LARP_TILES_AFTER_COPIES=0` or `1` overriding new mappings only.
+    /// resource (D3D12 message 1047). The ordering is opt-in
+    /// (`LARP_TILES_AFTER_COPIES=1`, off by default: it was needed on the
+    /// AMD adapters the fork no longer runs, and others have measured fine
+    /// without it, larpcity/larp#5693).
     /// Under the submission lock, publish prior copies before the graphics
     /// wait. Only after the mapping can a later copy wait on its tile fence.
     /// Every compute submission goes behind the send ([`Host::sends_signal`]).
@@ -14483,10 +14492,11 @@ fn unfinished_flights() {
 }
 
 /// Diagnostics: the rest of a wait for the card that already took long, in
-/// 1 s slices; a removed host device ends the run here. With vkd3d-proton's
-/// fault report or breadcrumbs on (`VKD3D_CONFIG=fault`, `breadcrumbs`) a
-/// removed device's fences stay where they were (its `command.c`,
-/// `d3d12_device_removed_unblocks_fences`), so the wait would never end.
+/// 1 s slices; a removed host device ends the run here. (The slicing dates
+/// from vkd3d-proton, whose fault report or breadcrumbs on
+/// `VKD3D_CONFIG=fault` left a removed device's fences where they were,
+/// its `d3d12_device_removed_unblocks_fences`, so the wait would never
+/// end.)
 #[cfg(feature = "diagnostics")]
 fn wait_long(event: HANDLE, what: &str) {
     loop {
@@ -14849,7 +14859,7 @@ pub(crate) fn vsync_requested() -> bool {
 }
 
 /// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
-/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain/FSR/XeSS paths and on
+/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on the plain path and on
 /// Streamline DLSS-G when `is_vsync_support_available` is supported (falling
 /// back to `Present(0, 0)` if Streamline explicitly reports VSync unsupported).
 pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
