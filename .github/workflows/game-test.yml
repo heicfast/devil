@@ -26,6 +26,8 @@ permissions:
 
 jobs:
   harness:
+    # Skip the auto-trigger when the build failed (manual dispatch still works).
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -33,11 +35,33 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: vodka-win64-scope
-          path: bin
+      - name: Download build artifact (from the latest successful build)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $runs = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/windows-build.yml/runs?status=success&per_page=1"
+          $run = $runs.workflow_runs | Select-Object -First 1
+          if (-not $run) { Write-Host "::error::no successful Windows build yet; run that workflow first"; exit 1 }
+          Write-Host "Using artifact from build run $($run.id) ($($run.head_sha.Substring(0,7)))"
+          $aid = $null
+          try {
+            $art = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
+              "https://api.github.com/repos/${{ github.repository }}/actions/runs/$($run.id)/artifacts?per_page=100"
+            $aid = ($art.artifacts | Where-Object { $_.name -eq 'vodka-win64-scope' } | Select-Object -First 1).id
+          } catch {}
+          if (-not $aid) { Write-Host "::error::artifact vodka-win64-scope missing on run $($run.id)"; exit 1 }
+          $zip = Invoke-WebRequest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$aid/zip" -OutFile bin.zip -SkipHttpErrorCheck
+          if (-not (Test-Path bin.zip) -or (Get-Item bin.zip).Length -lt 1KB) { Write-Host "::error::artifact download failed"; exit 1 }
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Expand-Archive bin.zip -DestinationPath bin -Force
+          if (-not (Test-Path bin\vodka.exe) -and -not (Test-Path bin\target\release\vodka.exe)) {
+            Write-Host "::error::vodka.exe not in the artifact"; exit 1
+          }
+          if (Test-Path bin\target\release\vodka.exe) { Move-Item bin\target\release\vodka.exe bin\vodka.exe -Force }
+          Remove-Item bin.zip -Force
 
       - name: Download game copy (private release asset)
         env:
