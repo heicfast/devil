@@ -4153,7 +4153,6 @@ impl HeapScatter {
 /// card's memory off (`make_card_work`).
 /// shortcut: the final mixing is not one-to-one, so a change in one thread's
 /// steps changes its hash before that mixing, not certainly after it.
-
 pub(crate) const CARD_COMPARE_WIDE: &str = r#"
 cbuffer Span : register(b0) {
     uint first;
@@ -6911,9 +6910,11 @@ impl Drop for MmcssGuard {
 /// MMCSS `"Games"` registration.
 fn boost_mmcss_games() -> MmcssGuard {
     static USE_MMCSS: OnceLock<bool> = OnceLock::new();
-    let use_mmcss = *USE_MMCSS.get_or_init(|| match std::env::var("LARP_MMCSS_RELAY").ok().as_deref().map(str::trim) {
-        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
-        _ => false,
+    let use_mmcss = *USE_MMCSS.get_or_init(|| {
+        matches!(
+            std::env::var("LARP_MMCSS_RELAY").ok().as_deref().map(str::trim),
+            Some("1" | "on" | "true" | "ON" | "TRUE")
+        )
     });
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
@@ -8975,7 +8976,7 @@ impl Host {
         let handles: Vec<u64> = shows.iter().map(|(handle, _)| *handle).collect();
         // Publish the card reads only after ExecuteCommandLists, including
         // when this prelude is coalesced with a later graphics submission.
-        if let Some(batch) = coalesce.as_deref_mut() {
+        if let Some(batch) = coalesce {
             batch.mips_sent.extend_from_slice(&handles);
         } else {
             crate::mips::sent(&handles);
@@ -14621,7 +14622,7 @@ impl Batch {
             }
             #[cfg(not(feature = "diagnostics"))]
             {
-                let items: Vec<_> = self.refreshes.drain(..).collect();
+                let items: Vec<_> = std::mem::take(&mut self.refreshes);
                 crate::shadow::wide_for_each(items, copy);
             }
             let copied = bytes.swap(0, Ordering::Relaxed);
@@ -17346,10 +17347,10 @@ fn startup_borderless(asked: u8, env_mode: Option<&str>) -> bool {
     match asked {
         ASKED_WINDOWED => false,
         ASKED_BORDERLESS => true,
-        _ => match env_mode.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("windowed" | "window" | "0") => false,
-            _ => true,
-        },
+        _ => !matches!(
+            env_mode.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+            Some("windowed" | "window" | "0")
+        ),
     }
 }
 

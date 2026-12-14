@@ -254,10 +254,11 @@ pub fn status() -> String {
         taken if taken != NOT_TAKEN && native_fallback(taken) => {
             said.push("Series S native mode unavailable. Using Quality.".to_owned());
         }
-        taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
-            DLSS => said.push("DLSS answers.".to_owned()),
-            _ => {}
-        },
+        taken => {
+            if upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) == DLSS {
+                said.push("DLSS answers.".to_owned());
+            }
+        }
     }
     said.join(" ")
 }

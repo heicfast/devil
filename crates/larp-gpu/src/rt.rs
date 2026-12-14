@@ -773,17 +773,17 @@ static DECLARED: Mutex<Vec<(String, [u64; 3])>> = Mutex::new(Vec::new());
 fn count(hash: &str, what: usize) {
     if let Some(k) = u64::from_str_radix(hash, 16).ok().and_then(larp_shader::emit::sites::program) {
         P[k][what].fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    #[cfg(feature = "diagnostics")]
-    if what < 3 {
-        let mut d = DECLARED.lock().unwrap_or_else(|e| e.into_inner());
-        match d.iter_mut().find(|e| e.0 == hash) {
-            Some(e) => e.1[what] += 1,
-            None => {
-                let mut n = [0; 3];
-                n[what] = 1;
-                d.push((hash.to_owned(), n));
+    } else {
+        #[cfg(feature = "diagnostics")]
+        if what < 3 {
+            let mut d = DECLARED.lock().unwrap_or_else(|e| e.into_inner());
+            match d.iter_mut().find(|e| e.0 == hash) {
+                Some(e) => e.1[what] += 1,
+                None => {
+                    let mut n = [0; 3];
+                    n[what] = 1;
+                    d.push((hash.to_owned(), n));
+                }
             }
         }
     }
@@ -2212,10 +2212,10 @@ fn drop_unbuilt() -> bool {
 }
 
 fn drop_unbuilt_for(asked: Option<&str>) -> bool {
-    match asked.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("1" | "on" | "true") => true,
-        _ => false,
-    }
+    matches!(
+        asked.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("1" | "on" | "true")
+    )
 }
 
 #[test]

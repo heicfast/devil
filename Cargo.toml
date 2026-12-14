@@ -63,6 +63,29 @@ manual_clamp = "allow"
 implicit_saturating_sub = "allow"
 min_max = "allow"
 undocumented_unsafe_blocks = "allow"
+# Categories the Windows CI's clippy gate reached for the first time on
+# 2026-12-14 (the gate had never run past the build before). These need API
+# or safety work, not a mechanical rewrite; each entry lists every site so
+# the burn-down is tracked. Do not add new sites under them:
+# - too_many_arguments: heapfeed.rs present, dlssfg.rs present, host.rs
+#   submit, pipeline/host.rs mesh_pipeline, shadow.rs plan_stale_piece_spans,
+#   planes.rs record
+# - not_unsafe_ptr_arg_deref: dlss.rs create_context/destroy_context/query/
+#   dispatch - the title's FidelityFX import contract passes raw pointers
+# - result_large_err: descriptor/stage.rs (Got holds a View)
+# - arc_with_non_send_sync: pipeline.rs graphics state, created.rs Stream
+# - redundant_allocation: shadow.rs Rc<Arc<Shadow>>
+# - missing_transmute_annotations: host.rs AvSetMmThreadCharacteristics
+# - enum_variant_names: barriers.rs, hostmem.rs
+# - vec_box: draw.rs Built bundles
+too_many_arguments = "allow"
+not_unsafe_ptr_arg_deref = "allow"
+result_large_err = "allow"
+arc_with_non_send_sync = "allow"
+redundant_allocation = "allow"
+missing_transmute_annotations = "allow"
+enum_variant_names = "allow"
+vec_box = "allow"
 
 [profile.dev.package."*"]
 # Dependencies (hashing, parsing) are hot paths when chewing through

@@ -190,10 +190,7 @@ pub fn ask(count: u32) -> u32 {
 /// any time; taken at the title's next present.
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
-        match which {
-            Some(n @ 1) => n,
-            _ => 0,
-        },
+        which.filter(|&n| n == 1).unwrap_or_default(),
         Relaxed,
     );
 }
