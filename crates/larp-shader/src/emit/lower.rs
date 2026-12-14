@@ -3120,14 +3120,8 @@ pub fn host_uses_wave32() -> bool {
     if let Some(wave32) = TEST_HOST_WAVE32.get() {
         return wave32;
     }
-    FORCED_WAVE32.get() || HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
+    HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
 }
-
-thread_local! {
-    /// See [`with_forced_wave32`].
-    static FORCED_WAVE32: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 
 /// Whether this thread translates for lane pairs ([`LANE_PAIRS`]).
 pub(super) fn in_lane_pairs() -> bool {

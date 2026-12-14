@@ -376,8 +376,6 @@ pub(crate) struct Shader {
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
-    /// Every UAV globally coherent (`lower::coherent_views_enabled`).
-    pub coherent_views: bool,
     /// A compute shader with this thread-group size.
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
@@ -467,7 +465,6 @@ impl Shader {
             root_uavs: Vec::new(),
             flags: 0,
             ordered_views: false,
-            coherent_views: false,
             threads: None,
             wave_size: None,
             lds_dwords: 0,
@@ -779,8 +776,7 @@ impl Shader {
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null]);
-            v
+            self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null])
         } else if sampler {
             // A sampler heap has at most 2,048 samplers on any host: an
             // index past that (a number read from memory the host has not
@@ -789,8 +785,7 @@ impl Shader {
             // heap smaller than 2,048 would need.
             let last = self.m.i32(2047);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
-            v
+            self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last])
         } else {
             index
         };
@@ -817,8 +812,6 @@ impl Shader {
         } else {
             props.0
         };
-        // (bit 14: globally coherent)
-        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
         self.annotate(block, h, props0, props.1)
     }
 

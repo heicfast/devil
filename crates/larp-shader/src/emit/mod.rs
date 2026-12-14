@@ -400,8 +400,7 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     translate_for_host(container)
 }
 
-/// [`translate`] with the forms of the host's wave size (or those [`lower::with_forced_wave32`]
-/// asks for).
+/// [`translate`] with the forms of the host's wave size.
 fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
@@ -507,8 +506,8 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
 /// quad ([`structure::live_quad_sources`]) and does not translate so is translated with them
 /// leaving at the kill ([`structure::without_live_quads`]), as before they went on. With
 /// [`no_live_quads`] on, the first form is not tried: such a program is translated with every
-/// lane going on past the kill if `LARP_KILLS_GO_ON` takes it ([`kills_go_on`]: an AMD
-/// card's default but on RDNA 2, unless turned off), else with the killed lanes leaving at the
+/// lane going on past the kill if `LARP_KILLS_GO_ON` takes it ([`kills_go_on`]: a switch of
+/// the layer's, unset by default), else with the killed lanes leaving at the
 /// kill.
 fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
@@ -541,14 +540,14 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
     }
 }
 
-/// Whether killed pixels leave at the kill rather than go on with their quad: on AMD hosts,
-/// where the other form lost the device seconds into the world (larp #353, #430; why AMD's
-/// driver faults on it is not known). `LARP_NO_LIVE_QUADS`: `1` on, `0` off.
+/// Whether killed pixels leave at the kill rather than go on with their quad, a workaround
+/// kept from where the other form lost the device seconds into the world (larp #353, #430,
+/// seen on AMD hosts; why that driver faults on it is not known). Off unless asked for.
+/// `LARP_NO_LIVE_QUADS`: `1` on, `0` off.
 pub fn no_live_quads() -> bool {
-    match std::env::var("LARP_NO_LIVE_QUADS").ok().as_deref().map(str::trim) {
-        Some("1") => true,
-        _ => false,
-    }
+    std::env::var("LARP_NO_LIVE_QUADS")
+        .ok()
+        .is_some_and(|v| v.trim() == "1")
 }
 
 /// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs
@@ -1004,12 +1003,10 @@ fn choose_form(
             }
         }
         let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
-        for f in &forms {
-            if let Some((p, st, io, res)) = f {
-                let again = emit_program(c, native, p, st, io, res);
-                if done(&again) {
-                    return again.map(|(shader, _)| shader);
-                }
+        for (p, st, io, res) in forms.iter().flatten() {
+            let again = emit_program(c, native, p, st, io, res);
+            if done(&again) {
+                return again.map(|(shader, _)| shader);
             }
         }
         // exact first: each host wave on its own where that is exact (the idiom, every
@@ -1068,12 +1065,10 @@ fn choose_form(
         }
         if !exact_only {
             // Last: every mask and lane read per host wave.
-            for f in &forms {
-                if let Some((p, st, io, res)) = f {
-                    let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
-                    if done(&local) {
-                        return local.map(|(shader, _)| shader);
-                    }
+            for (p, st, io, res) in forms.iter().flatten() {
+                let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                if done(&local) {
+                    return local.map(|(shader, _)| shader);
                 }
             }
             let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));

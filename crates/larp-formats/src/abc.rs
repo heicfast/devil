@@ -97,6 +97,9 @@ impl Code {
         self.op_u30(0x2C, string)
     }
     #[must_use]
+    // The AVM2 opcode's own name (`not`, 0x96), as the methods around it;
+    // not the standard trait's.
+    #[allow(clippy::should_implement_trait)]
     pub fn not(self) -> Self {
         self.op(0x96)
     }

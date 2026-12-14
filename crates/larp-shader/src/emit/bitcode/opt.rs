@@ -2263,8 +2263,10 @@ impl Module {
                             return Some(self.f32(r.to_bits()));
                         }
                     }
+                    // The guards compare floats, which no pattern can
+                    // (`clippy::redundant_guards` suggests `Some(0.0)`).
+                    #[allow(clippy::redundant_guards)]
                     match (op, fa, fb) {
-                        (Bin::Add, _, Some(y)) if y == 0.0 => return Some(a),
                         (Bin::Add, Some(x), _) if x == 0.0 => return Some(b),
                         (Bin::Sub, Some(x), _) if x == 0.0 => return self.negated_float(b),
                         (Bin::Sub, _, Some(y)) if y == 0.0 => return Some(a),
@@ -5001,11 +5003,11 @@ impl Module {
                             ok = false;
                             break;
                         }
-                        if let V::Inst(id) = first {
-                            if phi_marks[id as usize] == phi_gen {
-                                ok = false;
-                                break;
-                            }
+                        if let V::Inst(id) = first
+                            && phi_marks[id as usize] == phi_gen
+                        {
+                            ok = false;
+                            break;
                         }
                         phi_vals.push((p, first));
                     }
@@ -5983,10 +5985,10 @@ impl Module {
                         } else if let Some((x, y)) = single_mul(b_op) {
                             if let Some(kx) = self.f32_value(x).filter(|v| v.is_finite()) {
                                 Some((self.f32((-kx).to_bits()), y, a))
-                            } else if let Some(ky) = self.f32_value(y).filter(|v| v.is_finite()) {
-                                Some((x, self.f32((-ky).to_bits()), a))
                             } else {
-                                None
+                                self.f32_value(y)
+                                    .filter(|v| v.is_finite())
+                                    .map(|ky| (x, self.f32((-ky).to_bits()), a))
                             }
                         } else {
                             None
