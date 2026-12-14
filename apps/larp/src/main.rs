@@ -226,6 +226,11 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
+    /// Print the CPU the runtime sees: vendor, brand, family/model,
+    /// microarchitecture, instruction sets (AVX2, AVX-VNNI, AVX-512,
+    /// AMX) and, on a hybrid Intel part, the P- and E-core counts
+    /// (`larp-core` `cpu.rs`). For support reports.
+    Cpu,
     /// Put NVIDIA's shader heap setting into this program's driver profile
     /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
     /// administrator rights, 3 nothing to do here.
@@ -345,8 +350,43 @@ fn main() -> Result<()> {
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
         Command::Config => show_config(),
+        Command::Cpu => show_cpu(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }
+}
+
+/// The CPU the runtime sees, one line per field (the `Cpu` command):
+/// what a support report pastes, and what the worker sizing and the
+/// launcher's requirement lines read.
+fn show_cpu() -> Result<()> {
+    let c = larp_core::cpu::cpu();
+    let (family, model) = c.family_model;
+    let sets = [
+        ("avx2", c.avx2),
+        ("avx_vnni", c.avx_vnni),
+        ("avx512", c.avx512),
+        ("amx", c.amx),
+    ]
+    .iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| *name)
+    .collect::<Vec<_>>()
+    .join(" ");
+    println!("vendor       : {}", c.vendor);
+    println!("brand        : {}", c.brand);
+    println!("family/model : {family:#x}/{model:#x}");
+    println!("microarch    : {}", c.microarch);
+    println!("generation   : {}", c.generation);
+    println!("instruction sets: {}", if sets.is_empty() { "none beyond the baseline".into() } else { sets });
+    match &c.hybrid {
+        Some(h) => println!(
+            "cores        : {} P-cores ({} threads), {} E-cores ({} threads)",
+            h.p_cores, h.p_threads, h.e_cores, h.e_threads
+        ),
+        None => println!("cores        : {} logical (no hybrid topology)", c.logical),
+    }
+    println!("logical      : {}", c.logical);
+    Ok(())
 }
 
 fn show_config() -> Result<()> {
