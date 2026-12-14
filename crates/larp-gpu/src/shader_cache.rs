@@ -277,6 +277,16 @@ fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
+        // And the pixel-kill form `LARP_KILLS_GO_ON` picks where
+        // `LARP_NO_LIVE_QUADS` is on (`all`, or a list of programs):
+        // without it here a run with a form set is served the
+        // translations an earlier run cached with another form. Where it
+        // changes no translation it adds nothing, so the keys of the
+        // runs it changes nothing for stay as they were.
+        if let Some(kills) = larp_shader::emit::kills_go_on_key() {
+            hash.update(&(kills.len() as u64).to_le_bytes());
+            hash.update(kills.as_bytes());
+        }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
         *hash.finalize().as_bytes()

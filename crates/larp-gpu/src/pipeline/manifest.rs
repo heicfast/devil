@@ -700,6 +700,12 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
             }
         }
     }
+    // As `crate::shader_cache::build`: the pixel-kill form
+    // `LARP_KILLS_GO_ON` picks, where it changes a translation.
+    if let Some(kills) = larp_shader::emit::kills_go_on_key() {
+        hash.update(&(kills.len() as u64).to_le_bytes());
+        hash.update(kills.as_bytes());
+    }
     *hash.finalize().as_bytes()
 }
 
