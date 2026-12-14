@@ -74,7 +74,7 @@ fn water_fallback_uses_the_guided_taps_ray_flag() {
 
 #[test]
 fn heap_load_kind_marks_raw_reads_by_the_stride() {
-    use crate::emit::{VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
+    use crate::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
     for (word, expected) in [
         (0, (0, 0)),
         (SLOT_STRIDE_CBV, (0, 0)),
@@ -102,15 +102,11 @@ fn heap_load_kind_marks_raw_reads_by_the_stride() {
 
 #[test]
 fn explicit_format_buffer_loads_use_the_raw_heap_guard() {
-    use crate::emit::SLOT_STRIDE_CBV;
     // GFX10 format 1 is R8_UNORM. A four-channel read also synthesizes
     // alpha, so the guard must cover conversion as well as the raw read.
     assert!(super::raw_buffer_handle(true, Some(1)));
     assert!(super::raw_buffer_handle(false, None));
     assert!(!super::raw_buffer_handle(true, None));
-
-    // raw_heap_load_guard and its stride/active combinations were the
-    // Radeon-only heap path; the guard is gone with it.
 }
 
 #[test]
