@@ -501,7 +501,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                         shader = larp_gpu::pipeline::shader_for_preparation(&bytes, name, shader);
                         if let Ok(s) = &shader {
                             check = mode.check_resolved(s.stage, used, mesh_support, || {
-                                let result = check_pipeline(device, name, s, &mut stubs);
+                                let result = check_pipeline(device, s, &mut stubs);
                                 #[cfg(feature = "diagnostics")]
                                 if let Err(error) = &result
                                     && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
