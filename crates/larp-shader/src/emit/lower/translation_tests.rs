@@ -74,7 +74,7 @@ fn water_fallback_uses_the_guided_taps_ray_flag() {
 
 #[test]
 fn heap_load_kind_marks_raw_reads_by_the_stride() {
-    use crate::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
+    use crate::emit::{VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
     for (word, expected) in [
         (0, (0, 0)),
         (SLOT_STRIDE_CBV, (0, 0)),
