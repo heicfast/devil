@@ -542,7 +542,7 @@ export const friendlyDescriptions: Record<string, string> = {
   upscaler_sharpening: 'Adjusts edge sharpness after upscaling.',
   upscaler_sharpener: 'RCAS reduces halos. CAS brings out fine detail.',
   frame_generation: 'Adds extra frames for smoother motion.',
-  frame_generator: 'DLSS needs an RTX card. FSR works on most GPUs.',
+  frame_generator: 'DLSS needs an RTX card.',
   reflex: 'Reduces the delay between input and what you see.',
   texture_detail: 'Lower this if you run out of video memory.',
   motion_blur: 'Blurs movement to make it look smoother.',
@@ -601,8 +601,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'default', label: 'Auto' },
     { value: 'off', label: 'Game Default (TAAU)' },
     { value: 'dlss', label: 'DLSS' },
-    { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
   ],
   upscaler_sharpener: [
     { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
@@ -617,8 +615,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   frame_generator: [
     { value: 'default', label: 'Auto' },
     { value: 'dlss', label: 'DLSS' },
-    { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
   ],
   reflex: [
     { value: 'default', label: 'Auto' },
@@ -672,8 +668,6 @@ export const runtimeHighlights: Record<string, string> = {
   dlss: 'RTX Upscaling',
   'dlss-rr': 'RTX Ray Reconstruction',
   'dlss-int8': 'RTX 20/30 INT8 Acceleration',
-  fsr: 'Universal FSR',
-  xess: 'Intel XeSS SR + FG',
   streamline: 'DLSS Frame Gen + Reflex',
   mfg: 'RTX 20/30/40 DLSS FG Unlocker',
 }
@@ -735,10 +729,10 @@ const renderScales = new Map([
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
   const output = outputSize(profile, resolution)
-  const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
+  const backend = upscaler === 'default' ? 'dlss' : upscaler
   const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
   const scale = renderScales.get(effective)
-  if (!scale || !/^\d+x\d+$/.test(output) || !['dlss', 'fsr', 'xess'].includes(backend)) return ''
+  if (!scale || !/^\d+x\d+$/.test(output) || backend !== 'dlss') return ''
   const unit = backend === 'dlss' && scale === 1 ? 1 : 16
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit

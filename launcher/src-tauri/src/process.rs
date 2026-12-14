@@ -336,12 +336,9 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_SHADER_REPLACE",
     "LARP_DATA_DIR",
     "LARP_DLSS_PATH",
-    "LARP_FSR_PATH",
-    "LARP_XESS_PATH",
     "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
-    "LARP_XESS_FG",
     "LARP_MFG_UNLOCKER",
     "LARP_DLSS_PRESET",
     "LARP_DLSS_INT8",
@@ -509,22 +506,9 @@ fn prepare_command_for_adapter(
     // The offline host skips presentation plugins and the title's mod loader.
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
         .unwrap_or_else(|| root.join("dlss"));
-    let fsr_dir = resolve_runtime_dir(
-        root,
-        &paths.game_dir,
-        "fsr",
-        "amd_fidelityfx_loader_dx12.dll",
-    )
-    .unwrap_or_else(|| root.join("fsr"));
-    let xess_dir = resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess.dll")
-        .or_else(|| resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess_fg.dll"))
-        .unwrap_or_else(|| root.join("xess"));
     let streamline_dir =
         resolve_runtime_dir(root, &paths.game_dir, "streamline", "sl.interposer.dll");
-    child
-        .env("LARP_DLSS_PATH", dlss_dir)
-        .env("LARP_FSR_PATH", fsr_dir)
-        .env("LARP_XESS_PATH", &xess_dir);
+    child.env("LARP_DLSS_PATH", dlss_dir);
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
@@ -533,33 +517,16 @@ fn prepare_command_for_adapter(
     } else {
         Values::new()
     };
-    let xess_fg_mult = if saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
-    {
-        match saved_settings.get("frame_generation").map(String::as_str) {
-            Some("2x") => Some("2"),
-            Some("3x") => Some("3"),
-            Some("4x") => Some("4"),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    if let Some(mult) = xess_fg_mult {
-        if kind == Kind::Play {
-            child.env("LARP_XESS_FG", mult);
-        }
-    } else {
-        match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
-            Ok(Some(mfg)) => {
-                child.env("LARP_MFG_UNLOCKER", mfg);
-                if kind == Kind::Play {
-                    mark_mfg_menu_seen(root);
-                }
+    match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
+        Ok(Some(mfg)) => {
+            child.env("LARP_MFG_UNLOCKER", mfg);
+            if kind == Kind::Play {
+                mark_mfg_menu_seen(root);
             }
-            // A stale optional DLL path must not block offline preparation.
-            Err(error) if kind == Kind::Play => return Err(error),
-            _ => {}
         }
+        // A stale optional DLL path must not block offline preparation.
+        Err(error) if kind == Kind::Play => return Err(error),
+        _ => {}
     }
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
@@ -3087,8 +3054,6 @@ mod tests {
                 "LARP_RT",
                 "LARP_ULTRAWIDE",
                 "LARP_DLSS_PATH",
-                "LARP_FSR_PATH",
-                "LARP_XESS_PATH",
             ],
         );
 
@@ -3096,7 +3061,6 @@ mod tests {
             ("streamline", "sl.interposer.dll"),
             ("mfg", "MFGUnlocker.dll"),
             ("dlss-int8", "dlssg_sm86.dll"),
-            ("xess", "libxess_fg.dll"),
         ] {
             let path = cfg.paths.game_dir.join("bin").join(dir);
             fs::create_dir_all(&path).unwrap();
@@ -3115,7 +3079,6 @@ mod tests {
             &[
                 "LARP_STREAMLINE_DIR",
                 "LARP_MFG_UNLOCKER",
-                "LARP_XESS_PATH",
                 "LARP_DLSS_INT8",
                 "LARP_DLSS_INT8_DIR",
                 "LARP_RESOLUTION",
@@ -3130,7 +3093,7 @@ mod tests {
     }
 
     #[test]
-    fn balanced_respects_xess_and_tolerates_missing_play_only_files() {
+    fn balanced_tolerates_missing_play_only_files() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut cfg = shader_config(root);
@@ -3146,11 +3109,10 @@ mod tests {
         fs::write(&cfg.launch.mfg_unlocker, b"marker").unwrap();
         let ini = settings::path(&cfg.paths.data_dir);
         fs::create_dir_all(ini.parent().unwrap()).unwrap();
-        let saved = b"frame_generator=xess\nframe_generation=2x\n";
+        let saved = b"frame_generation=2x\n";
         fs::write(&ini, saved).unwrap();
         for kind in [Kind::Shaders, Kind::Play] {
             let child = prepare_command_for_adapter(&cfg, root, kind, None).unwrap();
-            assert!(child_env(&child, "LARP_MFG_UNLOCKER").is_none());
             assert_eq!(
                 child_env(&child, NATIVE_MODS_OVERRIDE),
                 Some(std::ffi::OsStr::new("1"))
@@ -3383,8 +3345,7 @@ mod tests {
             "LARP_GAME_DIR",
             "LARP_RT",
             "LARP_NO_TEARING",
-            "LARP_XESS_FG",
-            "LARP_XESS_PATH",
+            "LARP_MFG_UNLOCKER",
         ] {
             assert!(
                 literals.iter().any(|k| k == key),

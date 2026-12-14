@@ -23,11 +23,10 @@ interface Selection {
 }
 
 export function runtimePlan(packages: Package[], gpu: Hardware | undefined, selected: Selection) {
-  const target = vendor(gpu)
-  const rtx = target === 'nvidia'
-  const automatic = rtx ? 'dlss' : 'fsr'
-  const provider = (value: string) =>
-    value === 'default' || (!rtx && value === 'dlss') ? automatic : value
+  // This fork is NVIDIA-only: DLSS is the one upscaler and frame generator.
+  // An explicit off still means no upscaler runtime at all.
+  const provider = (value: string) => (value === 'off' ? 'off' : 'dlss')
+
   const up = provider(selected.upscaler)
   const fg = provider(selected.generator)
   const wanted = new Set(['agility', 'sdl'])

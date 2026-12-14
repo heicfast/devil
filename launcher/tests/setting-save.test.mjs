@@ -9,7 +9,7 @@ import { vendor } from '../src/runtimePlan.ts'
 // Evaluate the real handlers from main.ts without booting Tauri (same pattern as rollback.test.mjs).
 const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
 const names = [
-  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu',
+  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu',
   'detectHardware', 'compactGpuName', 'getFieldDimState', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
 ]
 const variables = ['TITLE_CASE', 'hardwarePending']
@@ -60,7 +60,7 @@ function detecting(tab, saved) {
     },
     icons: {}, friendlyDescriptions: {}, esc: String, tx: String, isTitleModified: () => true,
     displayChoice: app.settingValue, renderResolutionSelectHtml: () => '', renderUpscalerModeSelectHtml: () => '',
-    renderXessBannerOnPlay: () => '', renderMfgBannerOnPlay: () => '',
+    renderMfgBannerOnPlay: () => '',
   })
   if (tab === 'Play') app.updateQuickGraphics()
   else app.drawSettingsTabContent()
@@ -70,7 +70,7 @@ function detecting(tab, saved) {
 
 test('Play and Settings wait for GPU detection before accepting Auto or reset, then save once', async () => {
   for (const [tab, gpu, amount] of [['Play', amd, '3x'], ['Settings', intel, '4x']]) {
-    const app = detecting(tab, { frame_generator: 'xess', frame_generation: amount })
+    const app = detecting(tab, { frame_generator: 'dlss', frame_generation: amount })
     assert.match(app.html, /generator-disabled/)
     if (tab === 'Settings') assert.match(app.html, /data-revert-key="frame_generator"[^>]* disabled>/)
     app.probe.resolve(gpu)
@@ -80,14 +80,15 @@ test('Play and Settings wait for GPU detection before accepting Auto or reset, t
     assert.equal(app.settingValue('frame_generation'), amount)
     assert.equal(app.flashes.length, 0)
     app.saveTitleSetting('frame_generator', 'default')
-    assert.deepEqual(app.batch, { frame_generator: 'default', frame_generation: '2x' })
+    assert.deepEqual(app.batch, { frame_generator: 'default' })
+    assert.equal(app.settingValue('frame_generation'), amount)
     assert.equal(app.flashes.length, 1)
   }
 })
 
 test('NVIDIA, unknown and failed probes unlock Auto without rewriting high multipliers', async () => {
   for (const gpu of [nvidia, { gpu: null }, undefined]) {
-    const app = detecting('Play', { frame_generator: 'xess', frame_generation: '4x' })
+    const app = detecting('Play', { frame_generator: 'dlss', frame_generation: '4x' })
     if (gpu) {
       app.probe.resolve(gpu)
       await app.done
@@ -105,7 +106,7 @@ test('NVIDIA, unknown and failed probes unlock Auto without rewriting high multi
 })
 
 test('probe completion cannot edit an Auto profile loaded during startup or undo a later Off choice', async () => {
-  const app = detecting('Settings', { frame_generator: 'xess', frame_generation: '3x' })
+  const app = detecting('Settings', { frame_generator: 'dlss', frame_generation: '3x' })
   app.config.paths.dataDir = 'B'
   app.values = { frame_generation: '4x' }
   app.probe.resolve(amd)
@@ -137,29 +138,20 @@ test('a debounced edit invalidates an older read and keeps its timer when detect
   assert.deepEqual(app.batch, { gamma: '15' })
 })
 
-test('switching from XeSS 4x to Auto on Intel saves the FSR limit with the generator change', () => {
-  const app = launcher(intel, { frame_generator: 'xess', frame_generation: '4x' })
-  assert.ok(!app.frameGenerationOptions().find(opt => opt.value === '4x').disabled, '4x is offered with XeSS on Arc')
-  app.saveTitleSetting('frame_generator', 'default')
-  const four = app.frameGenerationOptions().find(opt => opt.value === '4x')
-  assert.equal(four.disabled, true, 'the launcher itself says Auto is FSR, 2x only')
-  assert.equal(app.settingValue('frame_generation'), '2x', 'a multiplier the launcher disables must not stay saved and selected')
-  assert.deepEqual(app.batch, { frame_generator: 'default', frame_generation: '2x' })
-})
-
-test('Auto on AMD, explicit FSR and XeSS off Intel clamp high multipliers', () => {
-  for (const [gpu, generator] of [[amd, 'default'], [intel, 'fsr'], [nvidia, 'xess']]) {
-    const app = launcher(gpu, { frame_generator: 'dlss', frame_generation: '3x' })
-    app.saveTitleSetting('frame_generator', generator)
-    assert.deepEqual(app.batch, { frame_generator: generator, frame_generation: '2x' })
-    assert.equal(app.settingValue('frame_generation'), '2x')
+test('every multiplier stays offered with the single DLSS generator', () => {
+  for (const gpu of [intel, amd, nvidia, undefined]) {
+    const app = launcher(gpu, { frame_generator: 'dlss', frame_generation: '4x' })
+    assert.ok(!app.frameGenerationOptions().find(opt => opt.value === '4x').disabled)
+    app.saveTitleSetting('frame_generator', 'default')
+    assert.equal(app.settingValue('frame_generation'), '4x')
+    assert.deepEqual(app.batch, { frame_generator: 'default' })
   }
 })
 
 test('Auto preserves the multiplier on NVIDIA and unknown GPUs, and valid choices stay untouched', () => {
   for (const [gpu, generator, amount] of [
     [nvidia, 'default', '4x'], [undefined, 'default', '4x'], [{ gpu: 'Unknown' }, 'default', '4x'],
-    [intel, 'xess', '4x'], [amd, 'default', '2x'], [amd, 'default', 'off'],
+    [amd, 'default', '2x'], [amd, 'default', 'off'],
   ]) {
     const app = launcher(gpu, { frame_generator: 'dlss', frame_generation: amount })
     app.saveTitleSetting('frame_generator', generator)
