@@ -4139,8 +4139,8 @@ struct Kept {
     end: u64,
     // `Rc` over the shared `Arc`: the kept answer stays on its thread, and
     // the cheap `Rc` clone avoids a per-lookup write of the `Arc`'s shared
-    // count (`clippy::rc_arc` would rather lose the thread-local cache).
-    #[allow(clippy::rc_arc)]
+    // count (`clippy::redundant_allocation` would rather lose the
+    // thread-local cache).
     copy: std::rc::Rc<Arc<Shadow>>,
 }
 
@@ -4151,7 +4151,6 @@ struct Kept {
 /// address looked up. [`Found::shared`] takes the copy's own count, for
 /// what outlives the ask or leaves the thread.
 pub(crate) enum Found {
-    #[allow(clippy::rc_arc)]
     Kept(std::rc::Rc<Arc<Shadow>>),
     Shared(Arc<Shadow>),
 }
