@@ -10,7 +10,7 @@ use anyhow::Result;
 use larp_gpu::pipeline::MemoryLimit;
 use larp_hle::modules::d3d12x;
 use larp_shader::HwStage;
-use larp_shader::emit::{self, host};
+use larp_shader::emit::host;
 
 use super::{VertexStubs, check_pipeline, lock, open_host, worker_threads};
 
