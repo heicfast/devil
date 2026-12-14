@@ -1,9 +1,10 @@
-# Architecture & Integration Gap Analysis — NVIDIA SDK and Intel CPU (Session 1)
+# Architecture & Integration Gap Analysis — NVIDIA SDK and Intel CPU (Sessions 1–2)
 
 This is the Phase 0 audit of the layer's NVIDIA and Intel surfaces: what is
 already integrated, what each official SDK requires that is missing, and the
-session-by-session plan that closes the gaps. The baseline is commit
-`5ef72de` (main).
+session-by-session plan that closes the gaps. Baseline: commit `5ef72de`
+(main) for Session 1; Session 2 absorbed upstream v0.7.2 and merged this
+branch (see `docs/architecture-gap-analysis.md` §5).
 
 Scope of the platform is unchanged: Intel CPUs (x86-64) and NVIDIA RTX
 GPUs, Windows 11; everything AMD/Intel-Arc is out (and was already removed
@@ -73,7 +74,9 @@ in `crates/larp-gpu`:
 - **Launcher UX** (`launcher/`): NVIDIA vendor gating with reasons
   (e.g. "DLSS needs an RTX card."), runtime plan (which of
   D3D12/DLSS/DLSSRR/DLSSINT8/Streamline/MFG/SDL3 a config needs), pinned
-  SHA-256 downloads with license files, Repair, diagnostics export.
+  SHA-256 downloads with license files, Repair, log-folder opening and
+  clipboard log copy (a full diagnostics-export bundle is still a gap,
+  §3.4).
 
 ## 3. Gaps found (the actual work)
 
@@ -160,11 +163,12 @@ one place (partly done this session: the `cpu` log line).
 
 | Session | Content | Exit criteria |
 | --- | --- | --- |
-| 1 (this PR) | CPUID reader, hybrid topology, affinity module, `vodka cpu`, run-log CPU line, launcher CPU facts + AVX2 gate, this gap analysis | larp-core tests+clippy green; tsc+node tests green; Windows CI green on the PR |
-| 2 | VTune/Advisor measurement plan executed on 12th–14th gen + Core Ultra; P/E-aware caps landed per call site with env overrides; `docs/cpu-tuning.md` with the numbers | before/after numbers per call site; no regression on non-hybrid parts |
-| 3 | oneAPI evaluation: oneTBB pool comparison; icx/icpx build of hot crates vs MSVC baseline; adopt only what measurably wins; document EULA/redistribution | measured decisions recorded; adopted libraries wired through the downloader, not committed |
-| 4 | RT ON anomalies: reproduce 3070/3060 collapses with captures; fix (budget/spill or per-draw); RR visual validation on 40/50-series | PortWatchVI RT ON/OFF deltas closed on those SKUs; capture evidence |
-| 5 | Full acceptance pass: NGX/Streamline validation layers, Reflex latency percentiles, MFG pacing, visual regression across RTX 20/30/40/50; launcher diagnostics export | every feature "done" per the acceptance criteria, with logs and captures |
+| 1 (prior PR) | CPUID reader, hybrid topology, affinity module, `vodka cpu`, run-log CPU line, launcher CPU facts + AVX2 gate, this gap analysis | larp-core tests+clippy green; tsc+node tests green; Windows CI green on the PR |
+| 2 (done) | Upstream v0.7.2 core absorbed by cherry-pick (promoted bindings, CardConstPool, RT correctness set, **DLSS 5 Neural Rendering in-tree, off by default**); this branch merged; AVX-VNNI XCR0 gate fix; NR hint made DLSS-only | sandbox verification battery green (9 crates check+clippy, 33+87 tests, launcher 84/84, rustfmt parse); Windows CI is the arbiter for larp-gpu/hle/apps |
+| 3 | VTune/Advisor measurement plan executed on 12th–14th gen + Core Ultra; P/E-aware caps landed per call site with env overrides; `docs/cpu-tuning.md` with the numbers | before/after numbers per call site; no regression on non-hybrid parts |
+| 4 | oneAPI evaluation: oneTBB pool comparison; icx/icpx build of hot crates vs MSVC baseline; adopt only what measurably wins; document EULA/redistribution | measured decisions recorded; adopted libraries wired through the downloader, not committed |
+| 5 | RT ON anomalies: reproduce 3070/3060 collapses with captures; fix (budget/spill or per-draw); RR visual validation on 40/50-series | PortWatchVI RT ON/OFF deltas closed on those SKUs; capture evidence |
+| 6 | Full acceptance pass: NGX/Streamline validation layers, Reflex latency percentiles, MFG pacing, visual regression across RTX 20/30/40/50; launcher diagnostics export (CPU + GPU + driver + SDK versions in one report) | every feature "done" per the acceptance criteria, with logs and captures |
 
 ## 5. Verification done in this session
 
@@ -184,3 +188,16 @@ one place (partly done this session: the `cpu` log line).
 What is *not* claimed: any performance number on hybrid parts (nothing
 was re-tuned in this session), and any change to DLSS/FG/Reflex behaviour
 (their code paths are untouched).
+
+## 6. Session 2 verification addendum
+
+This branch merged into the fork's line as PR #1 (`ee6781b`), with the
+AVX-VNNI XCR0 gate fix (`bf78702`) on top. Sandbox verification on top of the
+merged tree (Linux, rustc 1.98.1): `cargo check --tests` and
+`cargo clippy -D warnings` clean on larp-core, -shader, -formats, -pe,
+-pipeline, -deflate, -opus, -ultrawide, -tracy; larp-core lib tests
+**33/33** (the six cpu/affinity tests included); launcher `node --test`
+**84/84**; the duplicated CPUID walk in the launcher's `hardware.rs`
+remains known duplication (functionally correct, tested; folding it onto
+`larp-core` is deferred to avoid destabilising hardware detection in the
+same session as the v0.7.2 absorption).

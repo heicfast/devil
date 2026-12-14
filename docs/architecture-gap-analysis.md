@@ -1,4 +1,4 @@
-# Architecture and Gap Analysis (Session 1, 2026-12-14)
+# Architecture and Gap Analysis (Sessions 1–2, 2026-12-14)
 
 Scope of this fork, as set by the maintainer: **Windows 11, Intel CPU,
 NVIDIA RTX 50** (`d689292`). AMD GPUs, FSR, XeSS, Wine/vkd3d-proton and
@@ -115,15 +115,15 @@ run on Linux.
 | Baseline (PortWatchVI) | Where this tree stands | Code-level gap |
 | --- | --- | --- |
 | 96% reach Playable, 2% stop "In the world"; 0.12 crashes/h | Unknown on the fork's scope; the fork has never had a green build to measure with | No green CI, no harness runs yet. Fix pipeline first (done this session), then run `game-test.yml` on the RTX 5050 runner |
-| RT ON 30 fps; RTX 3070 28→17 fps anomaly | RT is stable-tuned for NVIDIA already (fast-trace TLAS-only, Xid-109 compaction strip, refit fallback) | Out of scope: RTX 3070 is Ada/Ampere hardware the fork does not target. For RTX 50 the lever is upstream `60e4ffd`: immutable-BLAS generation lifetime, fence-gated TLAS publication, complete UAV barriers, updatable-RT compaction guard |
-| 8-10 GB VRAM / 11-12 GB RAM | Size-segregated heaps, `LiveSlab`, DXCache trimmer, commit-headroom gates | Upstream `60e4ffd`'s `CardConstPool` pooled ~600 MB of Bind VRAM; `eeb86ae` hardens its replacement loading. Highest-leverage absorption |
-| Fidelity 76%; RT lighting 62%, reflections/shadows 68%, textures 69% | 109 replacement shaders + the full translator; VSH5 cache upstream | Upstream `60e4ffd` adds 4 promoted-binding compute replacements with `.cbvs/.srvs/.tsrvs/.tuavs` sidecars + VSH5 shader cache + DLSS 5 Neural Rendering for RTX 50 (off by default, NVIDIA-signed local DLL). Directly aimed at the fidelity ladder |
-| DLSS quality | NGX SR + Streamline FG + Reflex 2 + RR already in | Upstream NR gating is the remaining piece |
-| Cross-vendor | Out of scope by maintainer decision | The adapter warning (this session) makes silent out-of-scope runs visible |
+| RT ON 30 fps; RTX 3070 28→17 fps anomaly | RT is stable-tuned for NVIDIA already (fast-trace TLAS-only, Xid-109 compaction strip, refit fallback) **plus the v0.7.2 RT correctness set** (immutable-BLAS generation lifetime, fence-gated TLAS publication, complete UAV barriers, updatable-RT compaction guard — absorbed in `321ee90`) | Out of scope: RTX 3070 is Ada/Ampere hardware the fork does not target. Remaining: measure the absorbed set on the RTX 5050 runner |
+| 8-10 GB VRAM / 11-12 GB RAM | Size-segregated heaps, `LiveSlab`, DXCache trimmer, commit-headroom gates **+ pooled `CardConstPool` (~600 MiB Bind VRAM) + the pager pressure ladder (absorbed); `eeb86ae`'s incomplete-replacement rejection (absorbed)** | Measure on hardware; nothing known-open |
+| Fidelity 76%; RT lighting 62%, reflections/shadows 68%, textures 69% | 113 replacement shaders (109 + 4 promoted-binding compute with `.cbvs/.srvs/.tsrvs/.tuavs` sidecars) + the full translator + VSH5 shader cache **+ DLSS 5 Neural Rendering for RTX 50 in-tree (off by default, NVIDIA-signed local DLL, launcher/F10 gated)** | NR-on vs NR-off evaluation on real hardware (Session 4+) |
+| DLSS quality | NGX SR + Streamline FG + Reflex 2 + RR + NR all in-tree | Verification only: SDK validation layers, latency/pacing measurement, visual regression — none can run from this sandbox |
+| Cross-vendor | Out of scope by maintainer decision | The adapter warning makes silent out-of-scope runs visible |
 
 ## 5. Roadmap (session-by-session)
 
-**Session 1 (this one): make the platform trustworthy.** Green-build
+**Session 1 (prior): make the platform trustworthy.** Green-build
 prerequisites: clippy gate satisfied on all locally-checkable crates,
 the kills-go-on cache-key bug fixed, vkd3d remains gone, user-facing
 text honest, out-of-scope adapters announced. Push and confirm
@@ -131,19 +131,56 @@ text honest, out-of-scope adapters announced. Push and confirm
 on a Windows-only crate (larp-gpu/hle/loader/game, `apps/larp`), fix
 those lints next — they are invisible from this sandbox.
 
-**Session 2: absorb upstream v0.7.2.** Replay this fork's 25 commits
-onto `public/main` (upstream never touched the deleted AMD/XeSS/Linux
-files, so the deletions replay cleanly) rather than cherry-picking
-`60e4ffd` against the rewritten tree (~15 hand-merged files). Take
-`60e4ffd` (promoted bindings + pooled Bind VRAM + RT fixes + DLSS 5 NR
-for RTX 50), `cac12de` (adaptive mip limits, opt-in), `eeb86ae`
-(incomplete-replacement rejection). Required companions: extend the
-sidecar match in `apps/larp/build.rs` and the release allow-regex in
-`scripts/build-release.ps1` to `cbvs|srvs|tsrvs|tuavs`; port the
-launcher NR gating with FSR/XeSS prose stripped. Skip permanently:
-`fafdbba` and the 66-commit launcher-ux/i18n/Linux line; take any
-single launcher feature later from the merge-line tip, never from
-individual i18n commits.
+**Session 2: absorb upstream v0.7.2 (this session).** The maintainer
+chose cherry-picking onto the fork (over the replay-rebase of §5) and
+directed the Intel CPU branch merged. Five upstream commits are in, each
+adapted to the fork's scope:
+
+1. **`321ee90`** ← upstream `60e4ffd` (the v0.7.2 core): promoted
+   direct root-signature bindings (`LARP_PROMOTE_BINDINGS=0` kill switch)
+   with the four promoted compute replacements + `cbvs/srvs/tsrvs/tuavs`
+   sidecars, VSH5 shader cache, guarded/CLASS_CONE_MUL/profiles in
+   larp-shader, the pooled `CardConstPool` (~600 MiB Bind VRAM) and the
+   memory/pager pressure ladder, the RT correctness set (immutable
+   generation lifetime, fence-gated TLAS publication, complete UAV
+   barriers, updatable-RT compaction guard), and **experimental DLSS 5
+   Neural Rendering** (off by default; RTX 50 + NVIDIA-signed local
+   `nvngx_dlssnr.dll`; the full dlssfg input plumbing and present-path
+   retire). Scope-stripped: `linux/*` hunks, the XeSS FG inputs
+   (`XefgInputs`/`take_for_xefg`/`LARP_XESS_FG`), the FSR generator body
+   (the present path stays Streamline-only), and every AMD-era pass
+   symbol (amd_branches, AmdBranches, host_is_amd, rdna2, RX 9000,
+   AMD lighting defaults, FACE_RIG gate, coherent_views,
+   LARP_BVH_FENCES/COHERENT_VIEWS/HEAP_FIRST_LANE/PLAIN_INTS identity
+   keys). New-code clippy fallout (13 lints) fixed in tree.
+2. **`b9e44a0`** ← `cac12de`: opt-in adaptive mip-limit scaling (clean).
+3. **`12fd96d`** ← `d488567`: v0.7.2 release versioning (clean).
+4. **`1795221`** ← `eeb86ae`: incomplete promoted replacements are
+   rejected (register check before selection/manifest hashing); the
+   launcher's `release_shader_name` + updater allow-list carry the four
+   sidecar extensions (the fork's `pcsetup.rs` gained the ported test;
+   upstream's split-module and linux hunks dropped).
+5. **`4710f09`** ← `389813d`: CI anti-malware guard hardening (clean).
+
+Then the Intel CPU branch **`712d16b`** — merged on the remote as PR #1
+(`ee6781b`, with the CI's loader-clippy fix `5d3108e`) while this session
+ran, so the session's own cherry-pick of it was dropped as a duplicate in
+the rebase: CPUID reader + hybrid P/E topology + affinity module +
+`vodka cpu` + launcher CPU facts (see
+`docs/nvidia-intel-gap-analysis.md`). Plus two small fixes of this
+session: the NR upscaler hint is DLSS-only (`fd58745`), and AVX-VNNI is
+gated on the OS's AVX state like AVX2 (`bf78702`).
+
+Verified in this sandbox (Linux, rustc 1.98.1): `cargo check --tests` +
+`cargo clippy -D warnings` clean on larp-core, -shader, -formats, -pe,
+-pipeline, -deflate, -opus, -ultrawide, -tracy; larp-core 33/33 tests,
+larp-formats 87 tests, all linkable suites pass; launcher `tsc`-clean,
+`node --test` **84/84**; rustfmt parse validation on every Windows-only
+file edited. Not runnable here: larp-gpu/larp-hle/apps/larp compile and
+the full `cargo test -p larp` gate — those are the Windows CI's job; the
+next push is the first with the v0.7.2 core in it, so expect that gate to
+be the real reviewer of the hand-merged files (dlssfg.rs, rt.rs,
+shader_replace.rs, manifest.rs above all).
 
 **Session 3: measure.** Turn `game-test.yml` onto the self-hosted
 `gpu-windows` runner (i7-14650HX + RTX 5050) with a real Series title
@@ -171,7 +208,9 @@ the now-green CI with a benchmark before/after in the commit message.
   features off (this session adds the warning). A hard reject at
   `select_device` is a one-line change if "supported" should mean
   "enforced".
-- **Upstream strategy**: replay-rebase (recommended, §5 Session 2) vs
-  cherry-pick. Decide before more fork-side work lands on `main` —
-  every fork commit makes the replay trivially cleaner, so the earlier
-  the better.
+- **Upstream strategy**: decided — the maintainer chose cherry-picking
+  onto the fork (Session 2 did exactly that; the hand-merge cost of
+  `60e4ffd` against the rewritten tree is now paid). Future upstream
+  core commits cherry-pick the same way; the launcher-ux/i18n/Linux line
+  is still skipped permanently, and single launcher features, if wanted,
+  come from the merge-line tip, never from individual i18n commits.
