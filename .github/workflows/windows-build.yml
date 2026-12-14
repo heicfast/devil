@@ -1,0 +1,76 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default 1.98.1
+          rustup target add x86_64-pc-windows-msvc
+          rustup set profile minimal
+
+      - name: Cache cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-windows-
+
+      - name: Cargo build (release, main binary)
+        run: cargo build --locked --release -p larp
+
+      - name: Cargo test (all crates, lib tests)
+        run: cargo test --locked --workspace --lib
+
+      - name: Clippy gate
+        run: cargo clippy --locked --workspace --lib -- -D warnings
+
+      - name: Upload vodka.exe build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-win64-scope
+          path: |
+            target/release/vodka.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summarize build
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "target/release/vodka.exe"
+          if (Test-Path $exe) {
+            $size = (Get-Item $exe).Length
+            Write-Host "::notice::vodka.exe built: $([math]::Round($size/1MB,2)) MB"
+          } else {
+            Write-Host "::error::vodka.exe was not produced"
+            exit 1
+          }

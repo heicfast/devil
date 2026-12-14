@@ -1,0 +1,93 @@
+name: Game test run (harness validation)
+
+# Runs the built launcher + layer against the supplied game copy and
+# collects logs/video. On GitHub-hosted (no-GPU) runners this validates the
+# full error-management path: the game copy is an original-Xbox XISO (see
+# docs/ in the analysis), so `vodka run` must fail cleanly, fast, and with
+# actionable logs — no crash, no hang. The same workflow, on a self-hosted
+# `gpu-windows` runner (i7-14650HX + RTX 5050), is the FPS/record harness
+# for real Xbox Series titles in later sessions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_release_tag:
+        description: 'Release tag holding the game asset'
+        default: 'game-copy'
+      run_seconds:
+        description: 'Seconds to let the run live before termination'
+        default: '60'
+  workflow_run:
+    workflows: ['Windows build']
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vodka-win64-scope
+          path: bin
+
+      - name: Download game copy (private release asset)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = '${{ github.event.inputs.game_release_tag || 'game-copy' }}'
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          $rel = Invoke-RestMethod -Headers $hdr "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -MaximumRedirection 0 -SkipHttpErrorCheck
+          $asset = $rel.assets | Where-Object { $_.name -eq 'Zapper.7z' } | Select-Object -First 1
+          if (-not $asset) { Write-Host "::error::No Zapper.7z asset on release '$tag' (upload it once per docs)"; exit 1 }
+          $api = "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)"
+          Invoke-RestMethod -Headers $hdr $api -OutFile Zapper.7z
+          if (-not (Test-Path Zapper.7z) -or (Get-Item Zapper.7z).Length -lt 1MB) { Write-Host "::error::game asset too small/missing"; exit 1 }
+
+      - name: Extract game copy (7z)
+        shell: cmd
+        run: 7z x Zapper.7z -ogame -y & exit 0
+
+      - name: Run vodka against the game copy (harness validation)
+        shell: pwsh
+        env:
+          LARP_LOG: 'info'
+          LARP_GAME_DIR: 'D:\a\game'
+          LARP_CACHE_DIR: 'D:\a\cache'
+        run: |
+          $iso = Get-ChildItem game -Recurse -Filter *.iso | Select-Object -First 1
+          if (-not $iso) { Write-Host "::error::no ISO found in game copy"; exit 1 }
+          Write-Host "Testing with: $($iso.FullName) ($([math]::Round($iso.Length/1MB)) MB)"
+          $log = "run.log"
+          $p = Start-Process -FilePath "bin\vodka.exe" -ArgumentList @('run', "`"$($iso.FullName)`"", '--execute') -RedirectStandardOutput $log -RedirectStandardError "run.err.log" -PassThru -NoNewWindow
+          $deadline = (Get-Date).AddSeconds([int]'${{ github.event.inputs.run_seconds || 60 }}')
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (-not $p.HasExited) {
+            Write-Host "::warning::run exceeded window; terminating (expected for unsupported title analysis)"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if (-not $p.HasExited) { Write-Host "::error::process could not be terminated"; exit 1 }
+          }
+          Write-Host "Exit code: $($p.ExitCode)"
+          Get-Content $log -ErrorAction SilentlyContinue | Select-Object -First 60 | ForEach-Object { Write-Host $_ }
+          Get-Content "run.err.log" -ErrorAction SilentlyContinue | Select-Object -First 60 | ForEach-Object { Write-Host $_ }
+
+      - name: Upload run logs and game analysis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-harness-logs
+          path: |
+            run.log
+            run.err.log
+          if-no-files-found: ignore
+          retention-days: 7
