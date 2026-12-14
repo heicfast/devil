@@ -905,7 +905,7 @@ pub fn prepare() -> Result<String, String> {
 pub fn mode_picked(picked: u32, answered: u32) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if picked != answered && !SAID.swap(true, Relaxed) {
-        tracing::debug!(picked, answered, "upscaler: the title's mode pick answered with FidelityFX in place of its own, run by DLSS or FSR");
+        tracing::debug!(picked, answered, "upscaler: the title's mode pick answered with FidelityFX in place of its own, run by DLSS");
     }
     FORCED.fetch_add(u64::from(picked != answered), Relaxed);
 }
@@ -1608,14 +1608,37 @@ const MASK_OFFSET: usize = 0xD8;
 const MASK_STATE: usize = 0x100;
 const _: () = assert!(MASK_STATE == 0x100);
 
-/// A texture state a title producer can hold, in the `FfxApiResource` state
-/// field's legacy bits: `None` where it is one no copy or shader read of
-/// ours can go from.
+/// `FfxApiResourceState` bits as the legacy D3D12 states the runtime's
+/// barriers give them (`ffxGetDX12StateFromResourceState`): unordered access,
+/// compute/pixel read, copy source or destination, render target, depth
+/// attachment, common.
+fn legacy_state(state: u32) -> u32 {
+    const UNORDERED_ACCESS: u32 = 1 << 1;
+    const COMPUTE_READ: u32 = 1 << 2;
+    const MAP: [(u32, u32); 9] = [
+        (UNORDERED_ACCESS, 0x8),
+        (COMPUTE_READ, 0x40),
+        (1 << 3, 0x80),   // pixel read
+        (1 << 4, 0x800),  // copy source
+        (1 << 5, 0x400),  // copy destination
+        (1 << 6, 0x200),  // indirect argument
+        (1 << 8, 0x4),    // render target
+        (1 << 9, 0x10),   // depth attachment
+        (1 << 0, 0),      // common
+    ];
+    MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
+}
+
+/// A texture state a title producer can hold, in the `FfxApiResource`
+/// state field's bits, as the legacy D3D12 state to transition from: `None`
+/// where it is one no copy or shader read of ours can go from. Read states
+/// combine; a write layout stands alone; neither an unsupported bit nor an
+/// empty state means COMMON.
 fn legacy_texture_state(state: u32) -> Option<u32> {
-    match state {
-        0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 => Some(state),
-        _ => None,
-    }
+    const READS: u32 = (1 << 3) | (1 << 2) | (1 << 4);
+    const SINGLE: u32 = (1 << 0) | (1 << 1) | (1 << 5) | (1 << 8) | (1 << 9);
+    let readable = state != 0 && state & !READS == 0;
+    (readable || (state.is_power_of_two() && state & SINGLE != 0)).then(|| legacy_state(state))
 }
 
 /// RR and its SR fallback borrow the same title texture. Restore the

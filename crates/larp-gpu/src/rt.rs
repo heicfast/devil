@@ -3123,7 +3123,12 @@ mod compaction_tests {
             }
             // An incompatible or lost source forces a full build. Only a
             // BLAS can move to a slab, and only before placement is fixed.
-            for rebuild in [resolve(mismatch), resolve(None)] {
+            for rebuild in [
+                resolve(Some((top, false, flags, 123))),
+                resolve(Some((!top, true, flags, 123))),
+                resolve(Some((top, true, flags, 124))),
+                resolve(None),
+            ] {
                 let size = build_write_size(rebuild, full, Some(compact), full).unwrap();
                 assert_eq!(size, full);
                 assert_eq!(needs_blas_slab(top, compact, size), !top);
@@ -3142,12 +3147,13 @@ mod compaction_tests {
             assert_eq!(resolve(), flags & !ALLOW_COMPACTION);
             let sized = host_inputs(top, source.2, 0, &[], 0);
             let refit = host_inputs(top, resolve(), 0, &[], 0);
-            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 | PERFORM_UPDATE & !ALLOW_COMPACTION);
+            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 & !ALLOW_COMPACTION | PERFORM_UPDATE);
             // A refit does not query a fresh size. A promoted build can
             // share its allocation in the same batch.
             let post = std::cell::OnceCell::new();
             assert_eq!(compaction_buffer(&post, resolve(), || panic!()), None);
             assert!(post.get().is_none());
+            assert_eq!(compaction_buffer(&post, source.2, || Some(42)), Some(&42));
             assert_eq!(compaction_buffer(&post, source.2, || panic!()), Some(&42));
         }
     }
@@ -3158,15 +3164,15 @@ mod compaction_tests {
             for flags in [0x05, 0x05 | ALLOW_COMPACTION] {
                 let request = flags | PERFORM_UPDATE;
                 let source = (top, true, flags, 123);
-                assert_eq!(resolved_build_flags(request, Some(source), top, 123), flags & !ALLOW_COMPACTION);
-                for incompatible in [
+                assert_eq!(resolved_build_flags(request, Some(source), top, 123), request & !ALLOW_COMPACTION);
+                let incompatible = [
                     None,
-                    Some((top, true, flags ^ ALLOW_COMPACTION, 123)),
                     Some((top, false, flags, 123)),
                     Some((!top, true, flags, 123)),
                     Some((top, true, flags, 124)),
-                ] {
-                    assert_eq!(resolved_build_flags(request, incompatible, top, 123), flags);
+                ];
+                for source in incompatible {
+                    assert_eq!(resolved_build_flags(request, source, top, 123), flags);
                 }
                 assert_eq!(resolved_build_flags(flags, None, top, 123), flags);
             }

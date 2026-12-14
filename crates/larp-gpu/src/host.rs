@@ -1783,9 +1783,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
             None if host.messages.is_none() => text.push_str(
-                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; \
-                 vkd3d-proton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and \
-                 VKD3D_DEBUG=err)",
+                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer)",
             ),
             None => {}
         }
@@ -1797,30 +1795,10 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     if removed {
         crate::aftermath::wait_dump();
     }
-    // vkd3d-proton marks the device removed before it writes its fault
-    // report (up to 5 s to see the loss, 1 s for the driver's report: its
-    // `device.c`, `d3d12_device_report_fault`); ending the process at once
-    // would cut the report off.
-    if removed && let Some(config) = vkd3d_reports_faults() {
-        tracing::error!("device removal: the process ends in 6 s, after vkd3d-proton's fault report (VKD3D_CONFIG={config})");
-        std::thread::sleep(std::time::Duration::from_secs(6));
-    }
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
     }
-}
-
-/// `VKD3D_CONFIG`, if it asks vkd3d-proton for its fault report or its
-/// breadcrumbs (`fault`, `breadcrumbs`, `breadcrumbs_sync`,
-/// `breadcrumbs_trace`: whole names between commas or semicolons, as it
-/// reads them).
-fn vkd3d_reports_faults() -> Option<String> {
-    let config = std::env::var("VKD3D_CONFIG").ok()?;
-    config
-        .split([',', ';'])
-        .any(|o| o == "fault" || o == "breadcrumbs" || o == "breadcrumbs_sync" || o == "breadcrumbs_trace")
-        .then_some(config)
 }
 
 // Retain the first initialization failure. Optional consumers may decline

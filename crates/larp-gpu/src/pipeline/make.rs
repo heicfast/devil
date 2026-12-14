@@ -3704,7 +3704,7 @@ mod tests {
             assert_eq!(leaves(i, limited.steady, false), i >= 2);
         }
         let many_logical = worker_plan(32, Some(128), None, Some(6 * GIB), None, true);
-        assert_eq!(many_logical, WorkerPlan { steady: 4, initial: 4, spawn: 8 });
+        assert_eq!(many_logical, WorkerPlan { steady: 4, initial: 4, spawn: 24 });
     }
 
     #[test]

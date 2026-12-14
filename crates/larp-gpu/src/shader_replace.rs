@@ -730,12 +730,6 @@ fn reads_positions(file: &File) -> bool {
     })
 }
 
-/// vkd3d-proton's hash of a shader (`vkd3d_shader_hash`, FNV-1 over the
-/// bytes): the name of its dumps (`VKD3D_SHADER_DUMP_PATH`).
-fn fnv1(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| h.wrapping_mul(0x0000_0100_0000_01b3) ^ u64::from(b))
-}
-
 /// `host` with the structure views `views` declared as the translation of a
 /// substituted walk declares them (`emit::sites`): root SRV `SLOT_RTAS + k`,
 /// and a user-data dword of kind `USER_RTAS + k` naming the view's table and
@@ -840,7 +834,6 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         file = %file.path.display(),
         size = file.bytes.len(),
         blake3 = %&blake3::hash(&file.bytes).to_hex()[..16],
-        vkd3d_hash = format_args!("{:016x}", fnv1(&file.bytes)),
         digest = if file.digest_set { "set (the file's did not match)" } else { "kept" },
         structure_views = %views_text(&file.views),
         heap_structures = file.heap,
@@ -1127,11 +1120,11 @@ mod tests {
         };
         let mut portable = folder(1, None);
         let without_new = portable.identity(false);
-        let pixel = (ReplacementHash(77), "pixel");
-        portable.files.insert(pixel, file(9));
+        let added = (ReplacementHash(77), "pixel");
+        portable.files.insert(added, file(9));
         assert_eq!(
             portable.identity(false) != without_new,
-            portable.active(pixel, false).is_some()
+            portable.active(added, false).is_some()
         );
         let mut structured = folder(1, None);
         let base = structured.files.get_mut(&SHADOW).unwrap();
