@@ -110,6 +110,37 @@ gate (build, workspace lib tests, clippy, `cargo test -p larp`) runs on
 the Windows CI; larp-shader's lib tests link `LoadLibraryW` and cannot
 run on Linux.
 
+### Session 1 close-out: the gate goes green (2026-12-14, late)
+
+The afternoon was an iterate-to-green loop against the Windows CI
+(neither side of the pair can compile larp-gpu/larp-hle off Windows,
+so the CI was the only compiler for them): the loader's two
+collapsible ifs, the two test regressions the first green-build
+attempt surfaced (the Add-by-zero fold arm a clippy edit of mine
+dropped — found by bisecting against b4263ca with a Linux
+stub-linked larp-shader test run; the heap_load_kind table that
+matched neither the kept arm nor the removed one), the NR pinned-
+model test's fixture under GitHub's 8.3-short-name TEMP, the 79
+larp-gpu/larp-game clippy reports (62 fixed per-site — one
+deliberately not per clippy's own suggestion: the texevents Entry
+rewrite keeps FREED_RENEWED for occupied entries only — and 8
+categories workspace-allowed with every site listed in Cargo.toml as
+the burn-down), the merge of the maintainer's parallel clippy pass
+and its five residuals, the Span refactor's test caller, the stale
+`clippy::rc_arc` allows (a lint 1.98 removed), and larp-hle's five
+reports (the last crate `--lib` reaches; apps/larp is bin-only).
+
+**`da6acd4`: the first fully green Windows build of this fork** —
+release build, all workspace lib tests, clippy gate. The game-test
+harness then ran for the first time (every earlier run was skipped
+behind a failed build) and failed on its own lookup: the workflow's
+`permissions:` granted `contents: read` only, and listing
+windows-build runs / downloading the artifact is the Actions API —
+`actions: read` added (`539d92f`). What remains for the harness is
+the run itself: the XISO error-path validation on the GitHub runner,
+then the `gpu-windows` self-hosted runner (i7-14650HX + RTX 5050)
+for real-title measurement — Session 3 of the roadmap.
+
 ## 4. Gap analysis against the baseline metrics
 
 | Baseline (PortWatchVI) | Where this tree stands | Code-level gap |
