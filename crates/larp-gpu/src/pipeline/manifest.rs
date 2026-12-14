@@ -206,6 +206,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LATEWARP_PATH",
     // Skips draws while a new pipeline is made; never changes one.
     "LARP_PIPELINE_SKIP_NEW_MS",
+    // The size of whole buffers for streamed geometry: memory, not descriptions.
+    "LARP_PIECES_WHOLE_MB",
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LARP_DISABLE_ECOQOS",
     "LARP_PROMOTED_STAGE_CACHE",
@@ -229,6 +231,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_SESSION_WATCH",
     // Skips draws while a new pipeline is made; never changes one.
     "LARP_PIPELINE_SKIP_NEW_MS",
+    // The size of whole buffers for streamed geometry: memory, not descriptions.
+    "LARP_PIECES_WHOLE_MB",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
