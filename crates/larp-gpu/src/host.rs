@@ -14646,17 +14646,18 @@ pub(crate) fn on_wine() -> bool {
 /// wrote), leaving pages that are not mapped alone. Whether every byte was
 /// written: if not, a 4 KiB piece or more was not (others may have been).
 pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) -> bool {
-    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // The kernel's own call (`NtWriteVirtualMemory`) and
-        // not `WriteProcessMemory`, which first asks what the pages are (as
-        // `VirtualQuery` does: about 2 ms a call in the title's big pools,
-        // see [`copy_mapped`]): putting back what shaders wrote cost
-        // 1.2-1.9 s a frame for 430-800 pieces, 2 ms each whatever their
-        // size.
-        // SAFETY: the source is our mapped host copy; the kernel checks the
-        // destination and writes nothing it cannot (the caller opened its
-        // guards: `crate::watch::writing`).
+    // not `WriteProcessMemory`, which first asks what the pages are (as
+    // `VirtualQuery` does: about 2 ms a call in the title's big pools,
+    // see [`copy_mapped`]): putting back what shaders wrote cost
+    // 1.2-1.9 s a frame for 430-800 pieces, 2 ms each whatever their
+    // size.
+    // SAFETY: the source is our mapped host copy; the kernel checks the
+    // destination and writes nothing it cannot (the caller opened its
+    // guards: `crate::watch::writing`).
+    let write = |at: usize, n: usize| {
+        let from = src.wrapping_add(at - dst as usize);
+        let mut done = 0;
         unsafe { NtWriteVirtualMemory(GetCurrentProcess(), at as _, from.cast(), n, &mut done) >= 0 }
     };
     // (timed with `crate::vmcalls` in diagnostics builds)
