@@ -14646,6 +14646,7 @@ pub(crate) fn on_wine() -> bool {
 /// wrote), leaving pages that are not mapped alone. Whether every byte was
 /// written: if not, a 4 KiB piece or more was not (others may have been).
 pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // The kernel's own call (`NtWriteVirtualMemory`) and
     // not `WriteProcessMemory`, which first asks what the pages are (as
     // `VirtualQuery` does: about 2 ms a call in the title's big pools,
@@ -17452,7 +17453,7 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
         let (sw, sh) = ((packed >> 32) as u32, packed as u32);
         // Under Wine, winex11 makes a window full-screen only if it covers its
         // whole monitor; a smaller window over a second one is not that.
-        let (ox, oy, fit_w, fit_h) = if wine || env_on("LARP_BORDERLESS_STRETCH") {
+        let (ox, oy, fit_w, fit_h) = if env_on("LARP_BORDERLESS_STRETCH") {
             (0, 0, mw, mh)
         } else {
             fit_aspect(mw, mh, sw, sh)

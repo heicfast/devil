@@ -271,7 +271,7 @@ pub fn generated_each() -> u32 {
 
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
-    Generator::BOTH.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
+    (RUNNING.load(Relaxed) != 0).then_some(Generator::Dlss)
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

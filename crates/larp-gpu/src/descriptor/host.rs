@@ -2326,12 +2326,6 @@ impl HostHeap {
             #[cfg(feature = "diagnostics")]
             self.set_null_why(index, Some(crate::nullviews::last()).filter(|&w| w != crate::nullviews::NOT_FILLED).unwrap_or(0));
             let displaced = self.replace_kept(index, kept.flatten().or(stand_in));
-            if publish_late {
-                // CPU ordering only. The slotfree fence protects reuse by
-                // the GPU, including writes to write-combined mappings.
-                std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::Release);
-                self.note_buffer(index, Some((&view, by)));
-            }
             publish_mirror_key(&mut made, ready, &self.changed, index, publication);
             if let Some(slot) = sampler_slot
                 && matches!(view, View::Sampler(_) | View::ConsoleSampler(_))
