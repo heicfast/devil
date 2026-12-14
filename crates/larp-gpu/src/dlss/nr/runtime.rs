@@ -296,10 +296,9 @@ mod tests {
             "GeForce RTX 5070 Ti",
             "NVIDIA GeForce RTX 5080\0",
         ] {
-            assert!(supported(0x10de, false, name));
-            assert!(!supported(0x10de, true, name));
-            assert!(!supported(0x1002, false, name));
-            assert!(!supported(0x8086, false, name));
+            assert!(supported(0x10de, name));
+            assert!(!supported(0x1002, name));
+            assert!(!supported(0x8086, name));
         }
         for name in [
             "NVIDIA GeForce RTX 4090",
@@ -309,7 +308,7 @@ mod tests {
             "GeForce RTX 50900",
             "",
         ] {
-            assert!(!supported(0x10de, false, name));
+            assert!(!supported(0x10de, name));
         }
     }
 
