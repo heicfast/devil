@@ -453,4 +453,14 @@ mod tests {
         assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");
         assert!(text.contains("nv-profile"), "{text}");
     }
+
+    #[test]
+    fn cpu_and_gpu_answer_the_support_reports() {
+        for (name, is_cpu) in [("cpu", true), ("gpu", false)] {
+            let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(matches!(cli.command, Command::Cpu), is_cpu, "{name}");
+            assert_eq!(matches!(cli.command, Command::Gpu), !is_cpu, "{name}");
+        }
+        assert!(Cli::try_parse_from(["vodka", "gpus"]).is_err());
+    }
 }

@@ -1,4 +1,4 @@
-# Architecture and Gap Analysis (Session 1, 2026-12-14)
+# Architecture and Gap Analysis (Session 1, 2026-12-14; Session 2 added below)
 
 Scope of this fork, as set by the maintainer: **Windows 11, Intel CPU,
 NVIDIA RTX 50** (`d689292`). AMD GPUs, FSR, XeSS, Wine/vkd3d-proton and
@@ -6,6 +6,13 @@ Linux are out of scope and are not worked on. The baseline metrics quoted
 below are the PortWatchVI report for `skuza-oss/vodka` before the fork
 narrowed its scope; they are the target ladder, not a description of this
 tree.
+
+> **Session 2 (2026-12-15) — see §7.** Upstream v0.7.2 core absorbed by
+> cherry-pick (`60e4ffd`, `cac12de`, `eeb86ae`, `389813d`), the Intel
+> CPU branch folded in, and `vodka gpu` added. §5's replay-rebase advice
+> was superseded by the maintainer's cherry-pick directive; the picks
+> landed on `session2/upstream-v0.7.2-core` with all conflicts resolved
+> in the fork's scope.
 
 ## 1. What this fork is
 
@@ -175,3 +182,79 @@ the now-green CI with a benchmark before/after in the commit message.
   cherry-pick. Decide before more fork-side work lands on `main` —
   every fork commit makes the replay trivially cleaner, so the earlier
   the better.
+
+## 7. Session 2 record (2026-12-15): upstream v0.7.2 core absorbed, Intel CPU folded in, `vodka gpu`
+
+Branch: `session2/upstream-v0.7.2-core`, six commits on `main`
+(`9af4865`). The maintainer directed cherry-picking (not the §5
+replay-rebase); that is what landed.
+
+**Picked from upstream (with the conflicts resolved in the fork's
+scope; each resolution is documented in the pick's commit message):**
+
+1. `60e4ffd` — promoted direct root-signature bindings
+   (`LARP_PROMOTE_BINDINGS=0` kill switch), `CardConstPool` (~600 MB
+   Bind VRAM), VSH5 shader cache, upstream's RT lifetime/barrier fixes,
+   and experimental **DLSS 5 Neural Rendering** for RTX 50 (RTX 50
+   adapter + signed `nvngx_dlssnr.dll` gating, launcher + F10 rows,
+   NR inputs wired through `dlssfg`'s input pool). Resolution kept our
+   single DLSS generator path (no `xefg`/`fsrfg`), re-specialized the
+   Wine-conditional RT machinery to the native false path
+   (`RtHost`/`keep_whole`/`order_position_copies` out,
+   `copy_plan` without the keep-whole arm, the `C_COMPACT_WHOLE`
+   counter slot kept for stable telemetry indices), kept
+   `CLASS_CONE_MUL` (upstream's non-AMD default) while dropping the
+   RX 9000/AMD-lighting tables, took the `quad_mask` field (the merged
+   code reads it) and left `coherent_views` dead, and extended
+   `SWITCHES`/`RUNTIME_ONLY` only with keys whose features exist here.
+2. `cac12de` — opt-in synchronized adaptive mip-limit scaling
+   (`LARP_ADAPTIVE_MIP_LIMITS=1`, off by default). Clean.
+3. `eeb86ae` — promoted sidecar preservation across releases and
+   incomplete-replacement rejection; `linux/package.py` stays deleted,
+   and the CHANGELOG entry is fork-scoped (the launcher-redesign/i18n/
+   Linux sections of upstream's 0.7.2 notes do not describe this tree).
+4. `389813d` — CI anti-malware guard hardening. Clean.
+
+**Skipped, permanently:** `fafdbba` and the launcher-ux/i18n/Linux
+line (~68 commits), `9aee551` (QA2 i18n), `d488567` (release prep —
+this fork's versioning is its own). The launcher NR gating came with
+`60e4ffd` itself (RTX 50 regex, upscaler-required, stale-pref
+switchable off); its upscaler hint says DLSS only.
+
+**Intel CPU branch folded in** (`712d16b`, PR #1): the CPUID reader,
+hybrid P/E topology walk, affinity module, `vodka cpu`, the run-log
+`cpu` line, launcher CPU facts and the AVX2 gate. Its PR's red CI was
+only the two pre-existing larp-shader test regressions that `9af4865`
+had already fixed on `main` (verified in the job logs: the release
+build itself finished, 26.86 MB). `docs/nvidia-intel-gap-analysis.md`
+is its Phase 0 audit; its roadmap (measurement-first P/E caps,
+oneAPI only if it measurably wins) stands.
+
+**New:** `vodka gpu` (`larp-gpu` `support.rs`) — the DXGI adapters in
+the runtime's own order with each one's user-mode driver build, the
+NVIDIA scope line, and the DLSS/Streamline/MFG runtime files with the
+versions their own version resources carry. With `vodka cpu` this
+closes the one-place support report; what needs a game run (NGX's own
+version lines, the device checks) stays in the run log, as the
+`support.rs` doc comment says.
+
+**Verification from this Linux sandbox:** `cargo clippy -- -D
+warnings` clean and 119 lib tests green on every compilable crate
+(core 33, pe 1, formats 85, pipeline 2, deflate 7 + opus; larp-shader
+clippy-clean, its lib tests need Windows); the launcher: `tsc
+--noEmit` clean, 84/84 node tests; `support.rs` compiled verbatim for
+`x86_64-pc-windows-msvc` (windows 0.62 signatures verified against the
+target); every Windows-only file parse-validated with rustfmt; and a
+tree-wide sweep found no reference to a removed module (`xefg`,
+`fsrfg`, `host_is_amd`, `on_wine`, `amd_branches`, RX 9000) outside
+historical prose. The full Windows gate (release build, workspace lib
+tests, clippy, `cargo test -p larp`, packaging fixtures) runs when the
+branch is pushed.
+
+**Not done here, and why:** P/E-aware worker caps, oneTBB/icx
+evaluation and the RTX 3070/3060 RT-ON anomaly work all need
+measurements on real hardware first (the VTune/Advisor plan in
+`docs/nvidia-intel-gap-analysis.md` §4); landing them blind would be
+tuning by guesswork, which this project's rules forbid. The next
+session should run the measurement plan, then land the caps one call
+site at a time behind env overrides.
