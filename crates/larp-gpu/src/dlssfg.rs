@@ -78,10 +78,6 @@ const PICTURE_REST: D3D12_RESOURCE_STATES =
 /// lists that use them: the one they are drawn from.
 const OVER_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
-/// Evaluations that fail in a row before a generator is given up for the
-/// run.
-const FAILURES_TO_GIVE_UP: u32 = 8;
-
 /// What generates the frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generator {
@@ -388,7 +384,6 @@ struct Inputs {
     fov: f32,
     depth_inverted: bool,
     vectors_jittered: bool,
-    vectors_at_output: bool,
     camera: Option<Camera>,
     consumed: crate::framewarp::ConsumedInput,
 }
@@ -455,8 +450,6 @@ static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
-static LATE: AtomicU64 = AtomicU64::new(0);
-static DROPPED: AtomicU64 = AtomicU64::new(0);
 static COPIED: AtomicU64 = AtomicU64::new(0);
 static UNSUBMITTED: AtomicU64 = AtomicU64::new(0);
 /// Since the start.
@@ -582,7 +575,6 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         fov: d.fov,
         depth_inverted: d.depth_inverted,
         vectors_jittered: d.vectors_jittered,
-        vectors_at_output: d.vectors_at_output,
         camera: CAMERA_SOURCE.get().and_then(|read| read()),
         consumed: crate::framewarp::snapshot_consumed(),
     };
@@ -994,14 +986,6 @@ impl Presenting {
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
-
-/// `generator` goes off at the title's next present ([`switch`]) and stays
-/// off: what failed would fail again.
-fn give_up(generator: Generator, why: std::fmt::Arguments) {
-    if GAVE_UP[generator.index()].set(why.to_string()).is_ok() {
-        tracing::error!("{} frame generation is off for the rest of the run: {why}; the title's frames are presented as they are", generator.name());
-    }
-}
 
 /// Inputs gathered so far are let go: no present takes them.
 fn forget_inputs() {
@@ -1607,8 +1591,6 @@ pub(crate) fn report(frames: f64) {
         take(&STEPPED_ASIDE) / frames,
         take(&FAILED[dlss]) / frames,
         take(&RESETS) / frames,
-        take(&LATE) / frames,
-        take(&DROPPED) / frames,
         UNSUBMITTED.swap(0, Relaxed),
         COPIES_MADE.load(Relaxed),
     );

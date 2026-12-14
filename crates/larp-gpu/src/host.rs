@@ -14629,19 +14629,6 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
-    static WINE: OnceLock<bool> = OnceLock::new();
-    *WINE.get_or_init(|| {
-        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-        // SAFETY: plain lookups in ntdll, always loaded.
-        unsafe {
-            let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
-            !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
-        }
-    })
-}
-
 /// Copies host memory into title memory after a submission (what shaders
 /// wrote), leaving pages that are not mapped alone. Whether every byte was
 /// written: if not, a 4 KiB piece or more was not (others may have been).
@@ -17286,17 +17273,13 @@ struct Borderless {
     /// the monitor (DWM composes it anyway when it cannot scale it in
     /// hardware) turns it on.
     composed: bool,
-    /// Running under Wine ([`on_wine`]).
-    wine: bool,
 }
 
 impl Borderless {
     /// Whether the window stays a pixel short of its monitor (and topmost)
-    /// so that DWM keeps it in Composed Flip. Never under Wine: there is no
-    /// DWM, and winex11 marks a window full-screen (`_NET_WM_STATE_FULLSCREEN`)
-    /// only if it covers its whole monitor.
+    /// so that DWM keeps it in Composed Flip.
     fn stays_short(self) -> bool {
-        !self.exact && !self.wine && self.composed
+        !self.exact && self.composed
     }
 }
 
@@ -17443,7 +17426,6 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
         let short = Borderless {
             exact: env_on("LARP_BORDERLESS_EXACT"),
             composed,
-            wine: false,
         }
         .stays_short();
         let m = monitor.rcMonitor;
@@ -17451,8 +17433,6 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
         let mh = m.bottom - m.top;
         let packed = SWAPCHAIN_SIZE.load(Ordering::Acquire);
         let (sw, sh) = ((packed >> 32) as u32, packed as u32);
-        // Under Wine, winex11 makes a window full-screen only if it covers its
-        // whole monitor; a smaller window over a second one is not that.
         let (ox, oy, fit_w, fit_h) = if env_on("LARP_BORDERLESS_STRETCH") {
             (0, 0, mw, mh)
         } else {
@@ -18333,16 +18313,9 @@ mod borderless_tests {
 
     #[test]
     fn windows_keeps_a_pixel_off_only_for_composed_flip() {
-        assert!(Borderless { exact: false, composed: true, wine: false }.stays_short());
-        assert!(!Borderless { exact: false, composed: false, wine: false }.stays_short());
-        assert!(!Borderless { exact: true, composed: true, wine: false }.stays_short());
-    }
-
-    #[test]
-    fn wine_covers_its_monitor_exactly() {
-        assert!(!Borderless { exact: false, composed: true, wine: true }.stays_short());
-        assert!(!Borderless { exact: false, composed: false, wine: true }.stays_short());
-        assert!(!Borderless { exact: true, composed: true, wine: true }.stays_short());
+        assert!(Borderless { exact: false, composed: true }.stays_short());
+        assert!(!Borderless { exact: false, composed: false }.stays_short());
+        assert!(!Borderless { exact: true, composed: true }.stays_short());
     }
 
     #[test]

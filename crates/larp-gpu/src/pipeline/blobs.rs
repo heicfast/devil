@@ -638,7 +638,6 @@ static QUEUED: Mutex<Option<HashMap<String, Arc<[u8]>>>> = Mutex::new(None);
 /// Keep the guard inside the attempt so a refused load still takes the usual
 /// fresh path and only a successful creation can replace its blob.
 pub(super) struct Attempt<'a> {
-    name: &'a str,
     pub(super) cached: Option<&'a [u8]>,
 }
 
@@ -673,7 +672,7 @@ pub(super) fn pipeline(
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
+                create(Attempt { cached: Some(&blob) })
             };
             match made {
                 Ok(pso) => {
@@ -725,7 +724,7 @@ pub(super) fn pipeline(
     let created = Instant::now();
     let pso = {
         let _call = call("make", name);
-        create(Attempt { name, cached: None })?
+        create(Attempt { cached: None })?
     };
     COUNTS.without[kind].add(created.elapsed());
     MADE.fetch_add(1, Relaxed);

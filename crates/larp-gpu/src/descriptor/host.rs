@@ -122,17 +122,14 @@ pub(crate) enum By {
 }
 
 /// An empty record on Radeon can still have a live descriptor while
-/// slotfree holds the slot (lemonteaau's larp-amd#209 via vodka-rdna
-/// 1d86ea3). Only the heap pass needs to distinguish this from removal.
+/// The mirror of a title slot's descriptor.
 pub(crate) enum Mirrored {
-    Held,
     Resolved(Option<View>),
 }
 
 impl Mirrored {
     fn recorded_view(self) -> Option<View> {
         match self {
-            Self::Held => None,
             Self::Resolved(view) => view,
         }
     }
@@ -1504,7 +1501,6 @@ impl HostHeap {
     /// make_null clears the shift and retires the old resource via keep.
     /// note_buffer also invalidates the stride and the cached buffer picks.
     fn clear_stale(&self, made: &mut crate::renderopt::MadeSlot<'_>, index: u32) {
-        let old_key = made.get();
         made.set(0);
         self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
         self.make_null(index, None, false);
@@ -4495,8 +4491,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_mirror_reports_the_record_even_when_the_descriptor_is_held() {
-        assert!(Mirrored::Held.recorded_view().is_none());
+    fn ordinary_mirror_reports_the_record() {
         assert!(Mirrored::Resolved(None).recorded_view().is_none());
         let live = Mirrored::Resolved(Some(View::Constant(256, 64)));
         assert!(matches!(live.recorded_view(), Some(View::Constant(256, 64))));

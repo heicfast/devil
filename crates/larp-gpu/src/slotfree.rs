@@ -200,11 +200,6 @@ pub(crate) fn active() -> bool {
     PUSH.load(Relaxed) != 0
 }
 
-/// Whether the slot at `slot` (its record's address) waits here for its push.
-pub(crate) fn waits(slot: u64) -> bool {
-    WAITING.contains(slot)
-}
-
 /// The detour is placed: `push` is `desc_view_pool_free` as it was.
 pub fn placed(push: usize) {
     PUSH.store(push, Relaxed);
@@ -321,7 +316,7 @@ fn finish_send(push: usize, ready: Vec<u64>, early: u64, waited_frames: u64) {
 #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
 pub(crate) fn nulled(handle: u64, buffer: bool, what: impl FnOnce() -> String, how: impl FnOnce() -> String) -> Option<String> {
     #[cfg(feature = "diagnostics")]
-    if PUSH.load(Relaxed) != 0 && waits(handle) {
+    if PUSH.load(Relaxed) != 0 && WAITING.contains(handle) {
         FRAME[NULLED_WAITING + usize::from(buffer)].fetch_add(1, Relaxed);
         if !buffer {
             let what = what();
