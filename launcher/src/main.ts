@@ -409,7 +409,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (!isNvidiaGpu() || !/\bGeForce\s+RTX\s+50[1-9]\d(?:Ti|D)?\b/i.test(hardware?.gpu ?? '')) {
       return { disabled: true, offHint: t(friendlyDescriptions.neural_rendering) }
     }
-    if (up === 'off') return { disabled: true, offHint: t('Choose DLSS, FSR or XeSS to adjust this.') }
+    if (up === 'off') return { disabled: true, offHint: t('Choose DLSS to adjust this.') }
     if (key === 'neural_rendering_scale' && !enabled) return { disabled: true }
   }
   if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
