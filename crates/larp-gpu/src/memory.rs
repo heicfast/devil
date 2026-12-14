@@ -602,11 +602,11 @@ pub(crate) fn ready(
         }
     }
     let key = std::ptr::from_ref(heap) as usize;
-    if let std::collections::hash_map::Entry::Vacant(entry) = m.heaps.entry(key) {
+    if let std::collections::hash_map::Entry::Vacant(e) = m.heaps.entry(key) {
         // Held for the heap's life: not given back with a list's slots.
         let base = heap.dynamic(COPIES + 1)?;
         heap.null_raw_uav_at(base);
-        entry.insert(HeapRun { base, shown: Vec::new(), handed: 0 });
+        e.insert(HeapRun { base, shown: Vec::new(), handed: 0 });
     }
     let (handed, copies) = (m.handed, &m.copies);
     let run = m.heaps.get_mut(&key)?;

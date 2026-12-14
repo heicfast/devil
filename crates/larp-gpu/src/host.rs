@@ -6929,7 +6929,10 @@ impl Drop for MmcssGuard {
 fn boost_mmcss_games() -> MmcssGuard {
     static USE_MMCSS: OnceLock<bool> = OnceLock::new();
     let use_mmcss = *USE_MMCSS.get_or_init(|| {
-        std::env::var("LARP_MMCSS_RELAY").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "ON" | "TRUE"))
+        matches!(
+            std::env::var("LARP_MMCSS_RELAY").ok().as_deref().map(str::trim),
+            Some("1" | "on" | "true" | "ON" | "TRUE")
+        )
     });
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
@@ -8991,7 +8994,7 @@ impl Host {
         let handles: Vec<u64> = shows.iter().map(|(handle, _)| *handle).collect();
         // Publish the card reads only after ExecuteCommandLists, including
         // when this prelude is coalesced with a later graphics submission.
-        if let Some(batch) = coalesce.as_mut() {
+        if let Some(batch) = coalesce {
             batch.mips_sent.extend_from_slice(&handles);
         } else {
             crate::mips::sent(&handles);
@@ -17384,10 +17387,10 @@ fn startup_borderless(asked: u8, env_mode: Option<&str>) -> bool {
     match asked {
         ASKED_WINDOWED => false,
         ASKED_BORDERLESS => true,
-        _ => {
-            let mode = env_mode.map(|s| s.trim().to_ascii_lowercase());
-            !matches!(mode.as_deref(), Some("windowed" | "window" | "0"))
-        }
+        _ => !matches!(
+            env_mode.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+            Some("windowed" | "window" | "0")
+        ),
     }
 }
 

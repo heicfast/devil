@@ -2248,7 +2248,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
     let count = format!("{made} / {of}");
-    let filled = u16::try_from((made * u64::from(u16::MAX)).checked_div(of).unwrap_or(u64::MAX)).unwrap_or(u16::MAX);
+    let filled = (made * u64::from(u16::MAX)).checked_div(of).unwrap_or(u64::from(u16::MAX)) as u16;
     let mut panel = Panel {
         columns: COLUMNS,
         rows: vec![

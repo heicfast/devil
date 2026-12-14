@@ -259,8 +259,7 @@ pub fn status() -> String {
             said.push("Series S native mode unavailable. Using Quality.".to_owned());
         }
         taken => {
-            let upscaler = upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken });
-            if upscaler == DLSS {
+            if upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) == DLSS {
                 said.push("DLSS answers.".to_owned());
             }
         }

@@ -1320,10 +1320,10 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         with.promoted_table_srvs.push((t_reg, table_slot, entry, shape));
     }
     with.promoted_table_uavs.extend_from_slice(&file.tuavs);
-    let undeclared = file
-        .bindings
-        .iter()
-        .find(|b| b.upper < b.lower || b.upper - b.lower >= 256 || (b.lower..=b.upper).any(|r| !declared(&with, b, r)));
+    let undeclared = file.bindings.iter().find(|b| {
+        let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
+        unbounded || (b.lower..=b.upper).any(|r| !declared(&with, b, r))
+    });
     if let Some(b) = undeclared {
         REFUSED.fetch_add(1, Relaxed);
         tracing::warn!(

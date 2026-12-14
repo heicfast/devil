@@ -1572,7 +1572,7 @@ pub(crate) fn record_warp(
         eng.ngx_tried = true;
         eng.ngx = NgxLatewarpState::new();
     }
-    eng.ngx?;
+    eng.ngx.as_ref()?;
     if !eng.ensure_output(&host.device, out_size, color_fmt) {
         return None;
     }

@@ -7731,12 +7731,11 @@ impl State {
                     inc_promoted_more(BUNDLE_HIT, 1);
                     Some(first)
                 }
-                None => self.bundle_run(heap_key, host, count as u32).map(|first| {
+                None => self.bundle_run(heap_key, host, count as u32).inspect(|&first| {
                     host.copy_bundle(first, &slots[..count]);
                     inc_promoted_more(BUNDLE_MADE, 1);
                     inc_promoted_more(BUNDLE_VIEWS, count as u64);
                     self.bundle_cache.insert(slots.clone(), first);
-                    first
                 }),
             }
         } else {

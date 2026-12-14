@@ -189,7 +189,9 @@ pub fn ask(count: u32) -> u32 {
 /// Asks for a generator (1 DLSS; `None`: the default), from any thread at
 /// any time; taken at the title's next present.
 pub fn ask_generator(which: Option<u32>) {
-    ASKED_GENERATOR.store(which.filter(|&n| n == 1).unwrap_or(0), Relaxed,
+    ASKED_GENERATOR.store(
+        which.filter(|&n| n == 1).unwrap_or_default(),
+        Relaxed,
     );
 }
 
