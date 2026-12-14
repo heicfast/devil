@@ -3246,7 +3246,6 @@ mod tests {
         assert!(pending.dropped.lock().unwrap().is_none());
     }
 
-    #[test]
     const GIB: u64 = 1 << 30;
 
     #[cfg(panic = "unwind")]
