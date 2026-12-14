@@ -200,7 +200,6 @@ impl VertexStubs {
 
 fn check_pipeline(
     (h, stub_ps): &(Host, emit::HostShader),
-    hash: &str,
     shader: &emit::HostShader,
     stubs: &mut VertexStubs,
 ) -> Result<(), String> {
@@ -632,7 +631,7 @@ fn check(
         );
     }
     if let Some(device) = checks.host {
-        match check_pipeline(device, hash, &shader, &mut checks.stubs) {
+        match check_pipeline(device, &shader, &mut checks.stubs) {
             Ok(()) => {
                 *counter(t, shader.stage, 3) += 1;
                 if t.list {
