@@ -1332,10 +1332,20 @@ function updateQuickGraphics(): void {
   updateChrome()
 }
 
+function cpuLine(): string {
+  // The CPU line of the facts bar: the brand, or the hybrid P/E counts
+  // where CPUID answers them (the runtime reads the same leaves).
+  const brand = hardware?.cpuBrand
+  const h = hardware?.hybrid
+  const cores = h ? ` · ${h.pCores}P+${h.eCores}E` : ''
+  return brand ? `${brand}${cores}` : ''
+}
+
 function renderFactsBarInner(): string {
   const gpuShort = compactGpuName(hardware?.gpu)
   const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : ''
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
+  const cpu = cpuLine()
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : t('Not set')
   const { verified: verifiedCount, recommended, pending } = selectedRuntimes()
   const totalCount = recommended.length
@@ -1348,8 +1358,8 @@ function renderFactsBarInner(): string {
 
   return `
     <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
-      <span class="dot ok"></span>
-      <span>${esc(gpuLine)}</span>
+      <span class="dot ${hardware && !hardware.avx2 ? 'warn' : 'ok'}"></span>
+      <span>${esc(gpuLine)}${cpu ? ` · ${esc(cpu)}` : ''}</span>
     </span>
     <button type="button" class="fact-item clickable" id="fact-game" data-jump-settings="game" data-focus-path="gameDir" title="${esc(config.paths.gameDir)}">
       ${icons.folder}

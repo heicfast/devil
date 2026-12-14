@@ -1,11 +1,17 @@
 //! Shared plumbing for every larp crate and tool.
 //!
 //! * [`config`]: where the user's files live (never inside the repository).
+//! * [`cpu`]: the CPU the process runs on, its instruction sets and its
+//!   hybrid P/E topology, read from CPUID once.
+//! * [`affinity`]: the logical processors the OS gives this process,
+//!   and the pinning of one thread to one of them.
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
 
+pub mod affinity;
 pub mod config;
+pub mod cpu;
 pub mod logging;
 pub mod pad;
 pub mod policy;

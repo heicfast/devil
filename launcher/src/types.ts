@@ -129,7 +129,18 @@ export interface Hardware {
   vendorId: number | null
   vramBytes: number | null
   logicalCores: number
+  cpuBrand: string | null
+  hybrid: HybridCores | null
+  avx2: boolean
   os: string
+}
+
+/** A hybrid Intel part's cores, from the launcher's CPUID reader. */
+export interface HybridCores {
+  pCores: number
+  pThreads: number
+  eCores: number
+  eThreads: number
 }
 
 export interface ProcessStatus {

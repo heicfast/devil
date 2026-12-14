@@ -98,6 +98,24 @@ pub fn run(
         Console::SeriesS => larp_hle::console::Console::SeriesS,
     });
     println!("console        {}", larp_hle::console::current().name());
+    // The CPU the run sits on, in every tester's log: the hybrid line
+    // is what the worker sizing and the launcher's requirement checks
+    // read (`larp-core` `cpu.rs`).
+    {
+        let c = larp_core::cpu::cpu();
+        let (family, model) = c.family_model;
+        let cores = match &c.hybrid {
+            Some(h) => format!(
+                "{} P-cores ({} threads), {} E-cores ({} threads)",
+                h.p_cores, h.p_threads, h.e_cores, h.e_threads
+            ),
+            None => format!("{} logical", c.logical),
+        };
+        println!(
+            "cpu            {} [{}/{:#x} {}], {cores}",
+            c.brand, family, model, c.generation
+        );
+    }
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
