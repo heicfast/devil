@@ -2267,6 +2267,7 @@ impl Module {
                     // (`clippy::redundant_guards` suggests `Some(0.0)`).
                     #[allow(clippy::redundant_guards)]
                     match (op, fa, fb) {
+                        (Bin::Add, _, Some(y)) if y == 0.0 => return Some(a),
                         (Bin::Add, Some(x), _) if x == 0.0 => return Some(b),
                         (Bin::Sub, Some(x), _) if x == 0.0 => return self.negated_float(b),
                         (Bin::Sub, _, Some(y)) if y == 0.0 => return Some(a),

@@ -76,8 +76,10 @@ fn water_fallback_uses_the_guided_taps_ray_flag() {
 fn heap_load_kind_marks_raw_reads_by_the_stride() {
     use crate::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
     for (word, expected) in [
-        (0, (0, 0)),
-        (SLOT_STRIDE_CBV, (0, 0)),
+        // The null slot: no raw read, and the stride equals the null marker.
+        (0, (0, 1)),
+        // The stride-CBV slot reads raw like any other nonzero stride.
+        (SLOT_STRIDE_CBV, (1, 0)),
         (1, (1, 0)),
         (2048, (1, 0)),
         (VIEW_INTEGER | VIEW_SIGNED | 4, (1, 0)),
