@@ -1593,7 +1593,7 @@ fn read_back(
             crate::regions::refused(crate::regions::Refused::ReadBack, data as usize, bytes as usize);
             return Err("into memory the GPU owns, with rows or an offset the host cannot copy to");
         };
-        copy.refresh(list, data as u64, bytes, crate::askwhy::Ask::sized(crate::askwhy::Who::CopyDest, bytes));
+        copy.refresh(list, data as u64, bytes, crate::askwhy::Ask::sized(crate::askwhy::Who::CopyDest, bytes as u64));
         copy.gpu_writes(list, data as u64, bytes);
         #[cfg(feature = "diagnostics")]
         crate::regions::on_card(data as usize, 0, bytes as usize);

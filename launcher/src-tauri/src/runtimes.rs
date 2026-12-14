@@ -564,9 +564,11 @@ fn component_dir(root: &Path, id: Option<&str>) -> Result<PathBuf> {
     Ok(target)
 }
 
-#[tauri::command]
-pub(crate) fn open_runtime_folder(larp_exe: PathBuf, id: Option<String>) -> crate::Reply<()> {
-    crate::reply((|| {
+/// Resolves the package folder server-side from the id alone (never a
+/// webview-assembled path) and opens it in Explorer. Registered by main.rs's
+/// `open_runtime_folder` command wrapper.
+pub(crate) fn open_runtime_folder(larp_exe: PathBuf, id: Option<String>) -> Result<()> {
+    (|| {
         let root = crate::process::runtime_dir(&larp_exe)?;
         ensure!(root.is_absolute(), "Select an absolute installation path");
         // Same hardened resolution as upstream v0.7.3: resolve the folder
@@ -581,7 +583,7 @@ pub(crate) fn open_runtime_folder(larp_exe: PathBuf, id: Option<String>) -> crat
             .spawn()
             .with_context(|| format!("Opening {}", dir.display()))?;
         Ok(())
-    })())
+    })()
 }
 
 // Keep the two NR directories distinct even if one is a junction to the

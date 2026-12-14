@@ -336,8 +336,10 @@ mod tests {
                 vendor_id: vendor,
                 vram_bytes: None,
                 logical_cores: 8,
+                cpu_brand: None,
+                hybrid: None,
+                avx2: true,
                 os: "Windows".into(),
-                driver: None,
             };
             let json = serde_json::to_value(hardware).unwrap();
             assert_eq!(json["gpu"].as_str(), name);

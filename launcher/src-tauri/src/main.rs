@@ -384,6 +384,13 @@ async fn install_runtimes(
 }
 
 #[tauri::command]
+async fn open_runtime_folder(larp_exe: PathBuf, id: Option<String>) -> Reply<()> {
+    async_runtime::spawn_blocking(move || reply(runtimes::open_runtime_folder(larp_exe, id)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn import_runtime(
     app: AppHandle,
     state: State<'_, Launcher>,
@@ -697,7 +704,7 @@ fn main() {
             runtime_status,
             install_runtimes,
             import_runtime,
-            runtimes::open_runtime_folder,
+            open_runtime_folder,
             check_update,
             previous_releases,
             install_update,

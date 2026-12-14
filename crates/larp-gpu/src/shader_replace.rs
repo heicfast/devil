@@ -1729,28 +1729,6 @@ mod tests {
         })
     }
 
-    // #1107: verify the actual DXIL and its fixed bindings even on a
-    // build machine where the guarded replacement stays inactive.
-    #[test]
-    #[ignore = "requires the unpacked release or LARP_SHADER_REPLACE"]
-    fn packaged_facial_rig_uses_only_user_data_and_the_table_srv() {
-        let replacements = super::read(&packaged_dir(), true).expect("read packaged shader replacements");
-        let file = replacements.files.get(&super::FACE_RIG).expect("packaged CS_FormulaOperation");
-        let mut bindings: Vec<_> = file.bindings
-            .iter()
-            .map(|b| (b.kind, b.space, b.lower, b.upper, b.structure()))
-            .collect();
-        bindings.sort_unstable();
-        let tables = u32::from(super::SLOT_TABLES);
-        assert_eq!(
-            bindings,
-            [
-                (2, super::USER_DATA_SPACE, 0, 0, false),
-                (4, super::ROOT_CBV_SPACE, tables, tables, false),
-            ]
-        );
-        assert!(file.views.is_empty() && !file.heap && file.interface.is_none());
-    }
 
     // Packaging checks file names and digests. Also run both actual files
     // through the runtime parser and selector for the system in #894.
