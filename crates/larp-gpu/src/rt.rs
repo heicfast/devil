@@ -292,7 +292,7 @@ fn make_ready() -> Option<Ready> {
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
     Some(Ready {
         device,
-        rt_host: RtHost { wine: crate::host::on_wine(), nvidia: larp_shader::emit::host_nvidia() },
+        rt_host: RtHost { nvidia: larp_shader::emit::host_nvidia() },
         decode,
         positions,
         empty,
@@ -1042,17 +1042,20 @@ struct CopyPlan {
 /// the GPU (Xid 13/109). The size answer and the copy must agree.
 #[derive(Clone, Copy)]
 struct RtHost {
-    wine: bool,
     nvidia: bool,
 }
 
 impl RtHost {
+    /// NVIDIA under Proton kept whole structure storage on an updatable
+    /// build; on the native host this never applies.
     fn keep_whole(self, updatable: bool) -> bool {
-        self.wine && self.nvidia && updatable
+        self.nvidia && updatable
     }
 
+    /// NVIDIA under Proton ordered position copies before builds; on the
+    /// native host this never applies.
     fn order_position_copies(self, copied: bool) -> bool {
-        self.wine && self.nvidia && copied
+        self.nvidia && copied
     }
 }
 
@@ -3872,14 +3875,13 @@ mod compaction_tests {
         let mut versions = Versions::<u64>::new();
         let source = versions.record(256);
         versions.submit(&source, false).unwrap();
-        for (wine, nvidia, updatable, whole) in [
-            (true, true, true, true),
-            (true, true, false, false),
-            (false, true, true, false),
-            (true, false, true, false),
-            (false, false, true, false),
+        for (nvidia, updatable, whole) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, false),
         ] {
-            let host = RtHost { wine, nvidia };
+            let host = RtHost { nvidia };
             let keep_whole = host.keep_whole(updatable);
             let mut reported = 0;
             let slot = SizeSlot::new(3, keep_whole, || reported = 4096);
@@ -3896,11 +3898,11 @@ mod compaction_tests {
     }
 
     #[test]
-    fn only_nvidia_wine_orders_position_copies_before_builds() {
-        for (wine, nvidia) in [(true, true), (true, false), (false, true), (false, false)] {
-            let host = super::RtHost { wine, nvidia };
+    fn nvidia_orders_position_copies_before_builds() {
+        for nvidia in [true, false] {
+            let host = super::RtHost { nvidia };
             assert!(!host.order_position_copies(false));
-            assert_eq!(host.order_position_copies(true), wine && nvidia);
+            assert_eq!(host.order_position_copies(true), nvidia);
         }
     }
 

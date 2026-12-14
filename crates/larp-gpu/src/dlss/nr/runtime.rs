@@ -14,8 +14,8 @@ const NO_NGX: &str = "The NVIDIA NGX core is unavailable";
 const NOT_LOCAL: &str = "Use absolute local NGX model folders without redirects";
 const UNVERIFIED: &str = "Cannot verify all local copies of nvngx_dlssnr.dll";
 
-fn supported(vendor: u32, wine: bool, name: &str) -> bool {
-    if vendor != 0x10de || wine {
+fn supported(vendor: u32, name: &str) -> bool {
+    if vendor != 0x10de {
         return false;
     }
     let name = name.to_ascii_uppercase();
@@ -269,11 +269,7 @@ pub(super) fn check(host: &Host) -> Result<(), &'static str> {
             let desc = host
                 .nr_adapter()
                 .ok_or("Cannot identify the selected GPU")?;
-            if !supported(
-                desc.VendorId,
-                crate::host::on_wine(),
-                &String::from_utf16_lossy(&desc.Description),
-            ) {
+            if !supported(desc.VendorId, &String::from_utf16_lossy(&desc.Description)) {
                 return Err("Requires a GeForce RTX 50 GPU on Windows");
             }
             let ngx = crate::dlss::ngx().ok_or(NO_NGX)?;
