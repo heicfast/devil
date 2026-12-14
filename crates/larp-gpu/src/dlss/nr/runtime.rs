@@ -271,7 +271,8 @@ pub(super) fn check(host: &Host) -> Result<(), &'static str> {
                 .ok_or("Cannot identify the selected GPU")?;
             if !supported(
                 desc.VendorId,
-                crate::host::on_wine(),
+                // Native Windows only in this fork (upstream: `host::on_wine()`).
+                false,
                 &String::from_utf16_lossy(&desc.Description),
             ) {
                 return Err("Requires a GeForce RTX 50 GPU on Windows");
