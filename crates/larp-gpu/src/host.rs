@@ -1965,7 +1965,7 @@ mod device_startup_tests {
 }
 
 // Reject WARP even when a driver reports it without the software flag.
-fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
+pub(crate) fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
     desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
         && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
 }

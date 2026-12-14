@@ -231,6 +231,14 @@ enum Command {
     /// AMX) and, on a hybrid Intel part, the P- and E-core counts
     /// (`larp-core` `cpu.rs`). For support reports.
     Cpu,
+    /// Print the GPU the runtime would run on and the NVIDIA runtimes
+    /// beside the program: the DXGI adapters in the runtime's own order,
+    /// each one's user-mode driver build, whether the first one is in
+    /// this fork's scope, and the DLSS/Streamline/MFG files with the
+    /// versions their own resources say (`larp-gpu` `support.rs`;
+    /// no device is created and no NVIDIA DLL is loaded). For support
+    /// reports.
+    Gpu,
     /// Put NVIDIA's shader heap setting into this program's driver profile
     /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
     /// administrator rights, 3 nothing to do here.
@@ -351,6 +359,10 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::Cpu => show_cpu(),
+        Command::Gpu => {
+            print!("{}", larp_hle::support::report());
+            Ok(())
+        }
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }
 }
