@@ -3129,19 +3129,6 @@ thread_local! {
 }
 
 
-/// Runs `f` (one program's translation) with the forms for a host of 32-lane waves, for a
-/// program that does not translate for 64 lanes. What it makes declares its wave size.
-pub(super) fn with_forced_wave32<R>(f: impl FnOnce() -> R) -> R {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            FORCED_WAVE32.set(self.0);
-        }
-    }
-    let _restore = Restore(FORCED_WAVE32.replace(true));
-    f()
-}
-
 /// Whether this thread translates for lane pairs ([`LANE_PAIRS`]).
 pub(super) fn in_lane_pairs() -> bool {
     LANE_PAIRS.get()
