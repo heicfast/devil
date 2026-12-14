@@ -259,8 +259,8 @@ pub(crate) struct Plane<'a> {
     pub(crate) blend: bool,
 }
 
-pub(crate) fn record(host: &crate::host::Host, list: &ID3D12GraphicsCommandList, plane: Plane<'_>) -> bool {
-    let Plane { back, size, format, plane: res, viewed, blend } = plane;
+pub(crate) fn record(host: &crate::host::Host, list: &ID3D12GraphicsCommandList, over: Plane<'_>) -> bool {
+    let Plane { back, size, format, plane, viewed, blend } = over;
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;

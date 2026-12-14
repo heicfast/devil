@@ -11236,7 +11236,7 @@ impl Host {
         if submit.queue == crate::queues::GRAPHICS {
             self.order(crate::queues::GRAPHICS, submit.after[crate::queues::COMPUTE], crate::queues::WHY_TITLE);
         }
-        let floor = self.title_ordered(submit.queue, after);
+        let floor = self.title_ordered(submit.queue, submit.after);
         crate::queues::submitted(queue);
         // A title list with a wait for earlier work (its setup lists): the
         // submission goes behind everything submitted before it on both
@@ -11444,7 +11444,7 @@ impl Host {
             let repeat_sync = repeat.again && repeat.syncs;
             queue_prelude(&mut prelude, repeat_sync, list.prelude_fills(&mut noted));
             let released = list.released();
-            let folded = list.fold_barriers(fold_barriers && !released, unique);
+            let folded = list.fold_barriers(fold_barriers && !released, submit.unique);
             let send_title_list = !released && folded.is_none() && (submit.own || list.has_gpu_work());
             if let Some(batches) = folded {
                 list.layouts_submitted();
@@ -11632,7 +11632,7 @@ impl Host {
         let defer_sends_signal = if prelude_sends.as_ref().is_some_and(|prelude| !prelude.is_empty()) {
             self.sends_made.swap(false, Ordering::Relaxed)
         } else {
-            self.sends_signal(&mut submitted, late);
+            self.sends_signal(&mut submitted, submit.late);
             false
         };
         let prepared = std::time::Instant::now();
