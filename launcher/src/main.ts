@@ -406,10 +406,21 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     // the selected adapter, model signature and driver before collecting guides.
     const enabled = settingValue('neural_rendering') === 'on'
     if (key === 'neural_rendering' && enabled) return { disabled: false }
-    if (!isNvidiaGpu() || !/\bGeForce\s+RTX\s+50[1-9]\d(?:Ti|D)?\b/i.test(hardware?.gpu ?? '')) {
+    // v0.7.3: Neural Rendering runs on all GeForce RTX generations. RTX 50
+    // uses the NVIDIA-signed NGX runtime; RTX 20/30/40 use the SHA-256-
+    // pinned openNR compatibility loader. This port is Windows-native only,
+    // so there is no Proton/Wine runner exclusion here. Unlike the name-based
+    // vendor() fallback, the backend pick needs the adapter's PCI vendor ID,
+    // exactly like the runtime's own card() check.
+    if (hardware?.vendorId !== 0x10de || !/\bGeForce\s+RTX\s+[2-5]0[1-9]\d(?:Ti|D)?\b/i.test(hardware?.gpu ?? '')) {
       return { disabled: true, offHint: t(friendlyDescriptions.neural_rendering) }
     }
-    if (up === 'off') return { disabled: true, offHint: t('Choose DLSS to adjust this.') }
+    // The upscaler here is the game's own setting; any of DLSS / FSR / XeSS
+    // (or Auto) supplies the depth and motion vectors Neural Rendering needs.
+    // The launcher recommends DLSS, but the runtime accepts the others too.
+    if (!['default', 'dlss', 'fsr', 'xess'].includes(up)) {
+      return { disabled: true, offHint: t('Choose DLSS to adjust this.') }
+    }
     if (key === 'neural_rendering_scale' && !enabled) return { disabled: true }
   }
   if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
@@ -3455,25 +3466,10 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
 }
 
 async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
-  const root = larpRootDir()
-  if (!root) return
-  const pkg = packages.find(p => p.id === pkgId)
-  const targetDir = pkg && pkg.status !== 'Missing' && pkg.folder ? `${root}\\${pkg.folder}` : root
-  try {
-    await open({
-      title: pkg ? `${t(pkg.title)} — ${targetDir}` : t('Runtime Directory — {0}', root),
-      directory: true,
-      multiple: false,
-      defaultPath: targetDir,
-    })
-  } catch {
-    await open({
-      title: t('Runtime Directory — {0}', root),
-      directory: true,
-      multiple: false,
-      defaultPath: root,
-    })
-  }
+  // Upstream v0.7.3 hardening: the backend resolves the folder from the
+  // package id alone, so the webview never assembles or forwards a path.
+  if (!config?.paths?.larpExe) return
+  await invoke('open_runtime_folder', { larpExe: config.paths.larpExe, id: pkgId || null })
 }
 
 /* ============================================================================

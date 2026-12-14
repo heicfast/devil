@@ -697,6 +697,7 @@ fn main() {
             runtime_status,
             install_runtimes,
             import_runtime,
+            runtimes::open_runtime_folder,
             check_update,
             previous_releases,
             install_update,

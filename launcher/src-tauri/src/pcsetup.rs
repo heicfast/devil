@@ -19,6 +19,209 @@ use crate::{config::Config, process::command};
 
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
+pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
+
+// The published v0.7.2 pack is unchanged in v0.7.3. Pin one digest over
+// the sorted release manifest (name, NUL, binary SHA-256), including the
+// guarded variant. Regenerate with bundled_shader_fingerprint when shipping
+// changed replacements. Launcher-only builds never read Cargo's DXC outputs.
+const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
+
+fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut pack = Sha256::new();
+    for &name in names {
+        let mut file = fs::File::open(dir.join(name)).with_context(|| format!("Missing {name}"))?;
+        let len = file.metadata()?.len();
+        anyhow::ensure!((1..=16 * 1024 * 1024).contains(&len), "Invalid size for {name}");
+        let mut digest = Sha256::new();
+        let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)?;
+        anyhow::ensure!(read == len, "Incomplete read of {name}");
+        pack.update(name.as_bytes());
+        pack.update([0]);
+        pack.update(digest.finalize());
+    }
+    Ok(format!("{:x}", pack.finalize()))
+}
+
+fn bundled_fingerprint(dir: &Path) -> Result<String> {
+    let mut names = RELEASE_SHADERS.to_vec();
+    names.push(SHADOW_OD);
+    names.sort_unstable();
+    shader_fingerprint(dir, &names)
+}
+
+// The v0.7.1 updater copied the new DXIL but skipped these declarations.
+// Keep this migration limited to the files that updater could have missed.
+macro_rules! promoted_sidecars {
+    (@file $name:expr) => {
+        ($name, include_bytes!(concat!("../../../shaders/replace/", $name)))
+    };
+    ($($stem:literal),+ $(,)?) => {
+        &[$(
+            promoted_sidecars!(@file concat!($stem, ".cbvs")),
+            promoted_sidecars!(@file concat!($stem, ".srvs")),
+            promoted_sidecars!(@file concat!($stem, ".tsrvs")),
+            promoted_sidecars!(@file concat!($stem, ".tuavs")),
+        )+]
+    };
+}
+
+const PROMOTED_SIDECARS: &[(&str, &[u8])] = promoted_sidecars!(
+    "2dc364df5d3278b8.compute",
+    "34fb51b8a0312e82.compute",
+    "940c2635dc1312f4.compute",
+    "f0c91b4d2578f5bf.compute",
+);
+
+fn unlinked_metadata(path: &Path) -> Option<fs::Metadata> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return None; // Includes directory junctions.
+        }
+    }
+    (!meta.is_symlink()).then_some(meta)
+}
+
+fn restore_promoted_sidecars(dir: &Path) {
+    use std::io::{ErrorKind, Write};
+
+    if !unlinked_metadata(dir).is_some_and(|m| m.is_dir()) {
+        return;
+    }
+    for &(name, bytes) in PROMOTED_SIDECARS {
+        let dest = dir.join(name);
+        if RELEASE_SHADERS.binary_search(&name).is_err()
+            || !fs::symlink_metadata(&dest).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+            || !unlinked_metadata(&dest.with_extension("dxil")).is_some_and(|m| m.is_file())
+        {
+            continue;
+        }
+        // Publish complete bytes only, without replacing a concurrently created
+        // file or link. The normal audit below reports any remaining omissions.
+        if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
+            && file.write_all(bytes).is_ok()
+        {
+            let _ = file.persist_noclobber(dest);
+        }
+    }
+}
+
+pub(crate) fn repair_bundled_promoted_sidecars(config: &Config, root: &Path) {
+    if let Some(dir) = resolve_shader_replace_dir(config, root) {
+        restore_promoted_sidecars(&dir);
+    }
+}
+
+// Keep the existing foreign-file cleanup separate. Damaged shipped files
+// need to be restored, never offered to the user as safe to delete.
+pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
+    // The v0.7.3 hardening keeps the existing foreign-file audit separate
+    // from the bundled-pack fingerprint: damaged shipped files are restored,
+    // never offered to the user as safe to delete.
+    let title = "Shader replacements";
+    let Some(dir) = resolve_shader_replace_dir(config, root) else {
+        return Check::new(
+            "shaders",
+            title,
+            Status::Bad,
+            "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
+        );
+    };
+    if config.paths.shader_replace.as_os_str().is_empty() {
+        // Restore sidecars the v0.7.1 updater may have skipped, but only in
+        // the default bundled location.
+        restore_promoted_sidecars(&dir);
+    }
+    let audit = audit_shader_replace(&dir);
+    if !audit.foreign_files.is_empty() {
+        let n = audit.foreign_files.len();
+        let detail = if audit.has_victory_marker {
+            format!(
+                "Found {n} foreign file(s) in shader-replace (Victory / ReVictory shader pack detected via .shader-pack-version). Foreign shader packs use a different layout and cause missing pipelines / a black 3D world."
+            )
+        } else if audit.foreign_dxil > 0 {
+            format!(
+                "Found {n} unrecognized file(s) in shader-replace ({} foreign .dxil). Mixing shader packs from other forks (Victory, LarpCity, etc.) causes missing pipelines and a black 3D world.",
+                audit.foreign_dxil
+            )
+        } else {
+            format!(
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
+            )
+        };
+        let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
+            Status::Bad
+        } else {
+            Status::Warn
+        };
+        return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
+    }
+    if audit.vodka_files == 0 && !audit.is_source_tree {
+        return Check::new(
+            "shaders",
+            title,
+            Status::Bad,
+            "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
+        );
+    }
+    if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
+        && audit.release_files < RELEASE_SHADERS.len()
+    {
+        let missing = RELEASE_SHADERS.len() - audit.release_files;
+        let mut check = Check::new(
+            "shaders",
+            title,
+            Status::Warn,
+            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."),
+        );
+        // Distinguish a missing pair from an orphaned declaration.
+        if let Some(name) = RELEASE_SHADERS.iter().find(|name| {
+            !name.ends_with(".dxil") && dir.join(name).is_file() && !dir.join(name).with_extension("dxil").is_file()
+        }) {
+            check.detail.push_str(&format!(" Orphaned sidecar {name}."));
+        }
+        return check;
+    }
+    let mut check = Check::new(
+        "shaders",
+        title,
+        Status::Ok,
+        format!("Clean ({} VODKA shader files, no foreign shader packs).", audit.vodka_files),
+    );
+    // The bundled fingerprint runs only in the default location, outside the
+    // source tree, once the audit is otherwise clean.
+    let bundled = root.join("shader-replace");
+    if config.paths.shader_replace.as_os_str().is_empty()
+        && !audit.is_source_tree
+        && dir == bundled
+        && !dir.join(".vodka-build").is_dir()
+    {
+        let issue = match bundled_fingerprint(&dir) {
+            Ok(hash) if hash == SHADER_PACK_SHA256 => {
+                if let Some(retired) = SHIPPED_SHADERS.iter().find(|name| {
+                    RELEASE_SHADERS.binary_search(name).is_err() && dir.join(name).is_file()
+                }) {
+                    check.status = Status::Warn;
+                    check.detail = format!("Retired shader file {retired} found. Restore shader-replace from the matching release.");
+                }
+                return check;
+            }
+            Ok(_) => "One or more files differ from the bundled shader pack.".to_owned(),
+            Err(error) => format!("Cannot verify the bundled shader pack ({error})."),
+        };
+        check.status = Status::Bad;
+        check.fix = None;
+        check.detail = format!("{issue} Restore the entire shader-replace folder from the matching release.");
+    }
+    check
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
@@ -637,14 +840,26 @@ pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBu
 }
 
 /// Match the shader filenames packaged by scripts/build-release.ps1.
-pub(crate) fn release_shader_name(name: &str) -> bool {
+/// Common filename grammar shared by the audit and the updater. Only the
+/// updater accepts future sidecar types; the release audit stays closed.
+pub(crate) fn shader_extension(name: &str) -> Option<&str> {
     let mut parts = name.split('.');
-    let hash = parts.next().unwrap_or_default();
-    hash.len() == 16
-        && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        && matches!(parts.next(), Some("compute" | "pixel" | "vertex" | "mesh"))
-        && matches!(parts.next(), Some("dxil" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs"))
-        && parts.next().is_none()
+    let hash = parts.next()?;
+    if hash.len() != 16
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        || !matches!(parts.next()?, "compute" | "pixel" | "vertex" | "mesh")
+    {
+        return None;
+    }
+    let ext = parts.next()?;
+    parts.next().is_none().then_some(ext)
+}
+
+pub(crate) fn release_shader_name(name: &str) -> bool {
+    matches!(
+        shader_extension(name),
+        Some("dxil" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs")
+    )
 }
 
 /// Audits `dir` for foreign shader-pack files (e.g. Victory/ReVictory or LarpCity packs
@@ -687,67 +902,6 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
     }
     audit.foreign_files.sort();
     audit
-}
-
-fn check_shader_replace(config: &Config, root: &Path) -> Check {
-    let title = "Shader replacements";
-    let Some(dir) = resolve_shader_replace_dir(config, root) else {
-        return Check::new(
-            "shaders",
-            title,
-            Status::Bad,
-            "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
-        );
-    };
-    let audit = audit_shader_replace(&dir);
-    if !audit.foreign_files.is_empty() {
-        let n = audit.foreign_files.len();
-        let detail = if audit.has_victory_marker {
-            format!(
-                "Found {n} foreign file(s) in shader-replace (Victory / ReVictory shader pack detected via .shader-pack-version). Foreign shader packs use a different layout and cause missing pipelines / a black 3D world."
-            )
-        } else if audit.foreign_dxil > 0 {
-            format!(
-                "Found {n} unrecognized file(s) in shader-replace ({} foreign .dxil). Mixing shader packs from other forks (Victory, LarpCity, etc.) causes missing pipelines and a black 3D world.",
-                audit.foreign_dxil
-            )
-        } else {
-            format!(
-                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
-            )
-        };
-        let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
-            Status::Bad
-        } else {
-            Status::Warn
-        };
-        return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
-    }
-    if audit.vodka_files == 0 && !audit.is_source_tree {
-        return Check::new(
-            "shaders",
-            title,
-            Status::Bad,
-            "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
-        );
-    }
-    if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
-        && audit.release_files < RELEASE_SHADERS.len()
-    {
-        let missing = RELEASE_SHADERS.len() - audit.release_files;
-        return Check::new(
-            "shaders",
-            title,
-            Status::Warn,
-            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."),
-        );
-    }
-    Check::new(
-        "shaders",
-        title,
-        Status::Ok,
-        format!("Clean ({} VODKA shader files, no foreign shader packs).", audit.vodka_files),
-    )
 }
 
 /// Programs that remap controllers (and can swap or double buttons) and

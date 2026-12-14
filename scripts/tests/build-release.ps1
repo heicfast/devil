@@ -62,6 +62,12 @@ try {
         Set-FixtureFile "shaders/replace/$shader.hlsl" 'fixture'
         Set-FixtureFile "target/shader-replace/$shader.dxil" ('0' * 32)
     }
+    $sidecars = foreach ($suffix in 'cbvs', 'srvs', 'tsrvs', 'tuavs') {
+        $name = "bbbbbbbbbbbbbbbb.compute.$suffix"
+        Set-FixtureFile "shaders/replace/$name" $suffix
+        Set-FixtureFile "target/shader-replace/$name" $suffix
+        "shader-replace/$name"
+    }
     Set-FixtureFile "target/$odName" ('2' * 32)
     Set-FixtureFile 'target/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil' 'unrelated'
     $id = 'VODKA-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
@@ -133,7 +139,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
-        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName)
+        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName) + $sidecars
         if (Compare-Object $expected $shaders) {
             throw "Unexpected packaged shaders: $shaders"
         }
