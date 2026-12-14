@@ -7,7 +7,28 @@ pub struct Hardware {
     pub vendor_id: Option<u32>,
     vram_bytes: Option<usize>,
     logical_cores: usize,
-    os: String,
+    /// The CPU's brand string, for the hardware line.
+    pub cpu_brand: Option<String>,
+    /// Intel hybrid topology (`larp-core` `cpu.rs`'s reader, in the
+    /// launcher's own copy): P-cores and their hardware threads, and
+    /// the E-cores' logical processors. `None` on a part CPUID does not
+    /// answer as hybrid.
+    pub hybrid: Option<Hybrid>,
+    /// Whether the CPU has AVX2 (the x86-64-v3 baseline the runtime
+    /// needs); the requirement line says why not where it is false.
+    pub avx2: bool,
+    pub os: String,
+}
+
+/// A hybrid Intel part's cores, by the CPUID leaf 0x1F/0x1A walk
+/// (`larp-core` `cpu.rs` documents the leaves and the walk).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hybrid {
+    pub p_cores: u32,
+    pub p_threads: u32,
+    pub e_cores: u32,
+    pub e_threads: u32,
 }
 
 #[cfg(windows)]
@@ -67,6 +88,7 @@ pub fn detect() -> Hardware {
     } else {
         "Windows".into()
     };
+    let cpu = cpu();
     Hardware {
         gpu: adapter.as_ref().map(|desc| {
             String::from_utf16_lossy(&desc.Description)
@@ -76,17 +98,220 @@ pub fn detect() -> Hardware {
         vendor_id: adapter.as_ref().map(|desc| desc.VendorId),
         vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        cpu_brand: cpu.as_ref().map(|c| c.brand.clone()),
+        hybrid: cpu.as_ref().and_then(|c| c.hybrid.clone()),
+        avx2: cpu.as_ref().is_some_and(|c| c.avx2),
         os,
     }
 }
 
 #[cfg(not(windows))]
 pub fn detect() -> Hardware {
+    let cpu = cpu();
     Hardware {
         gpu: None,
         vendor_id: None,
         vram_bytes: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        cpu_brand: cpu.as_ref().map(|c| c.brand.clone()),
+        hybrid: cpu.as_ref().and_then(|c| c.hybrid.clone()),
+        avx2: cpu.as_ref().is_some_and(|c| c.avx2),
         os: std::env::consts::OS.to_owned(),
     }
+}
+
+/// The CPU's brand, hybrid topology and AVX2, read from CPUID. The
+/// launcher's own copy of the runtime's reader (`larp-core` `cpu.rs`):
+/// the leaves and their semantics are documented there; what is kept
+/// here is what the hardware line and the requirement checks ask for.
+#[derive(Clone, Debug)]
+struct Cpu {
+    brand: String,
+    avx2: bool,
+    hybrid: Option<Hybrid>,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn cpu() -> Option<Cpu> {
+    use std::arch::x86_64::{__cpuid, __cpuid_count, _xgetbv};
+    // CPUID and XGETBV are register-only instructions (safe since Rust
+    // 1.86); a VM may answer zeroes, which reads as "nothing known".
+    let max_basic = __cpuid(0).eax;
+    if max_basic < 1 {
+        return None;
+    }
+    let max_ext = __cpuid(0x8000_0000).eax;
+    let brand = {
+        let mut bytes = Vec::with_capacity(48);
+        if max_ext >= 0x8000_0004 {
+            for leaf in 0x8000_0002..=0x8000_0004 {
+                let raw = __cpuid(leaf);
+                bytes.extend([raw.eax, raw.ebx, raw.ecx, raw.edx].map(|d| d.to_le_bytes()).concat());
+            }
+        }
+        String::from_utf8_lossy(&bytes).trim_matches(['\0', ' ']).trim().to_owned()
+    };
+    let leaf1 = __cpuid(1);
+    let leaf7_0 = if max_basic >= 7 { __cpuid_count(7, 0) } else { return None };
+    // The Hybrid bit (leaf 7.0's EDX[15]) and the leaf 0x1F/0x1A walk are
+    // the runtime reader's; see `larp-core` `cpu.rs`.
+    let hybrid = if leaf7_0.edx & (1 << 15) != 0 { hybrid_topology(max_basic) } else { None };
+    let osxsave = leaf1.ecx & (1 << 27) != 0;
+    let xcr0: u64 = if osxsave {
+        // SAFETY: OSXSAVE says the OS enables XGETBV; index 0 is XCR0.
+        unsafe { _xgetbv(0) }
+    } else {
+        0
+    };
+    let avx2 = xcr0 & 0b110 == 0b110 && leaf1.ecx & (1 << 28) != 0 && leaf7_0.ebx & (1 << 5) != 0;
+    Some(Cpu { brand, avx2, hybrid })
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn cpu() -> Option<Cpu> {
+    None
+}
+
+/// The hybrid P/E topology, from CPUID leaf 0x1F's x2APIC IDs and leaf
+/// 0x1A's core kinds; the walk (pinning one logical processor of the
+/// affinity mask at a time) is `larp-core` `cpu.rs`'s, and the leaves'
+/// authority (the SDM's CPUID chapter) is documented there.
+#[cfg(target_arch = "x86_64")]
+fn hybrid_topology(max_basic: u32) -> Option<Hybrid> {
+    use std::arch::x86_64::__cpuid_count;
+    if max_basic < 0x1F {
+        return None;
+    }
+    let mut thread_shift = None;
+    for sub in 0..=63u32 {
+        let raw = __cpuid_count(0x1F, sub);
+        if raw.ecx >> 8 & 0xFF == 0 {
+            break;
+        }
+        if raw.ecx >> 8 & 0xFF == 1 {
+            thread_shift = Some(raw.eax & 0x1F);
+            break;
+        }
+    }
+    let thread_shift = thread_shift?;
+    let original = process_affinity();
+    let mut cores: std::collections::HashMap<u32, bool> = Default::default();
+    let mut p_threads: std::collections::HashSet<u32> = Default::default();
+    let mut e_threads: std::collections::HashSet<u32> = Default::default();
+    let mut mask = original;
+    while mask != 0 {
+        let bit = mask.trailing_zeros();
+        mask &= mask - 1;
+        if !pin_processor(bit) {
+            continue;
+        }
+        let x2apic = __cpuid_count(0x1F, 0).edx;
+        let kind = __cpuid_count(0x1A, 0).eax >> 24;
+        if kind == 0x40 {
+            cores.insert(x2apic >> thread_shift, true);
+            p_threads.insert(x2apic);
+        } else if kind == 0x20 {
+            cores.insert(x2apic >> thread_shift, false);
+            e_threads.insert(x2apic);
+        }
+    }
+    restore_affinity(original);
+    let p_cores = cores.values().filter(|p| **p).count() as u32;
+    let e_cores = cores.len() as u32 - p_cores;
+    (p_cores > 0 || e_cores > 0).then(|| Hybrid {
+        p_cores,
+        p_threads: p_threads.len() as u32,
+        e_cores,
+        e_threads: e_threads.len() as u32,
+    })
+}
+
+/// The process's affinity mask: kernel32's `GetProcessAffinityMask`, one
+/// processor group (the hybrid client parts' scope).
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn process_affinity() -> u64 {
+    // SAFETY: kernel32's plain handles and out-parameters.
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessAffinityMask(process: isize, process_mask: *mut usize, system_mask: *mut usize) -> i32;
+    }
+    let mut process_mask = 0usize;
+    let mut system_mask = 0usize;
+    // SAFETY: both point at sized locals; the handle is the process's own.
+    let ok = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut process_mask, &mut system_mask) };
+    if ok != 0 { process_mask as u64 } else { 0 }
+}
+
+/// glibc's `sched_getaffinity` on the development platforms.
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+fn process_affinity() -> u64 {
+    // SAFETY: the mask buffer is the kernel's cpu_set_t size (128 bytes)
+    // and the pid is the calling thread's.
+    unsafe extern "C" {
+        fn sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> i32;
+    }
+    let mut mask = [0u8; 128];
+    // SAFETY: see above.
+    let ok = unsafe { sched_getaffinity(0, mask.len(), mask.as_mut_ptr()) };
+    if ok == 0 { u64::from_le_bytes(mask[..8].try_into().unwrap()) } else { 0 }
+}
+
+/// Pins the calling thread to one logical processor of the mask
+/// (kernel32's `SetThreadAffinityMask`); `false` where the OS refuses.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn pin_processor(bit: u32) -> bool {
+    let one = 1u64.checked_shl(bit).unwrap_or(0);
+    if one == 0 {
+        return false;
+    }
+    // SAFETY: kernel32's plain handle and mask.
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
+    }
+    // SAFETY: the handle is the calling thread's own; the mask names one
+    // processor the caller read from the process's mask.
+    let was = unsafe { SetThreadAffinityMask(GetCurrentThread(), one as usize) };
+    was != 0
+}
+
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+fn pin_processor(bit: u32) -> bool {
+    let one = 1u64.checked_shl(bit).unwrap_or(0);
+    if one == 0 {
+        return false;
+    }
+    // SAFETY: as [`process_affinity`], for the setting side.
+    unsafe extern "C" {
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const u8) -> i32;
+    }
+    let mut mask = [0u8; 128];
+    mask[..8].copy_from_slice(&one.to_le_bytes());
+    // SAFETY: see above.
+    let ok = unsafe { sched_setaffinity(0, mask.len(), mask.as_ptr()) };
+    ok == 0
+}
+
+/// Restores the calling thread's mask after the walk.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn restore_affinity(mask: u64) {
+    // SAFETY: kernel32's plain handle and mask.
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
+    }
+    // SAFETY: the handle is the calling thread's own.
+    unsafe { SetThreadAffinityMask(GetCurrentThread(), mask as usize) };
+}
+
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+fn restore_affinity(mask: u64) {
+    // SAFETY: as [`pin_processor`], for the whole original mask.
+    unsafe extern "C" {
+        fn sched_setaffinity(pid: i32, size: usize, mask: *const u8) -> i32;
+    }
+    let mut bytes = [0u8; 128];
+    bytes[..8].copy_from_slice(&mask.to_le_bytes());
+    // SAFETY: see above.
+    unsafe { sched_setaffinity(0, bytes.len(), bytes.as_ptr()) };
 }
