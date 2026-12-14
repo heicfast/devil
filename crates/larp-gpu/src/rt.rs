@@ -292,7 +292,11 @@ fn make_ready() -> Option<Ready> {
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
     Some(Ready {
         device,
-        rt_host: RtHost { wine: crate::host::on_wine(), nvidia: larp_shader::emit::host_nvidia() },
+        rt_host: RtHost {
+            // Native Windows only in this fork (upstream: `host::on_wine()`).
+            wine: false,
+            nvidia: larp_shader::emit::host_nvidia(),
+        },
         decode,
         positions,
         empty,
