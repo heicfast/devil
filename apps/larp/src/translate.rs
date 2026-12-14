@@ -553,7 +553,7 @@ fn translate_program(
                                 t.lines.push(format!("{}  replaced by {}", label(), file.display()));
                             }
                         }
-                        check(shader, hash, t, checks, label);
+                        check(shader, t, checks, label);
                     }
                     Err(ShaderError::Unsupported { offset, what }) => t
                         .fail(format!("emit: {what}"), || {
@@ -583,7 +583,7 @@ fn translate_program(
                 if t.list {
                     t.lines.push(format!("{}  replaced without a translation by {}", label(), file.display()));
                 }
-                check(shader, hash, t, checks, label);
+                check(shader, t, checks, label);
             }
             None => shader_replace::untranslated(hash, stage),
         }
@@ -594,7 +594,6 @@ fn translate_program(
 /// Validates an emitted shader if asked to.
 fn check(
     mut shader: emit::HostShader,
-    hash: &str,
     t: &mut Tally,
     checks: &mut Checks,
     label: impl Fn() -> String,
