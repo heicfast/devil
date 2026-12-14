@@ -7388,7 +7388,6 @@ impl State {
                 self.cbv_gpu_cache.insert((address, size), gpu);
                 return Ok(gpu);
             }
-            }
             if shadow.pieces_buffer()
                 && let Some(from) = crate::pieces::readable_unwritten(address, u64::from(size), crate::pieces::Reader::Constants)
                 && let Some((_, _, sg, to)) = list.scratch_view(u64::from(size))
