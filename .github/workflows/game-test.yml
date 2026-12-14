@@ -73,12 +73,20 @@ jobs:
         shell: pwsh
         run: |
           $tag = '${{ github.event.inputs.game_release_tag || 'game-copy' }}'
-          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          $rel = Invoke-RestMethod -Headers $hdr "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -MaximumRedirection 0 -SkipHttpErrorCheck
+          # JSON for the release lookup (an octet-stream Accept on it answers
+          # bytes, and $rel.assets ends up empty - the first run's failure);
+          # octet-stream only for the asset itself.
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -SkipHttpErrorCheck
+          if (-not $rel.assets) {
+            Write-Host "::error::release '$tag' unreadable or empty ($($rel.message))"
+            exit 1
+          }
           $asset = $rel.assets | Where-Object { $_.name -eq 'Zapper.7z' } | Select-Object -First 1
           if (-not $asset) { Write-Host "::error::No Zapper.7z asset on release '$tag' (upload it once per docs)"; exit 1 }
           $api = "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)"
-          Invoke-RestMethod -Headers $hdr $api -OutFile Zapper.7z
+          Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } `
+            $api -OutFile Zapper.7z
           if (-not (Test-Path Zapper.7z) -or (Get-Item Zapper.7z).Length -lt 1MB) { Write-Host "::error::game asset too small/missing"; exit 1 }
 
       - name: Extract game copy (7z)
