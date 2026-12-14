@@ -173,6 +173,7 @@ impl Holds {
         }
     }
 
+    #[cfg(any(feature = "diagnostics", test))]
     fn contains(&self, slot: u64) -> bool {
         self.any.load(Acquire)
             && self.slots.lock().unwrap_or_else(|e| e.into_inner()).contains(&slot)
