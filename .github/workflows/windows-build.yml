@@ -16,41 +16,48 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Release is fat-LTO (whole-program link) and the CI target dir is
+  # cache-reused, not incrementally evolved: incremental artifacts would
+  # only bloat the cache and slow the restore.
+  CARGO_INCREMENTAL: 0
 
 jobs:
+  # The critical path: the fat-LTO release binary. Everything that does
+  # not feed the artifact runs in the `test` job in parallel.
   build:
+    name: release build (vodka.exe)
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (build)
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy --no-self-update
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
           rustup default 1.98.1
           rustup target add x86_64-pc-windows-msvc
           rustup set profile minimal
 
-      - name: Cache cargo build
+      # Release profile only: the dev/test profile lives in the `test`
+      # job's cache, so this restore carries half the bytes of the old
+      # combined cache. The `cargo-windows-` fallback bridges to the old
+      # combined cache so the first run after this split is not cold.
+      - name: Cache cargo release build
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: cargo-windows-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-windows-
+            target/release
+          key: cargo-win-rel-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-win-rel-
+            cargo-windows-
 
       - name: Cargo build (release, main binary)
-        run: cargo build --locked --release -p larp
-
-      - name: Cargo test (all crates, lib tests)
-        run: cargo test --locked --workspace --lib
-
-      - name: Clippy gate
-        run: cargo clippy --locked --workspace --lib -- -D warnings
+        run: cargo build --locked --release -p larp --timings
 
       - name: Upload vodka.exe build artifact
         if: always()
@@ -74,3 +81,42 @@ jobs:
             Write-Host "::error::vodka.exe was not produced"
             exit 1
           }
+
+  # Tests and the clippy gate run in parallel with the release build on a
+  # second runner; the workflow's conclusion still requires both jobs, so
+  # the game-test harness's success gating is unchanged.
+  test:
+    name: tests + clippy gate
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (test)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component clippy --no-self-update
+          rustup default 1.98.1
+          rustup target add x86_64-pc-windows-msvc
+          rustup set profile minimal
+
+      # Dev/test profile artifacts only. The `cargo-windows-` fallback
+      # bridges to the old combined cache for the first run.
+      - name: Cache cargo test artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: cargo-win-dev-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-win-dev-
+            cargo-windows-
+
+      - name: Cargo test (all crates, lib tests)
+        run: cargo test --locked --workspace --lib
+
+      - name: Clippy gate
+        run: cargo clippy --locked --workspace --lib -- -D warnings
