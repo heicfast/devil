@@ -23,6 +23,10 @@ on:
 
 permissions:
   contents: read
+  # The artifact lookup lists windows-build runs and downloads its artifact:
+  # both are the Actions API, which contents: read alone refuses (the first
+  # harness run failed at exactly that Invoke-RestMethod).
+  actions: read
 
 jobs:
   harness:
