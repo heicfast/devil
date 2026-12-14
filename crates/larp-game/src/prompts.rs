@@ -768,9 +768,10 @@ fn cap_probe(number: u32) -> Option<Vec<u8>> {
     Some(name)
 }
 
-// Inverse of cap_probe, exercised by the test module's round-trip.
-#[cfg(test)]
-fn cap_number(probe: &[u8]) -> Option<u8> {
+// Inverse of cap_probe: the redirect hook maps a Cap probe back to the
+// pad index it was built from, and the test module round-trips it against
+// cap_probe.
+pub(crate) fn cap_number(probe: &[u8]) -> Option<u8> {
     let [source] = *probe.strip_prefix(CAP_PROBE)? else { return None };
     (b'A'..=b'P').contains(&source).then(|| source - b'A')
 }
