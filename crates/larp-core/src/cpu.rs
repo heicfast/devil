@@ -177,7 +177,9 @@ impl Cpu {
         let zmm_state = xcr0 & (0b111 << 5) == 0b111 << 5;
         let tile_state = xcr0 & (0b11 << 17) == 0b11 << 17;
         let avx2 = avx_state && leaf1.ecx & (1 << 28) != 0 && leaf7_0.ebx & (1 << 5) != 0;
-        let avx_vnni = max_basic >= 7 && leaf7_1.eax & (1 << 4) != 0;
+        // AVX-VNNI's instructions read YMM state, so the OS must have it
+        // enabled like AVX2's, whatever the encoding (legacy or EVEX).
+        let avx_vnni = avx_state && max_basic >= 7 && leaf7_1.eax & (1 << 4) != 0;
         let avx512 = zmm_state && avx_state && leaf7_0.ebx & (1 << 16) != 0;
         let amx = tile_state && leaf7_0.edx & (1 << 24) != 0 && leaf7_0.edx & (1 << 25) != 0;
         let hybrid = if hybrid_bit { hybrid_topology() } else { None };
