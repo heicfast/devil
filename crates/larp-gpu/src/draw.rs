@@ -2902,10 +2902,9 @@ impl<T> Picks<T> {
         mirrored: Mirrored,
         inspect: impl FnOnce(&Self, Option<View>) -> Option<Picked<T>>,
     ) {
-        if let Mirrored::Resolved(view) = mirrored {
-            let now = inspect(self, view);
-            self.update(slot, now);
-        }
+        let Mirrored::Resolved(view) = mirrored;
+        let now = inspect(self, view);
+        self.update(slot, now);
     }
 
     /// Updates `slot` to `now`, skipping all index/span mutations when nothing
