@@ -258,58 +258,22 @@ fn fast_legacy_mul_is_on_by_default_and_can_be_disabled() {
 #[cfg(test)]
 #[test]
 fn fast_fp_is_on_by_default_and_can_be_disabled() {
-    let parse_shader_opt = |value| shader_passes(value, None, false);
-    assert_ne!(parse_shader_opt(None) & FAST_FP, 0);
-    assert_ne!(parse_shader_opt(Some("invalid")) & FAST_FP, 0);
-    assert_eq!(parse_shader_opt(Some("0x200")), FAST_FP);
-    assert_eq!(parse_shader_opt(Some("512")), FAST_FP);
-    assert_eq!(parse_shader_opt(Some("0")), 0);
-    assert_eq!(parse_shader_opt(Some("511")) & FAST_FP, 0);
+    assert_ne!(shader_passes(None) & FAST_FP, 0);
+    assert_ne!(shader_passes(Some("invalid")) & FAST_FP, 0);
+    assert_eq!(shader_passes(Some("0x200")), FAST_FP);
+    assert_eq!(shader_passes(Some("512")), FAST_FP);
+    assert_eq!(shader_passes(Some("0")), 0);
+    assert_eq!(shader_passes(Some("511")) & FAST_FP, 0);
 }
 
 #[test]
-fn amd_lighting_masks_only_fast_math_unless_explicitly_requested() {
-    let all = shader_passes(None, None, false);
+fn a_shader_opt_mask_limits_the_passes_to_the_bits_it_names() {
+    let all = shader_passes(None);
     let strict = all & !(FAST_FP | FAST_MUL_LEGACY);
     assert_ne!(strict, all);
-    for mask in [None, Some(""), Some("bogus")] {
-        for fast in [None, Some("0"), Some(" OFF "), Some("false"), Some("typo")] {
-            assert_eq!(shader_passes(mask, fast, true), strict);
-            assert_eq!(shader_passes(mask, fast, false), all);
-        }
-        for fast in ["1", " on ", "TRUE"] {
-            assert_eq!(shader_passes(mask, Some(fast), true), all);
-        }
-    }
-    assert_eq!(shader_passes(Some("0"), Some("1"), true), 0);
-    assert_eq!(shader_passes(Some("0x300"), None, true), FAST_FP | FAST_MUL_LEGACY);
-    assert_eq!(shader_passes(Some("512"), Some("0"), true), FAST_FP);
-}
-
-#[test]
-fn rx_9000_passes_preserve_the_release_mask_and_honor_explicit_settings() {
-    for id in [0x7550, 0x7590] {
-        assert!(rx_9000_device(0x1002, id));
-        assert!(!rx_9000_device(0x10de, id));
-    }
-    for id in [0, 0x73df, 0x73f0, 0x744c, 0x7480, 0x754f, 0x7551, 0x758f, 0x7591, 0x75a0] {
-        assert!(!rx_9000_device(0x1002, id));
-    }
-    let all = shader_passes(None, None, false);
-    let strict = all & !(FAST_FP | FAST_MUL_LEGACY);
-    for mask in [None, Some(""), Some("bad")] {
-        for fast in [None, Some(""), Some("invalid"), Some("1"), Some(" ON ")] {
-            assert_eq!(ShaderPasses::new(mask, fast).rx_9000, all);
-        }
-        for fast in ["0", "false", " OFF "] {
-            let passes = ShaderPasses::new(mask, Some(fast));
-            assert_eq!((passes.other, passes.radeon, passes.rx_9000), (all, strict, strict));
-        }
-    }
-    for fast in [None, Some("1"), Some("0")] {
-        let passes = ShaderPasses::new(Some("0x100"), fast);
-        assert_eq!((passes.other, passes.radeon, passes.rx_9000), (256, 256, 256));
-    }
+    assert_eq!(shader_passes(Some("0x300")), FAST_FP | FAST_MUL_LEGACY);
+    assert_eq!(shader_passes(Some("512")), FAST_FP);
+    assert_eq!(shader_passes(Some("0")), 0);
 }
 
 /// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,

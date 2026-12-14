@@ -73,23 +73,22 @@ fn water_fallback_uses_the_guided_taps_ray_flag() {
 }
 
 #[test]
-fn heap_load_kind_guards_raw_and_constant_reads_on_radeon() {
+fn heap_load_kind_marks_raw_reads_by_the_stride() {
     use crate::emit::{SLOT_STRIDE_CBV, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS};
-    for (amd, word, expected) in [
-        (true, 0, (0, 0)),
-        (true, SLOT_STRIDE_CBV, (0, 1)),
-        (true, 1, (1, 0)),
-        (true, 2048, (1, 0)),
-        (true, VIEW_INTEGER | VIEW_SIGNED | 4, (1, 0)),
-        (false, 0, (0, 1)),
-        (false, 16, (1, 0)),
+    for (word, expected) in [
+        (0, (0, 0)),
+        (SLOT_STRIDE_CBV, (0, 0)),
+        (1, (1, 0)),
+        (2048, (1, 0)),
+        (VIEW_INTEGER | VIEW_SIGNED | 4, (1, 0)),
+        (16, (1, 0)),
     ] {
         let evaluate = |cbv: bool| {
             scalar_bits(|s, c| {
                 let word = s.m.i32(word);
                 let mask = s.m.i32(VIEW_STRIDE_BITS);
                 let stride = s.m.bin(c, super::Bin::And, word, mask);
-                let (raw, marker) = super::heap_load_kind(s, c, stride, amd);
+                let (raw, marker) = super::heap_load_kind(s, c, stride);
                 if cbv {
                     s.m.cmp(c, super::pred::EQ, stride, marker)
                 } else {
@@ -97,7 +96,7 @@ fn heap_load_kind_guards_raw_and_constant_reads_on_radeon() {
                 }
             })
         };
-        assert_eq!((evaluate(false), evaluate(true)), expected, "amd={amd}, word={word:#x}");
+        assert_eq!((evaluate(false), evaluate(true)), expected, "word={word:#x}");
     }
 }
 
@@ -110,26 +109,8 @@ fn explicit_format_buffer_loads_use_the_raw_heap_guard() {
     assert!(super::raw_buffer_handle(false, None));
     assert!(!super::raw_buffer_handle(true, None));
 
-    for (stride, active, expected) in [
-        (0, None, 0),
-        (SLOT_STRIDE_CBV, None, 0),
-        (1, None, 1),
-        (4, Some(false), 0),
-        (4, Some(true), 1),
-        (0, Some(true), 0),
-        (SLOT_STRIDE_CBV, Some(true), 0),
-    ] {
-        let actual = scalar_bits(|s, c| {
-            let stride = s.m.i32(stride);
-            let active = active.map(|enabled| {
-                let flag = s.m.i32(u32::from(enabled));
-                let zero = s.m.i32(0);
-                s.m.cmp(c, super::pred::NE, flag, zero)
-            });
-            super::raw_heap_load_guard(s, c, stride, active)
-        });
-        assert_eq!(actual, expected, "stride={stride}, active={active:?}");
-    }
+    // raw_heap_load_guard and its stride/active combinations were the
+    // Radeon-only heap path; the guard is gone with it.
 }
 
 #[test]
