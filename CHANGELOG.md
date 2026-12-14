@@ -1,5 +1,36 @@
 # Changelog
 
+## Upstream v0.7.2 core absorbed (promoted bindings, Bind VRAM pooling, RT stability, DLSS 5 Neural Rendering)
+
+This private tree takes the engine-side commits of upstream's v0.7.2 and
+leaves the launcher redesign, i18n and Linux work out of scope. What
+follows covers the parts this fork absorbed; see upstream's changelog for
+the full v0.7.2 list.
+
+- Bind eligible shader resources directly through the D3D12 root signature
+  (`LARP_PROMOTE_BINDINGS=0` to disable), with four replacement compute
+  shaders updated to `.cbvs`/`.srvs`/`.tsrvs`/`.tuavs` binding sidecars.
+  Updates and release packaging carry the new sidecar types; incomplete
+  replacements fall back to translated shaders instead of half-applied
+  files.
+- Share constant buffers across command lists through `CardConstPool`
+  (about 600 MiB of Bind VRAM saved in development tests), and pool
+  per-list buffers.
+- VSH5 shader cache for promoted bindings with BLAKE3 digest checks;
+  one rebuild of CPU shader translations when upgrading from 0.7.1.
+- RT fixes: generations of ray tracing data kept alive while the GPU can
+  still use them, rebuilt TLAS published only after its fence completes,
+  missing UAV barriers restored around geometry decoding, builds and
+  copies. (The Wine/NVIDIA compaction carve-out stays out: this fork is
+  native Windows D3D12 only.)
+- Opt-in synchronized adaptive texture mip-limit scaling
+  (`LARP_ADAPTIVE_MIP_LIMITS=1`, off by default).
+- Experimental DLSS 5 Neural Rendering for GeForce RTX 50 cards (off by
+  default): separate output texture, HDR10 highlight handling, Frame Warp
+  preserved, capability-checked, local timing only, no model download.
+  Enable DLSS upscaling and supply NVIDIA's signed `nvngx_dlssnr.dll`
+  in the `dlss` folder.
+
 ## 0.7.1 - Particle fix, Linux launcher, shader preparation and stability
 
 ### Startup, streaming and audio
