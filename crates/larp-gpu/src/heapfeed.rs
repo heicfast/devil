@@ -4416,8 +4416,11 @@ mod tests {
             staging_offset += len.next_multiple_of(16);
             total_cuts += 1;
             if let Some(prev) = q.last_mut()
-                && let Some(merged_len) =
-                    can_coalesce_span(prev.arena, prev.offset, prev.at, prev.len, prev.pieces, Some(0), offset, at, len)
+                && let Some(merged_len) = can_coalesce_span(
+                    Span { arena: prev.arena, offset: prev.offset, at: prev.at, len: prev.len },
+                    prev.pieces,
+                    Span { arena: Some(0), offset, at, len },
+                )
             {
                 prev.len = merged_len;
                 prev.pieces += 1;
