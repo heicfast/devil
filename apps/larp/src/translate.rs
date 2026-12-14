@@ -204,12 +204,12 @@ fn check_pipeline(
     shader: &emit::HostShader,
     stubs: &mut VertexStubs,
 ) -> Result<(), String> {
-    larp_gpu::pipeline::with_offline_shader(hash, shader.stage, || match shader.stage {
+    match shader.stage {
         HwStage::Vs => h.pipeline(shader, stub_ps).map(drop),
         HwStage::Cs => h.compute_pipeline(shader).map(drop),
         HwStage::Ms => h.mesh_pipeline(shader, stub_ps).map(drop),
         _ => h.pipeline(stubs.vertex(shader)?.as_ref(), shader).map(drop),
-    })
+    }
 }
 
 pub fn run(
@@ -631,9 +631,7 @@ fn check(
             &shader.dxil,
         );
     }
-    if let Some(device) = checks.host
-        && !larp_gpu::pipeline::left_out_on_amd(hash)
-    {
+    if let Some(device) = checks.host {
         match check_pipeline(device, hash, &shader, &mut checks.stubs) {
             Ok(()) => {
                 *counter(t, shader.stage, 3) += 1;

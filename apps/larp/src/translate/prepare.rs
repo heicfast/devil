@@ -497,9 +497,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                     let used = !drawn.is_empty() && drawn.contains(name);
                     // An untranslated program can still have a replacement with
                     // its own interface. Only then do we learn its stage here.
-                    if (!amd || !larp_gpu::pipeline::left_out_on_amd(name))
-                        && shader.as_ref().map_or(true, |s| mode.wants_pipeline(s.stage, used))
-                    {
+                    if shader.as_ref().map_or(true, |s| mode.wants_pipeline(s.stage, used)) {
                         shader = larp_gpu::pipeline::shader_for_preparation(&bytes, name, shader);
                         if let Ok(s) = &shader {
                             check = mode.check_resolved(s.stage, used, mesh_support, || {
