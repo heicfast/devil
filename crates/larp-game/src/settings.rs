@@ -37,7 +37,7 @@ pub enum Target {
     /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
     FrameWarp,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// title's own, 1 DLSS.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
@@ -50,7 +50,7 @@ pub enum Target {
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -471,7 +471,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening strength for the upscaled picture (off to 1.0): runs AMD RCAS or CAS under DLSS, FSR's own RCAS under FSR, none with the title's own upscaler.",
+        about: "Sharpening strength for the upscaled picture (off to 1.0): runs AMD RCAS or CAS under DLSS, none with the title's own upscaler.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -669,7 +669,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        about: "The title's own render size as a part of the output size; while DLSS upscales its size is used instead.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[

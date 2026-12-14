@@ -1,11 +1,10 @@
 //! Sharpening of the upscaled picture, one strength for whichever upscaler
-//! answers the title's (the layer's settings, [`ask`]): FSR sharpens with
-//! its own RCAS, given the strength in its dispatch (`crate::fsr`); DLSS
-//! has no sharpening of its own, so a compute pass of ours runs directly on
-//! DLSS's output using either **AMD FidelityFX RCAS** (default, with
-//! anti-ringing + denoise) or **AMD FidelityFX CAS** (contrast-adaptive
-//! micro-contrast), selectable live via [`ask_mode`]. With the title's own
-//! upscaler nothing is sharpened.
+//! answers the title's (the layer's settings, [`ask`]): DLSS has no
+//! sharpening of its own, so a compute pass of ours runs directly on DLSS's
+//! output using either **AMD FidelityFX RCAS** (default, with anti-ringing +
+//! denoise) or **AMD FidelityFX CAS** (contrast-adaptive micro-contrast),
+//! selectable live via [`ask_mode`]. With the title's own upscaler nothing
+//! is sharpened.
 //!
 //! # HDR-safe math (`SHARPEN_HDR`)
 //!

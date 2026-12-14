@@ -1793,10 +1793,10 @@ static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 /// then where it picked the title's own upscaler (6) on a device that is
 /// not a Series S, FidelityFX (7) under the same condition on the caps as
 /// its Series S branch (0x40), read after the call (it fills them on first
-/// use), while the settings have DLSS or FSR as the title last took them
+/// use), while the settings answer as the title last took them
 /// (`larp_gpu::dlss` `answers`). FidelityFX is then answered by that.
-/// Conversely, when the title picks 7 (Series S's `FFX_FSR4`) while neither
-/// DLSS nor FSR is answering, fall back to 6 (native TAAU) so unsupported
+/// Conversely, when the title picks 7 (Series S's `FFX_FSR4`) while DLSS
+/// is not answering, fall back to 6 (native TAAU) so unsupported
 /// Xbox FSR4 ACO shaders do not fail or stall pipeline compilation.
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
@@ -1955,7 +1955,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
         Ok(()) => {
             tracing::debug!(
-                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
+                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS",
                 f.rva
             );
             // The frame reset last: a change of the settings while the
@@ -1988,7 +1988,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
     }
 }
 
-/// Detours `frame_upscaler_pick_mode` alone when neither DLSS nor FSR is
+/// Detours `frame_upscaler_pick_mode` alone when DLSS is not
 /// active, so Series S (`FFX_FSR4`) falls back cleanly to the title's native
 /// TAAU (6).
 pub fn upscaler_fallback(base: usize, mode: &larp_game::hooks::UpscalerMode) {

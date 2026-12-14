@@ -1,4 +1,4 @@
-//! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler
+//! NVIDIA DLSS in place of the title's FidelityFX upscaler
 //! (on by default; `LARP_UPSCALER=off` leaves the title as it is).
 //!
 //! The title calls FidelityFX through four imports of
@@ -21,7 +21,7 @@
 //! render-size targets, the upscaler and its context again from sizes it
 //! asks for anew: every reset
 //! destroys the title's FidelityFX context and makes it again (its callback
-//! 18, "FidelityFX upscaler (FSR)"), so a change between DLSS and FSR is
+//! 18, "FidelityFX upscaler (FSR)"), so a change of upscaler is
 //! a context of the other kind. The reset's
 //! callback that sets those sizes is detoured ([`resetting`]) and what is
 //! asked is taken there, so every size the reset reads is the new one and
