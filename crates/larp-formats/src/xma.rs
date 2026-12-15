@@ -826,6 +826,21 @@ impl Channel {
     }
 }
 
+/// What a [`Decoder`] carries from one frame into the next.
+///
+/// Adapted from larpcity/larp 7a30928f (GPL-3.0-or-later, same lineage as
+/// this project; upstream: https://github.com/larpcity/larp).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carry {
+    /// Each channel's last block length (unused channels as new).
+    pub block_len: [u16; 2],
+    /// Half a frame per channel, interleaved: the last block's tail before
+    /// its window, as decoded. Not 16-bit samples: for loud audio the tail
+    /// goes past full scale (by up to 3 dB with a sine window), and the
+    /// next frame's window and overlap bring it back.
+    pub samples: Vec<f32>,
+}
+
 /// Decodes the frames of one mono or stereo stream.
 #[derive(Clone)]
 pub struct Decoder {
@@ -919,6 +934,49 @@ impl Decoder {
     /// Forgets the overlap with earlier frames (a new stream or a seek).
     pub fn reset(&mut self) {
         self.ch = [Channel::new(), Channel::new()];
+    }
+
+    /// What this decoder carries into its next frame, for a stream that
+    /// goes on in another decoder (the console's XMA contexts of one voice
+    /// chain through an overlap buffer): each channel's last block length
+    /// and the half frame of overlap still to be added to.
+    ///
+    /// Adapted from larpcity/larp 7a30928f (GPL-3.0-or-later, same lineage).
+    pub fn carry(&self) -> Carry {
+        let mut samples = Vec::with_capacity(FRAME_SAMPLES / 2 * self.channels);
+        for i in 0..FRAME_SAMPLES / 2 {
+            for c in 0..self.channels {
+                samples.push(self.ch[c].out[i]);
+            }
+        }
+        Carry {
+            block_len: [0, 1].map(|c| self.ch[c].prev_block_len as u16),
+            samples,
+        }
+    }
+
+    /// Goes on from what another decoder of the same channels carried
+    /// ([`Decoder::carry`]); one of other channels is not taken.
+    ///
+    /// Adapted from larpcity/larp 7a30928f (GPL-3.0-or-later, same lineage).
+    pub fn resume(&mut self, carry: &Carry) -> bool {
+        if carry.samples.len() != FRAME_SAMPLES / 2 * self.channels
+            || carry.samples.iter().any(|sample| !sample.is_finite())
+            || (0..self.channels).any(|c| {
+                let len = usize::from(carry.block_len[c]);
+                !(MIN_SUBFRAME..=FRAME_SAMPLES).contains(&len) || !len.is_power_of_two()
+            })
+        {
+            return false;
+        }
+        self.reset();
+        for c in 0..self.channels {
+            self.ch[c].prev_block_len = usize::from(carry.block_len[c]);
+            for i in 0..FRAME_SAMPLES / 2 {
+                self.ch[c].out[i] = carry.samples[i * self.channels + c];
+            }
+        }
+        true
     }
 
     /// Decodes one frame (`frame.data`, `frame.bits`) and appends
@@ -1871,5 +1929,47 @@ mod tests {
             [log2(0), log2(1), log2(2), log2(511), log2(512)],
             [0, 0, 1, 8, 9]
         );
+    }
+
+    /// From larpcity/larp 7a30928f (GPL-3.0-or-later).
+    #[test]
+    fn resume_rejects_invalid_block_len_without_clobbering_state() {
+        let mut dec = Decoder::new(2, 48_000);
+        let initial = Carry {
+            block_len: [128, 256],
+            samples: (0..FRAME_SAMPLES)
+                .map(|i| (i % 100) as f32 / 100.0)
+                .collect(),
+        };
+        assert!(dec.resume(&initial));
+        let before = dec.carry();
+
+        let bad = Carry {
+            block_len: [256, 100],
+            samples: vec![0.125; FRAME_SAMPLES],
+        };
+        assert!(!dec.resume(&bad));
+        assert_eq!(dec.carry(), before);
+    }
+
+    /// From larpcity/larp 7a30928f (GPL-3.0-or-later).
+    #[test]
+    fn resume_rejects_non_finite_samples_without_clobbering_state() {
+        let mut dec = Decoder::new(1, 48_000);
+        let valid = Carry {
+            block_len: [128, 128],
+            samples: vec![0.125; FRAME_SAMPLES / 2],
+        };
+        assert!(dec.resume(&valid));
+        let before = dec.carry();
+
+        let mut bad = valid;
+        bad.samples[0] = f32::NAN;
+        assert!(!dec.resume(&bad));
+        assert_eq!(dec.carry(), before);
+
+        bad.samples[0] = f32::INFINITY;
+        assert!(!dec.resume(&bad));
+        assert_eq!(dec.carry(), before);
     }
 }
