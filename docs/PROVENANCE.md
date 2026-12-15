@@ -556,7 +556,6 @@ runtime copy on the NGX search path on the reporter's disk — now
 nameable from the next log); #3027/#2766 addressed by #2807's opt-in
 cap; #3030/#2984/#3003 excluded (AMD / Linux).
 
-<<<<<<< HEAD
 
 ## Session 16 (2026-12-15, later)
 
@@ -567,7 +566,6 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   rt::put half was assessed as already this tree's architecture (gone()
   returns the displaced structure; ended/retire run outside the map
   guard). Commit: 7a74a3e.
-=======
 ## Session H — 2026-12-15: fgcadence (both generators pace to the title's present cadence)
 
 | Commit | File(s) | Upstream | License | What was adapted |
@@ -601,4 +599,3 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   when the GPU is the bound) — a real FPS feature whose integration with
   the fork's DLSS scale (`dlss::ask_scale`) and a GPU-timestamp source
   needs its own design pass before landing.
->>>>>>> b228c9f (docs: session H record — fgcadence provenance and the graphics lane's reference-repo verdicts)
