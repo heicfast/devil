@@ -44,13 +44,14 @@ use std::ffi::{CStr, CString};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::PCSTR;
 
 use super::Shader;
+use super::catalog::Catalog;
 use super::host::GraphicsState;
 
 const FILE: &str = "created-pipelines.bin";
@@ -66,6 +67,16 @@ const DRAWN_FILE: &str = "drawn-pipelines.txt";
 
 /// The stages a record names, by their number in it.
 const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
+
+/// The catalog bytes the listing read this run, and whether they were
+/// file mappings rather than private copies: set once by the first read of
+/// either catalog file, logged by `make::listed`.
+static CATALOG_STATS: OnceLock<(u64, bool)> = OnceLock::new();
+
+/// The bytes of the listed and shader catalogs and whether they mapped.
+pub(crate) fn catalog_stats() -> Option<(u64, bool)> {
+    CATALOG_STATS.get().copied()
+}
 
 /// The input layout's subobject type: the one whose data is pointers.
 const INPUT_LAYOUT: u32 = 12;
@@ -242,12 +253,26 @@ const IO_BUFFER: usize = 1024 * 1024;
 /// A missing file has no entries. Propagate other errors so a subsequent
 /// save retries the scan before truncating either file.
 fn index_file(path: &Path, tag: &[u8; 8], key: fn(&[u8]) -> Option<String>) -> io::Result<(HashSet<String>, u64)> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((HashSet::new(), 0)),
-        Err(e) => return Err(e),
-    };
-    index_records(BufReader::with_capacity(IO_BUFFER, file), tag, key)
+    let valid_len = |bytes: &[u8]| records_whole(bytes, tag);
+    let catalog = Catalog::open(path, valid_len)?;
+    index_records(catalog.bytes(), tag, key)
+}
+
+/// A generic record file's valid length behind its `tag`: every whole
+/// body. Allocation-free for [`Catalog`]'s cut.
+fn records_whole(bytes: &[u8], tag: &[u8; 8]) -> u64 {
+    if !bytes.starts_with(tag) {
+        return 0;
+    }
+    let mut at = Reader(&bytes[tag.len()..]);
+    let mut whole = tag.len();
+    while let Some(len) = at.u32() {
+        if at.bytes(len as usize).is_none() {
+            break;
+        }
+        whole += 4 + len as usize;
+    }
+    whole as u64
 }
 
 /// The save index leaves the record buffer in place for the next read.
@@ -607,8 +632,28 @@ pub(crate) fn selected_containers(needed: &HashSet<&str>) -> HashMap<String, Sto
 
 fn load_containers(needed: Option<&HashSet<&str>>) -> HashMap<String, StoredShader> {
     let Some(dir) = super::blobs::dir() else { return HashMap::new() };
-    let Ok(file) = std::fs::File::open(dir.join(SHADERS_FILE)) else { return HashMap::new() };
-    parse_shaders(BufReader::with_capacity(IO_BUFFER, file), needed).unwrap_or_default().0
+    let Ok(catalog) = Catalog::open(&dir.join(SHADERS_FILE), shader_whole) else { return HashMap::new() };
+    let (bytes, mapped) = CATALOG_STATS.get().copied().unwrap_or((0, false));
+    let _ = CATALOG_STATS.set((bytes + catalog.len() as u64, mapped && catalog.mapped()));
+    parse_shaders(catalog.bytes(), needed).unwrap_or_default().0
+}
+
+/// The shader store's valid length: its tag and every whole container.
+/// Allocation-free, so that [`Catalog`] can cut the file before the first
+/// record a kill left short without reading any container twice.
+fn shader_whole(bytes: &[u8]) -> u64 {
+    if !bytes.starts_with(SHADERS_TAG) {
+        return 0;
+    }
+    let mut at = Reader(&bytes[SHADERS_TAG.len()..]);
+    let mut whole = SHADERS_TAG.len();
+    while let Some(len) = at.u32() {
+        if at.bytes(len as usize).is_none() {
+            break;
+        }
+        whole += 4 + len as usize;
+    }
+    whole as u64
 }
 
 #[cfg(test)]
@@ -1189,7 +1234,58 @@ mod stream_tests {
 /// folder or no file.
 pub(crate) fn list() -> Vec<Listed> {
     let Some(dir) = super::blobs::dir() else { return Vec::new() };
-    parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+    let Ok(catalog) = Catalog::open(&dir.join(FILE), list_whole) else { return Vec::new() };
+    note_catalog(&catalog);
+    parse(catalog.bytes()).0
+}
+
+/// Record the first catalog's size and mapping for the run's log line.
+fn note_catalog(catalog: &Catalog) {
+    let _ = CATALOG_STATS.set((catalog.len() as u64, catalog.mapped()));
+}
+
+/// The pipelines file's valid length: its tag and every whole, readable
+/// record. Allocation-free, so that [`Catalog`] can cut the file before a
+/// record a kill left short or that a change to the reading no longer
+/// takes, without decoding every record twice.
+fn list_whole(bytes: &[u8]) -> u64 {
+    if !bytes.starts_with(TAG) {
+        return 0;
+    }
+    let mut at = Reader(&bytes[TAG.len()..]);
+    let mut whole = TAG.len();
+    while let Some(len) = at.u32() {
+        let Some(body) = at.bytes(len as usize) else { break };
+        if !valid_listed(body) {
+            break;
+        }
+        whole += 4 + len as usize;
+    }
+    whole as u64
+}
+
+/// Whether [`listed`] would read `body`, without building its record.
+fn valid_listed(body: &[u8]) -> bool {
+    let mut at = Reader(body);
+    let Some(count) = at.u8() else { return false };
+    for _ in 0..count {
+        let Some(stage) = at.u8() else { return false };
+        if usize::from(stage) >= STAGES.len() || at.u64().is_none() {
+            return false;
+        }
+    }
+    if at.u8().is_none() {
+        return false;
+    }
+    // The state's subobjects: each a kind, a length and that many bytes.
+    while let Some(kind) = at.u32() {
+        let Some(len) = at.u32() else { return false };
+        if at.bytes(len as usize).is_none() {
+            return false;
+        }
+        let _ = kind;
+    }
+    true
 }
 
 #[cfg(test)]

@@ -1895,6 +1895,8 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 enqueue(p, variant);
             }
         }
+        let (catalog_bytes, catalog_mmap) =
+            super::created::catalog_stats().unwrap_or((0, false));
         tracing::info!(
             listed = count,
             drawn_only = lazy && replay_drawn && !predict,
@@ -1906,6 +1908,8 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             drawn_preloads = drawn_marked,
             their_target_sets = target_sets.len(),
             without_a_stored_shader = without_shader,
+            catalog_bytes,
+            catalog_mmap,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );

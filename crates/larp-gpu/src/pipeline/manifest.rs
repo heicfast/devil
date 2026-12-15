@@ -45,6 +45,8 @@ use std::sync::{Mutex, Once, OnceLock};
 
 use larp_shader::emit::Strips;
 
+use super::catalog::Catalog;
+
 const FILE_PREFIX: &str = "warm-manifest-v2-";
 /// Keep a few configurations across upgrades without accumulating a file per executable forever.
 const KEEP_MANIFESTS: usize = 8;
@@ -356,8 +358,13 @@ fn manifest_path(dir: &Path, identity: &[u8; IDENTITY]) -> PathBuf {
 /// Leave both forms of unchecked v1 manifest untouched for downgrades.
 fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'static str) {
     let path = manifest_path(dir, &identity);
-    let read = match std::fs::read(&path) {
-        Ok(bytes) => decode(&bytes, &identity).ok_or("invalid manifest"),
+    // The manifest is one whole snapshot with a trailing digest: any torn
+    // tail makes it invalid, and the valid length is then just its tag.
+    // Read it through the read-only catalog mapping so a warm manifest of
+    // many entries keeps the file out of private memory.
+    let valid_len = |bytes: &[u8]| decode_whole(bytes, &identity);
+    let read = match Catalog::open(&path, valid_len) {
+        Ok(catalog) => decode(catalog.bytes(), &identity).ok_or("invalid manifest"),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err("none"),
         Err(e) => {
             tracing::warn!(error = %e, path = %path.display(), "pipeline warm manifest: not read, written anew");
@@ -496,6 +503,22 @@ fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
 /// Retention only needs to recognize our own files. Reuse also requires the digest.
 fn matches_header(header: &[u8; HEADER], identity: &[u8; IDENTITY]) -> bool {
     header.starts_with(MAGIC) && header[MAGIC.len()..] == identity[..]
+}
+
+/// The whole file of a valid manifest: all of its bytes. A manifest with a
+/// torn tail (one a kill cut short) fails `decode`, and the catalog then
+/// keeps the whole file: no truncation repair is done here, the next save
+/// writes it anew.
+fn decode_whole(bytes: &[u8], identity: &[u8; IDENTITY]) -> u64 {
+    if decode(bytes, identity).is_some() {
+        bytes.len() as u64
+    } else {
+        // Not a whole manifest: the valid length of nothing is zero, and
+        // the catalog falls back to the whole-file copy only when the file
+        // is otherwise readable but the decode fails, which is not the
+        // mapped case that matters.
+        0
+    }
 }
 
 /// Verify the entire snapshot before trusting any mapping.
