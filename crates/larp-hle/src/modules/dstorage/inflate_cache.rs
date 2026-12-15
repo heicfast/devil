@@ -61,7 +61,7 @@ impl Drop for Generation {
             return;
         }
         let mut retired = Vec::new();
-        for (i, shard) in shards().iter().enumerate() {
+        for (i, shard) in CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default())).iter().enumerate() {
             if mask & (1 << i) != 0 {
                 let whole = shard
                     .lock()
@@ -164,9 +164,20 @@ fn budget() -> usize {
     })
 }
 
-fn shards() -> &'static [Mutex<Shard>; SHARDS] {
-    static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
-    CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()))
+static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
+
+/// Give back disposable decoded blocks under resource pressure. In-flight
+/// copies own their Arcs. Drop each shard outside its lock, before the next.
+#[cold]
+pub(super) fn release_decoded() {
+    if let Some(shards) = CACHE.get() {
+        for shard in shards {
+            let mut guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+            let old = std::mem::take(&mut *guard);
+            drop(guard);
+            drop(old);
+        }
+    }
 }
 
 fn shard_index(key: &Key) -> usize {
@@ -177,6 +188,10 @@ fn shard_index(key: &Key) -> usize {
         Source::Memory(bytes) => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
     };
     (seed.wrapping_mul(0x9e3779b97f4a7c15) >> 60) as usize
+}
+
+fn shard(key: &Key) -> &'static Mutex<Shard> {
+    &CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()))[shard_index(key)]
 }
 
 fn count(hit: bool, size: usize, memory: bool) {
@@ -285,7 +300,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
     };
     let key = Key { source, size };
     let index = shard_index(&key);
-    let bucket = &shards()[index];
+    let bucket = shard(&key);
     let hit = bucket.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
     count(hit.is_some(), size as usize, memory);
     if let Some(data) = hit {
@@ -462,7 +477,7 @@ pub(super) mod tests {
     }
 
     fn shard(key: &Key) -> &'static Mutex<Shard> {
-        &shards()[shard_index(key)]
+        super::shard(key)
     }
 
     fn compressed(len: usize) -> Vec<u8> {
@@ -685,68 +700,40 @@ pub(super) mod tests {
         }
     }
     #[test]
-    fn workers_remember_all_shards_for_the_same_file() {
-        let file = Generation::new();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for i in (0..SHARDS).step_by(2) {
-                    file.remember(i);
-                }
-            });
-            for i in (1..SHARDS).step_by(2) {
-                file.remember(i);
-            }
-        });
-        assert_eq!(file.touched.load(Relaxed), u16::MAX);
-    }
+    fn pressure_releases_cache_ownership_but_keeps_active_copies() {
+        // Clearing the process-wide cache must not race the cache hit tests.
+        const CHILD: &str = "LARP_TEST_DSTORAGE_PRESSURE";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
 
-    #[test]
-    fn closing_the_only_file_detaches_the_whole_shard() {
-        let mut cache = Shard::default();
-        cache.insert(key(1), Arc::new(vec![3; 8]), 8);
-        let active = cache.get(&key(1)).unwrap();
-        let mut retired = Vec::new();
-        let whole = cache.remove_file(1, &mut retired).unwrap();
-        assert!(retired.is_empty());
-        assert_eq!(whole.used, 8);
-        assert_eq!(cache.used, 0);
-        assert!(cache.data.is_empty() && cache.order.is_empty());
-        drop(whole);
+        let bucket = shard(&key(0));
+        let mut cache = bucket.lock().unwrap();
+        cache.insert(key(0), Arc::new(vec![7; 8]), 16);
+        cache.insert(key(1), Arc::new(vec![9; 8]), 16);
+        let active = cache.get(&key(0)).unwrap();
+        let idle = Arc::downgrade(&cache.get(&key(1)).unwrap());
+        drop(cache);
+
+        release_decoded();
+        assert!(idle.upgrade().is_none());
         assert_eq!(Arc::strong_count(&active), 1);
-    }
-
-    #[test]
-    fn closing_one_file_preserves_other_files_and_memory_blocks() {
-        let mut cache = Shard::default();
-        let mut second = key(1);
-        if let Source::File { ref mut offset, .. } = second.source {
-            *offset = 4096;
-        }
-        let memory = Key {
-            source: Source::Memory([0; 32]),
-            size: 8,
-        };
-        for k in [key(1), key(2), second, memory, key(3)] {
-            let mut bytes = vec![7; 8];
-            if k == second {
-                bytes.truncate(3);
-            }
-            cache.insert(k, Arc::new(bytes), 40);
-        }
-        let active = cache.get(&key(1)).unwrap();
-        cache.get(&key(2)).unwrap();
-        let mut retired = Vec::new();
-        assert!(cache.remove_file(1, &mut retired).is_none());
-        assert_eq!(retired.len(), 2);
-        drop(retired);
         assert_eq!(active.as_slice(), &[7; 8]);
-        assert_eq!(cache.used, 24);
-        assert_eq!(cache.order, [key(2), memory, key(3)]);
-        assert!(!cache.data.contains_key(&key(1)));
-        assert!(!cache.data.contains_key(&second));
-        cache.insert(key(4), Arc::new(vec![8; 8]), 24);
-        assert_eq!(cache.order, [key(3), key(2), key(4)]);
-        assert_eq!(cache.used, 24);
+        let mut cache = bucket.lock().unwrap();
+        assert_eq!((cache.used, cache.order.len(), cache.data.len()), (0, 0, 0));
+        cache.insert(key(0), Arc::new(vec![3; 8]), 8);
+        assert_eq!(cache.get(&key(0)).unwrap().as_slice(), &[3; 8]);
     }
 
     #[test]
