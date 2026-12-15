@@ -11945,14 +11945,38 @@ impl Host {
                         if cardwait::mode() != cardwait::Mode::Off {
                             cardwait::wait(self.event, "a synchronous submission", on_slow);
                         } else {
+                            // The same wait decision in both builds: a failed
+                            // event wait cannot retire what the submission
+                            // still holds. (larp #6853, adapted from
+                            // larpcity/larp a14a3780, GPL-3.0-or-later, same
+                            // lineage.)
                             #[cfg(feature = "diagnostics")]
-                            if WaitForSingleObject(self.event, 5000) == windows::Win32::Foundation::WAIT_TIMEOUT {
-                                on_slow();
-                                wait_long(self.event, "a host submission");
-                                tracing::warn!(ms = started.elapsed().as_millis(), submission = this_submission, "host submission: finished submit.after all");
+                            {
+                                // SAFETY: an event of ours.
+                                let waited = unsafe { WaitForSingleObject(self.event, 5000) };
+                                if waited == windows::Win32::Foundation::WAIT_TIMEOUT {
+                                    on_slow();
+                                    wait_long(self.event, "a host submission");
+                                    tracing::warn!(ms = started.elapsed().as_millis(), submission = this_submission, "host submission: finished submit.after all");
+                                } else if waited != windows::Win32::Foundation::WAIT_OBJECT_0 {
+                                    fail(format_args!(
+                                        "a synchronous submission's wait failed (status {:#x}); what it retired stays held",
+                                        waited.0
+                                    ));
+                                }
                             }
                             #[cfg(not(feature = "diagnostics"))]
-                            WaitForSingleObject(self.event, INFINITE);
+                            {
+                                // SAFETY: an event of ours, already under the
+                                // enclosing unsafe block.
+                                let waited = WaitForSingleObject(self.event, INFINITE);
+                                if waited != windows::Win32::Foundation::WAIT_OBJECT_0 {
+                                    fail(format_args!(
+                                        "a synchronous submission's wait failed (status {:#x}); what it retired stays held",
+                                        waited.0
+                                    ));
+                                }
+                            }
                         }
                         stood(started);
                         working(true);
@@ -15003,8 +15027,19 @@ fn unfinished_flights() {
 fn wait_long(event: HANDLE, what: &str) {
     loop {
         // SAFETY: an event of ours.
-        if unsafe { WaitForSingleObject(event, 1000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
+        let waited = unsafe { WaitForSingleObject(event, 1000) };
+        if waited == windows::Win32::Foundation::WAIT_OBJECT_0 {
             return;
+        }
+        // A failed wait never retires what the card still uses: the run
+        // ends instead. Only a timeout loops on.
+        // (larp #6853, adapted from larpcity/larp a14a3780,
+        // GPL-3.0-or-later, same lineage.)
+        if waited != windows::Win32::Foundation::WAIT_TIMEOUT {
+            fail(format_args!(
+                "a wait for the card failed while {what} waited (status {:#x}); what it holds stays held",
+                waited.0
+            ));
         }
         // SAFETY: a plain query.
         if let Some(host) = host()
@@ -15034,8 +15069,15 @@ fn wait_card(event: HANDLE, what: &'static str) {
     {
         let started = std::time::Instant::now();
         // SAFETY: an event of ours.
-        if unsafe { WaitForSingleObject(event, 10_000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
+        let waited = unsafe { WaitForSingleObject(event, 10_000) };
+        if waited == windows::Win32::Foundation::WAIT_OBJECT_0 {
             return;
+        }
+        // A failed wait never retires what the card still holds; only a
+        // timeout is said and waited out. (larp #6853, adapted from
+        // larpcity/larp a14a3780, GPL-3.0-or-later, same lineage.)
+        if waited != windows::Win32::Foundation::WAIT_TIMEOUT {
+            fail(format_args!("a card wait failed ({what}; status {:#x}); what it holds stays held", waited.0));
         }
         tracing::warn!(what, "card wait: not ended after 10 s");
         unfinished_flights();
@@ -15045,8 +15087,13 @@ fn wait_card(event: HANDLE, what: &'static str) {
     #[cfg(not(feature = "diagnostics"))]
     {
         let _ = what;
-        // SAFETY: an event of ours.
-        unsafe { WaitForSingleObject(event, INFINITE) };
+        // SAFETY: an event of ours. The same wait decision as the
+        // diagnostics build: a failed wait never retires what the card
+        // still holds.
+        let waited = unsafe { WaitForSingleObject(event, INFINITE) };
+        if waited != windows::Win32::Foundation::WAIT_OBJECT_0 {
+            fail(format_args!("a card wait failed ({what}; status {:#x}); what it holds stays held", waited.0));
+        }
     }
 }
 
