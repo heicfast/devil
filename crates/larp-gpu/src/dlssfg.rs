@@ -520,7 +520,27 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 }
 
 fn wants_inputs() -> bool {
-    generated_each() != 0 || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+    generated_each() != 0 || shared_inputs()
+}
+
+// Upstream also counts XeSS frame generation here (crate::xefg, Intel
+// Arc, out of the fork's scope); the fork's generators are DLSS-G and
+// Frame Warp.
+fn shared_inputs() -> bool {
+    crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+}
+
+// Frame Warp may turn on, capture inputs and turn off between two
+// presents. Remember even a capture that fails after allocating a pair.
+fn recording_inputs() -> bool {
+    generated_each() != 0 || note_shared(&SHARED_WHILE_OFF, shared_inputs())
+}
+
+fn note_shared(seen: &AtomicBool, active: bool) -> bool {
+    if active {
+        seen.store(true, Relaxed);
+    }
+    active
 }
 
 // CopyResource reads every mip, slice and plane. The submitted layout alone
@@ -543,7 +563,7 @@ fn guide_transitions(
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    if !wants_inputs() {
+    if !recording_inputs() {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -631,7 +651,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 /// Replace inputs from an earlier dispatch on this list. Clear the
 /// submitted slot only if the list itself actually reaches submission.
 pub(crate) fn missed_upscale(title_list: Option<This>) {
-    if let Some(title_list) = title_list && wants_inputs() {
+    if let Some(title_list) = title_list && recording_inputs() {
         pending_input(title_list, None);
     }
     if crate::framewarp::active() {
@@ -1101,13 +1121,73 @@ fn forget_inputs() {
     if crate::dlss::nr::epoch() != 0 {
         return;
     }
-    {
-        let mut pending = held(&PENDING);
-        pending.clear();
-        PENDING_ANY.store(false, Relaxed);
-        *held(&SUBMITTED) = None;
-    }
+    clear_recordings();
     held(&COPIES).retain(|copies| Arc::strong_count(copies) > 1);
+}
+
+/// The clearing half of [`forget_inputs`], on its own so a stop that keeps
+/// the copies can still drop every recording (vodka #2918).
+fn clear_recordings() {
+    // Upstream bumps INPUT_EPOCH so a recorder from before the stop sees
+    // it; the fork keys PENDING by list identity and PENDING_ANY carries
+    // the fast path, so clearing under the lock is the whole stop.
+    let mut pending = held(&PENDING);
+    pending.clear();
+    PENDING_ANY.store(false, Relaxed);
+    *held(&SUBMITTED) = None;
+}
+
+// A generator can stop before its last fence or a recording holding
+// input copies finishes. Only the presenting thread updates this flag.
+static CLEANUP_PENDING: AtomicBool = AtomicBool::new(false);
+static SHARED_WHILE_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Vodka #2918: switching frame generation off releases the completed
+/// inputs on the next presents rather than waiting for the last fences
+/// with everything held. `shared`: another consumer (Frame Warp, neural
+/// render) still wants the recordings, so only the reap is deferred.
+fn stop_inputs(shared: bool) {
+    // Reset before advancing the epoch so a new capture can rearm cleanup.
+    SHARED_WHILE_OFF.store(shared, Relaxed);
+    if !shared {
+        clear_recordings();
+        trim_copies(&COPIES);
+    }
+    CLEANUP_PENDING.store(true, Relaxed);
+}
+
+/// Reap the tag lists first. They can hold the last reference to a pair
+/// outside the pool. Keep Streamline's own resources warm while it is off.
+fn cleanup_stopped<T>(
+    pending: &AtomicBool,
+    copies: &Mutex<Vec<Arc<T>>>,
+    reap: impl FnOnce() -> bool,
+    shared: bool,
+) {
+    if !pending.load(Relaxed) {
+        return;
+    }
+    let waiting = reap();
+    let busy = !shared && trim_copies(copies);
+    pending.store(waiting || busy, Relaxed);
+}
+
+/// Whether any copies may still need trimming on a later present.
+fn trim_copies<T>(copies: &Mutex<Vec<Arc<T>>>) -> bool {
+    // A recording may still be allocating its pair in the driver.
+    // Retry next present instead of waiting for it on the display path.
+    let mut pool = match copies.try_lock() {
+        Ok(pool) => pool,
+        Err(std::sync::TryLockError::WouldBlock) => return true,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+    };
+    let idle: smallvec::SmallVec<[Arc<T>; COPY_SLOTS]> = pool
+        .extract_if(.., |pair| Arc::strong_count(pair) == 1)
+        .collect();
+    let busy = !pool.is_empty();
+    drop(pool);
+    drop(idle);
+    busy
 }
 
 /// Releases stopped presenting state only after its last submitted list finishes.
@@ -1141,6 +1221,30 @@ pub(crate) fn present(
     surface: Surface,
 ) -> bool {
     let target = wanted();
+    // Vodka #2918: presents with no generation outstanding reap the input
+    // copies a stop left behind, after the tag lists that can hold them;
+    // shared inputs (Frame Warp, neural render) keep theirs until the last
+    // consumer is gone.
+    if target.1 == 0 && generated_each() == 0 {
+        drop_finished(&mut held(&PRESENTING));
+        let shared = note_shared(&SHARED_WHILE_OFF, shared_inputs());
+        if !shared && SHARED_WHILE_OFF.load(Relaxed) {
+            SHARED_WHILE_OFF.store(false, Relaxed);
+            clear_recordings();
+            CLEANUP_PENDING.store(true, Relaxed);
+        }
+        cleanup_stopped(
+            &CLEANUP_PENDING,
+            &COPIES,
+            || held(&SL_SIDE).as_mut().is_some_and(|side| {
+                if !side.retiring.is_empty() {
+                    side.reap();
+                }
+                !side.retiring.is_empty()
+            }),
+            shared,
+        );
+    }
     // DLSS: Streamline generates, presents and paces.
     {
         let mut presenting = held(&PRESENTING);
@@ -1205,7 +1309,7 @@ fn streamline_off() {
     if let Some(side) = held(&SL_SIDE).as_mut() {
         side.reap();
     }
-    forget_inputs();
+    stop_inputs(wants_inputs());
     *held(&SL_EARLIER) = None;
     tracing::info!("DLSS frame generation: off; the title's frames are presented as they are");
 }
@@ -1980,6 +2084,61 @@ mod tests {
         for invalid in [None, Some((1, 2, 1)), Some((0, 0, 1)), Some((0, u32::MAX, 1))] {
             assert_eq!(recent_presents(prior, true, invalid), 0);
         }
+    }
+
+    #[test]
+    fn stopped_generation_reaps_before_trimming_and_retries_held_copies() {
+        use std::sync::Mutex;
+        let pending = AtomicBool::new(true);
+        let recording = Arc::new(1);
+        let mut tagged = Some(Arc::new(2));
+        let pool = Mutex::new(vec![
+            recording.clone(),
+            tagged.as_ref().unwrap().clone(),
+            Arc::new(3),
+        ]);
+
+        super::cleanup_stopped(&pending, &pool, || true, false);
+        assert_eq!(pool.lock().unwrap().len(), 2);
+        super::cleanup_stopped(
+            &pending,
+            &pool,
+            || {
+                tagged.take();
+                false
+            },
+            false,
+        );
+        assert_eq!(*pool.lock().unwrap(), [recording.clone()]);
+        drop(recording);
+        let recording_lock = pool.lock().unwrap();
+        super::cleanup_stopped(&pending, &pool, || false, false);
+        assert_eq!(recording_lock.len(), 1);
+        drop(recording_lock);
+        super::cleanup_stopped(&pending, &pool, || false, false);
+        assert!(pool.lock().unwrap().is_empty());
+        super::cleanup_stopped(&pending, &pool, || panic!(), false);
+    }
+
+    #[test]
+    fn shared_inputs_do_not_prevent_stopped_lists_from_retiring() {
+        use super::Relaxed;
+        let pending = AtomicBool::new(true);
+        let pool = std::sync::Mutex::new(vec![Arc::new(7)]);
+        super::cleanup_stopped(&pending, &pool, || true, true);
+        assert!(pending.load(Relaxed));
+        super::cleanup_stopped(&pending, &pool, || false, true);
+        assert!(!pending.load(Relaxed));
+        assert_eq!(pool.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn shared_capture_between_presents_still_needs_cleanup() {
+        use super::Relaxed;
+        let seen = AtomicBool::new(false);
+        assert!(super::note_shared(&seen, true));
+        let shared = super::note_shared(&seen, false);
+        assert!(!shared && seen.load(Relaxed));
     }
 
     #[test]
