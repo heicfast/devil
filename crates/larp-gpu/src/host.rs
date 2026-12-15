@@ -5904,10 +5904,10 @@ impl ReadSettle {
 
     fn begin(runs: &[&HostList]) -> Self {
         READ_SETTLES[1].fetch_add(Self::flying(), Ordering::Relaxed);
-        let (written, by_copy) = {
-            let line = line();
-            (line.written.clone(), line.by_copy.clone())
-        };
+        // Borrowed under the line's lock for the whole pass: no clone of
+        // the in-flight writes, as the sendprep plan does.
+        let line = line();
+        let (written, by_copy) = (&*line.written, &*line.by_copy);
         let (mut before, mut total) = (None, 0u64);
         for list in runs {
             for step in &list.deferred().copies {
