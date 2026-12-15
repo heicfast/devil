@@ -34,7 +34,21 @@ const ARENA: u64 = 16 << 20;
 const ARENA_PIECE_MOST: u64 = 4 << 20;
 /// Maximum number of idle spare arenas retained per [`Staging`] after each sweep (#1403).
 const MAX_IDLE_ARENAS: usize = 4;
-const IDLE_MS: u64 = 5_000;
+/// Default idle retention window for spare upload arenas (60 s, avoiding
+/// re-allocation churn when streaming resumes after a brief pause;
+/// `LARP_STAGING_IDLE_MS` overrides, clamped to 1 s .. 10 min).
+const IDLE_MS: u64 = 60_000;
+
+fn parse_idle_ms(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|ms| ms.clamp(1_000, 600_000))
+        .unwrap_or(IDLE_MS)
+}
+
+fn idle_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| parse_idle_ms(std::env::var("LARP_STAGING_IDLE_MS").ok().as_deref()))
+}
 
 /// Upload memory cut for one upload: the CPU writes the piece, and the
 /// copy of the submission that takes it reads it.
@@ -84,7 +98,7 @@ impl Usage {
     }
 
     fn expired(&mut self, finished: u64, now: u64) -> bool {
-        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= IDLE_MS
+        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= idle_ms()
     }
 }
 
@@ -460,6 +474,19 @@ mod tests {
         assert!(!usage.expired(12, 100));
         assert!(!usage.expired(12, 100 + IDLE_MS - 1));
         assert!(usage.expired(12, 100 + IDLE_MS));
+    }
+
+    #[test]
+    fn parse_idle_ms_defaults_clamps_and_ignores_junk() {
+        assert_eq!(parse_idle_ms(None), IDLE_MS);
+        assert_eq!(parse_idle_ms(Some("")), IDLE_MS);
+        assert_eq!(parse_idle_ms(Some("junk")), IDLE_MS);
+        assert_eq!(parse_idle_ms(Some("5000")), 5_000);
+        // Below the 1 s floor and above the 10 min ceiling: clamped.
+        assert_eq!(parse_idle_ms(Some("10")), 1_000);
+        assert_eq!(parse_idle_ms(Some("999999999")), 600_000);
+        // Whitespace around the number parses.
+        assert_eq!(parse_idle_ms(Some(" 2500 ")), 2_500);
     }
 
     #[test]

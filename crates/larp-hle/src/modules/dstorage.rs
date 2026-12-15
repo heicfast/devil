@@ -249,9 +249,24 @@ fn staging_floor(ram_gib: Option<u64>) -> u64 {
     }
 }
 
+/// `LARP_DSTORAGE_STAGING_MB` (16..1024): an explicit staging budget in MiB,
+/// taking precedence over both the title's request and the RAM floor — the
+/// escape hatch when a measured load wants more (or less) than the tiers
+/// pick. Ported from VGLALALA/vodka-rdna#80 (LarpCity lineage).
+fn staging_override_from(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|mb| mb.clamp(16, 1024) << 20)
+}
+
+fn staging_override() -> Option<u64> {
+    static OVERRIDE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *OVERRIDE.get_or_init(|| staging_override_from(std::env::var("LARP_DSTORAGE_STAGING_MB").ok().as_deref()))
+}
+
 /// The title asks for 32 MiB and stops if this fails.
 extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
-    let effective = u64::from(size).max(staging_floor(total_ram_gib()));
+    let effective = staging_override()
+        .unwrap_or_else(|| u64::from(size).max(staging_floor(total_ram_gib())));
     tracing::debug!(size, effective, "dstorage: staging buffer size");
     if let Some(scheduler) = scheduler() {
         scheduler.set_staging(effective);
@@ -565,7 +580,19 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
 }
 
 fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize) -> usize {
-    parallelism.max(1).min(memory_cap(ram_gib))
+    // Cap default decompression workers at 8 on 12+ logical threads (the
+    // 12/16/24-worker tiers contend during area loads: decode bursts
+    // oversubscribe memory bandwidth and the below-normal workers starve each
+    // other), half on 8-11 (never below 4): the tighter of that and the RAM
+    // tiers. Ported from VGLALALA/vodka-rdna#80 (LarpCity lineage).
+    let cpu_cap = if parallelism >= 12 {
+        8
+    } else if parallelism >= 8 {
+        (parallelism / 2).max(4)
+    } else {
+        parallelism.max(1)
+    };
+    cpu_cap.min(memory_cap(ram_gib))
 }
 
 // On smaller CPUs a burst of ordinary reads can occupy every logical
@@ -634,7 +661,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                 next_id: 0,
                 next_seq: 0,
                 staged: 0,
-                staging: staging_floor(total_ram_gib()),
+                staging: staging_override().unwrap_or_else(|| staging_floor(total_ram_gib())),
                 starved: false,
                 clock: [0; 4],
                 now: 0,
@@ -2005,17 +2032,29 @@ mod queue_tests {
         assert_eq!(dstorage_workers_for(Some(17), 16), 6);
         assert_eq!(dstorage_workers_for(Some(23), 16), 6);
         assert_eq!(dstorage_workers_for(Some(24), 16), 6);
-        assert_eq!(dstorage_workers_for(Some(25), 16), 12);
-        assert_eq!(dstorage_workers_for(Some(31), 24), 12);
-        assert_eq!(dstorage_workers_for(Some(32), 16), 12);
-        assert_eq!(dstorage_workers_for(Some(33), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(63), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(64), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(65), 32), 24);
-        assert_eq!(dstorage_workers_for(Some(128), 32), 24);
+        // 12+ logical threads: the 12/16/24-worker tiers contended during
+        // area loads; the cpu cap holds 8 regardless of RAM.
+        assert_eq!(dstorage_workers_for(Some(25), 16), 8);
+        assert_eq!(dstorage_workers_for(Some(31), 24), 8);
+        assert_eq!(dstorage_workers_for(Some(32), 16), 8);
+        assert_eq!(dstorage_workers_for(Some(33), 32), 8);
+        assert_eq!(dstorage_workers_for(Some(63), 32), 8);
+        assert_eq!(dstorage_workers_for(Some(64), 32), 8);
+        assert_eq!(dstorage_workers_for(Some(65), 32), 8);
+        assert_eq!(dstorage_workers_for(Some(128), 32), 8);
         assert_eq!(dstorage_workers_for(None, 12), 8);
+        // 8-11 logical threads: half, never below 4.
+        assert_eq!(dstorage_workers_for(Some(32), 8), 4);
+        assert_eq!(dstorage_workers_for(Some(32), 11), 5);
+        assert_eq!(dstorage_workers_for(Some(32), 7), 7);
         assert_eq!(dstorage_workers_for(Some(32), 4), 4);
         assert_eq!(dstorage_workers_for(Some(16), 0), 1);
+        // The explicit staging override clamps and takes precedence.
+        assert_eq!(staging_override_from(Some("64")), Some(64 << 20));
+        assert_eq!(staging_override_from(Some("1")), Some(16 << 20));
+        assert_eq!(staging_override_from(Some("4096")), Some(1024 << 20));
+        assert_eq!(staging_override_from(Some("not a number")), None);
+        assert_eq!(staging_override_from(None), None);
     }
 
     fn test_lanes(staging: u64) -> Lanes {
