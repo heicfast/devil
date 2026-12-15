@@ -556,6 +556,7 @@ runtime copy on the NGX search path on the reporter's disk — now
 nameable from the next log); #3027/#2766 addressed by #2807's opt-in
 cap; #3030/#2984/#3003 excluded (AMD / Linux).
 
+<<<<<<< HEAD
 
 ## Session 16 (2026-12-15, later)
 
@@ -566,3 +567,38 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   rt::put half was assessed as already this tree's architecture (gone()
   returns the displaced structure; ended/retire run outside the map
   guard). Commit: 7a74a3e.
+=======
+## Session H — 2026-12-15: fgcadence (both generators pace to the title's present cadence)
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `b27f88b` | `crates/larp-gpu/src/fgcadence.rs` | VGLALALA/vodka-rdna @ `20b03d5` (adapting larp-nomesh-patch) | GPL-3.0-or-later (same family) | The file whole, tests included: a stall (>250 ms) or hitch (>2x the last +40 ms) present is not generated to; the pace is the mean of the last two steps, never longer than the last |
+| `b27f88b` | `crates/larp-gpu/src/dlssfg.rs` | mechanism ported onto both of the fork's generators | — | MVFG's Presenting keeps step + cadence (replacing the ad-hoc EMA), resets on count/generator change; the Streamline path observes ahead of its inputs and pauses DLSS-G for the unsteady frame alone; UNSTEADY counter + report line |
+
+## Session H triage verdicts (the graphics lane's reference-repo audit)
+
+- **ambient.rs + ambient/gloss.rs (DarlingLucia, 3881+251 lines)**: NOT APPLICABLE —
+  the module stands in for traced indirect light only when hardware ray
+  tracing is off (`!rt::active()`), and this fork requires DXR 1.1 (RTX)
+  by design (the scope reduction and the launcher's tier check); it has no
+  RT-off mode, so the port would be dead code or re-introduce an excluded
+  configuration.
+- **vodka upstream's four fresh perf/stability commits** (scoped copy
+  barriers `7e11294`, VAD-lock rain cache `2ee84de`, 8C/16T audio
+  crackling `3ab56a9`, mixer/spin yield `4d323f0`): already ported by the
+  PR-merge lane (`cf48178`, `bb06bf3`, `e69738a`, `b021b7f`).
+- **vodka-rdna's unique files**: antilag/fsr/ffx/fsrfg/xefg/xess are
+  excluded vendor paths (it is the AMD fork); hudless is covered by
+  Streamline's HUDLess; joinwake (HLE threading, title-address-bound) and
+  bink (movie skipping) belong to other lanes; bcpack-tables.bin pairs
+  with darling's formats only.
+- **victory-bogdy's unique crate `bogdy-performance` (237 lines)**:
+  two designed candidates recorded for a future session —
+  (a) `FrameSummary`: real-fps and low-1%/0.1% percentile summarization
+  (our frametimes.rs logs only averages);
+  (b) `ResolutionController`: a GPU-time-EMA-driven dynamic resolution
+  scale (0.25-1.0, ±0.02 steps, cooldown, CPU-bound guard: only lowers
+  when the GPU is the bound) — a real FPS feature whose integration with
+  the fork's DLSS scale (`dlss::ask_scale`) and a GPU-timestamp source
+  needs its own design pass before landing.
+>>>>>>> b228c9f (docs: session H record — fgcadence provenance and the graphics lane's reference-repo verdicts)
