@@ -41,16 +41,19 @@
 //! change of count. Given up after failures ([`give_up`]) it stays off for
 //! the run, and [`offered`] says why.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
     D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_FLAGS,
     D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET,
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET,
+    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
     D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Fence,
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
@@ -73,6 +76,13 @@ const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_
 const PICTURE_REST: D3D12_RESOURCE_STATES =
     D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_COPY_SOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0);
 
+/// The state our copies of the title's interface planes rest in: written by
+/// copies, read by the draw.
+const OVER_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+/// Generations that fail in a row before the generator is given up for the run.
+const FAILURES_TO_GIVE_UP: u32 = 8;
+
 
 /// What generates the frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,15 +90,24 @@ pub enum Generator {
     /// NVIDIA's, through Streamline ([`crate::streamline`]), which also
     /// shows the frames.
     Dlss,
+    /// The layer's own, from the title's motion vectors and depth
+    /// ([`crate::mvfg`]): vendor-neutral, and it shows its own frames
+    /// ([`pacer`]).
+    Mvfg,
 }
 
 impl Generator {
+    const ALL: [Generator; 2] = [Generator::Dlss, Generator::Mvfg];
+
     fn index(self) -> usize {
-        0
+        self as usize
     }
 
     pub fn name(self) -> &'static str {
-        "DLSS"
+        match self {
+            Generator::Dlss => "DLSS",
+            Generator::Mvfg => "MVFG",
+        }
     }
 }
 
@@ -98,12 +117,12 @@ static ASKED: AtomicU32 = AtomicU32::new(0);
 /// The generator last given to [`ask_generator`]: 1 DLSS, 0 the default.
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
-/// [`prepare`]'s findings: the most frames DLSS generates to one of the
-/// title's, or why it is not there.
-static OFFERED: [OnceLock<Result<u32, String>>; 1] = [OnceLock::new()];
+/// [`prepare`]'s findings: the most frames each generator generates to one
+/// of the title's, or why it is not there.
+static OFFERED: [OnceLock<Result<u32, String>>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// Why the generator was given up for the run, once it was.
-static GAVE_UP: [OnceLock<String>; 1] = [OnceLock::new()];
+static GAVE_UP: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
@@ -117,8 +136,8 @@ fn can(generator: Generator) -> bool {
     GAVE_UP[generator.index()].get().is_none() && matches!(OFFERED[generator.index()].get(), Some(Ok(_)))
 }
 
-/// The most frames DLSS can generate to one of the title's, or why it
-/// cannot in this run.
+/// The most frames `generator` can generate to one of the title's, or why
+/// it cannot in this run.
 fn offered_by(generator: Generator) -> Result<u32, String> {
     if let Some(why) = GAVE_UP[generator.index()].get() {
         return Err(format!("given up for the rest of the run: {why}"));
@@ -160,13 +179,19 @@ fn most_now(generator: Generator, offered: u32) -> u32 {
 fn most_for(generator: Generator, offered: u32, said: u32) -> u32 {
     match generator {
         Generator::Dlss => offered.max(said).min(MOST_GENERATED),
+        Generator::Mvfg => offered.min(MOST_GENERATED),
     }
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate.
+/// can generate, else the layer's own.
 fn chosen() -> Generator {
-    Generator::Dlss
+    match ASKED_GENERATOR.load(Relaxed) {
+        1 => Generator::Dlss,
+        2 => Generator::Mvfg,
+        _ if !can(Generator::Dlss) && can(Generator::Mvfg) => Generator::Mvfg,
+        _ => Generator::Dlss,
+    }
 }
 
 /// The generator that generates when frames are asked for, and the most
@@ -186,11 +211,11 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS; `None`: the default), from any thread at
-/// any time; taken at the title's next present.
-pub fn ask_generator(which: Option<u32>) {
+/// Asks for a generator (1 DLSS, 2 MVFG; `None`: the default), from any
+/// thread at any time; taken at the title's next present.
+pub fn ask_generator(one: Option<u32>) {
     ASKED_GENERATOR.store(
-        which.filter(|&n| n == 1).unwrap_or_default(),
+        one.filter(|&n| n == 1 || n == 2).unwrap_or_default(),
         Relaxed,
     );
 }
@@ -223,7 +248,29 @@ pub fn status() -> String {
     }
     let count = asked.min(most);
     let active = (running(), generated_each()) == (Some(generator), count);
-    dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)))
+    match generator {
+        Generator::Dlss => dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed))),
+        Generator::Mvfg => mvfg_status(asked, most, active),
+    }
+}
+
+/// The settings menu's line for the layer's own generator: what was asked
+/// for, and the rate it has generated at so far in the run.
+fn mvfg_status(asked: u32, most: u32, active: bool) -> String {
+    let configured = asked.min(most) + 1;
+    let mut said = match (active, TITLE_FRAMES.load(Relaxed)) {
+        (false, _) => format!("MVFG {configured}x configured, waiting for samples."),
+        (true, 0) => "MVFG: taken at the title's next present.".to_owned(),
+        (true, frames) => {
+            let generated = GENERATED[Generator::Mvfg.index()].load(Relaxed);
+            let average = 1.0 + generated as f64 / frames as f64;
+            format!("MVFG {configured}x configured, overall average {average:.1}x.")
+        }
+    };
+    if asked > most {
+        said.push_str(&format!(" {}x requested, cap {}x.", asked + 1, most + 1));
+    }
+    said
 }
 
 /// What was asked for.
@@ -293,17 +340,21 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 /// the answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     let mut lines = Vec::new();
-    let found = OFFERED[0]
-        .get_or_init(available_dlss)
-        .clone();
-    let name = Generator::Dlss.name();
-    lines.push(match found {
-        Ok(most) => format!(
-            "frame generation by {name} available: at most {most} generated to each frame of the title ({}x)",
-            most + 1
-        ),
-        Err(why) => format!("frame generation by {name} not there: {why}"),
-    });
+    for generator in Generator::ALL {
+        let available = match generator {
+            Generator::Dlss => available_dlss,
+            Generator::Mvfg => available_mvfg,
+        };
+        let found = OFFERED[generator.index()].get_or_init(available).clone();
+        let name = generator.name();
+        lines.push(match found {
+            Ok(most) => format!(
+                "frame generation by {name} available: at most {most} generated to each frame of the title ({}x)",
+                most + 1
+            ),
+            Err(why) => format!("frame generation by {name} not there: {why}"),
+        });
+    }
     let ((generator, start), asked) = (wanted(), asked());
     let name = generator.name();
     lines.push(format!(
@@ -315,6 +366,17 @@ pub fn prepare() -> Vec<String> {
         },
     ));
     lines
+}
+
+/// The most frames the layer's own generator ([`crate::mvfg`]) generates to
+/// one of the title's, or why it is not there: it needs neither vendor's
+/// runtime, only the frame's inputs, which come from the title's upscaler
+/// dispatch.
+fn available_mvfg() -> Result<u32, String> {
+    if CAMERA_SOURCE.get().is_none() {
+        return Err(NO_CAMERA_HOOK.to_owned());
+    }
+    Ok(crate::mvfg::MOST)
 }
 
 /// The most frames DLSS generates to one of the title's, or why it is not
@@ -439,9 +501,9 @@ fn carry_reset<T>(
 }
 
 // Since the last report.
-static GENERATED: [AtomicU64; 1] = [AtomicU64::new(0)];
+static GENERATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
-static FAILED: [AtomicU64; 1] = [AtomicU64::new(0)];
+static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
@@ -956,8 +1018,43 @@ struct Presenting {
     field_refused: bool,
     /// The wire meshes' passes (`crate::fgwires`), once a frame of Streamline's wanted them.
     wires: Option<Arc<crate::fgwires::Context>>,
+    /// The own generator's pictures ([`own_frame`]), made for the frames of
+    /// one size, format, interface and count.
+    own: Option<Arc<OwnPictures>>,
     /// Things lists of ours name, each until our fence passes its value.
     retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
+    /// The swap chain the own generator shows its frames on, and its
+    /// window's size and format.
+    swap_chain: Option<IDXGISwapChain3>,
+    window: Option<([u32; 2], DXGI_FORMAT)>,
+    /// The pictures that wait to be shown, each at its time ([`pacer`]).
+    waiting: VecDeque<(Instant, Shown)>,
+    /// The first generated picture of the title's last frame, until the
+    /// card has made it: our fence's value behind it, and when the present
+    /// was. The pictures that wait are shown at their steps from when it is
+    /// made, not from the present: it is shown the moment it is made, a
+    /// generation's time after the present, and the title's own picture,
+    /// ready long before its time, would otherwise follow it by that much
+    /// less than a step.
+    anchor: Option<(u64, Instant)>,
+    /// The time between the title's last two presents.
+    interval: Duration,
+    /// The title's last present, until the next.
+    last: Option<Instant>,
+    /// The next generation starts anew: the frame before it was not given
+    /// to the generator.
+    anew: bool,
+    /// The last frame's camera, if the frame before this one was generated to.
+    earlier: Option<View>,
+    /// The layer's own generator's context ([`crate::mvfg`]), once a frame
+    /// with inputs reached it; made again when its picture or render size
+    /// changes.
+    mvfg: Option<Arc<crate::mvfg::Context>>,
+    /// What the own generator's context was made for: its picture (width,
+    /// height, format) and its render size.
+    mvfg_for: ((u32, u32, i32), [u32; 2]),
+    /// Generations failed in a row.
+    failures: u32,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -978,7 +1075,19 @@ impl Presenting {
             warp_field: None,
             field_refused: false,
             wires: None,
+            own: None,
             retiring: Vec::new(),
+            swap_chain: None,
+            window: None,
+            waiting: VecDeque::new(),
+            anchor: None,
+            interval: Duration::ZERO,
+            last: None,
+            anew: true,
+            earlier: None,
+            mvfg: None,
+            mvfg_for: ((0, 0, 0), [0, 0]),
+            failures: 0,
         })
     }
 
@@ -1109,11 +1218,510 @@ impl Presenting {
         }
         Some(made)
     }
+
+    /// Shows `shown` in the window: one of the own generator's pictures,
+    /// the interface planes over it and the layer's panel where one shows.
+    fn show(&mut self, host: &Host, shown: Shown) {
+        let Some(pictures) = self.own.clone() else { return };
+        let source = match shown {
+            Shown::Kept => &pictures.kept,
+            Shown::Generated(index) => &pictures.generated[index],
+        };
+        let Some(swap_chain) = self.swap_chain.clone() else { return };
+        // SAFETY: our swap chain.
+        let back = unsafe {
+            let index = swap_chain.GetCurrentBackBufferIndex();
+            swap_chain.GetBuffer::<ID3D12Resource>(index)
+        };
+        let Ok(back) = back else { return };
+        let Some((window, format)) = self.window else { return };
+        // Copied where the picture has the window's size, drawn stretched where not.
+        let whole = [pictures.made_for.0, pictures.made_for.1] == window;
+        let mut panel = None;
+        let ran = self.run(host, |list| {
+            let mut state = D3D12_RESOURCE_STATE_PRESENT;
+            let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
+                if *state != next {
+                    // SAFETY: an open list of ours and the swap chain's
+                    // current buffer, in the state the list left it in.
+                    unsafe { list.ResourceBarrier(&[transition(&back, *state, next)]) };
+                    *state = next;
+                }
+            };
+            // SAFETY: an open list of ours, the swap chain's current buffer
+            // and textures of ours in their states of rest.
+            unsafe {
+                if whole {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                    list.CopyResource(&back, source);
+                }
+                if !whole || !pictures.over.is_empty() {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    if !whole {
+                        crate::planes::record(
+                            host,
+                            list,
+                            crate::planes::Plane {
+                                back: &back,
+                                size: window,
+                                format,
+                                plane: source,
+                                viewed: DXGI_FORMAT(pictures.made_for.2),
+                                blend: false,
+                            },
+                        );
+                    }
+                    for (plane, viewed) in &pictures.over {
+                        crate::planes::record(
+                            host,
+                            list,
+                            crate::planes::Plane {
+                                back: &back,
+                                size: window,
+                                format,
+                                plane,
+                                viewed: *viewed,
+                                blend: true,
+                            },
+                        );
+                    }
+                }
+                if crate::overlay::shown() {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                    panel = crate::overlay::record(host, list, &back, format, window[0], window[1]);
+                }
+                to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
+            }
+        });
+        if let Some(panel) = panel {
+            // Until that list has run (or at once, if it did not).
+            self.retire(Box::new(panel));
+        }
+        if ran {
+            // SAFETY: our swap chain, whose current buffer a list on the queue writes.
+            crate::host::presented(unsafe { swap_chain.Present(0, crate::host::present_flags()) });
+            PRESENTED.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The title's next frame is here: of what still waits, the generated
+    /// pictures are let go and the title's own picture is shown now.
+    fn catch_up(&mut self, host: &Host) {
+        self.anchor = None;
+        let waiting = std::mem::take(&mut self.waiting);
+        for (_, shown) in waiting {
+            match shown {
+                Shown::Generated(_) => {
+                    DROPPED.fetch_add(1, Relaxed);
+                }
+                Shown::Kept => {
+                    LATE.fetch_add(1, Relaxed);
+                    self.show(host, Shown::Kept);
+                }
+            }
+        }
+    }
+
+    /// Our pictures for a frame of the own generator's size and `format`,
+    /// with `count` generated ones, and our copies for the planes `over` it.
+    fn own_pictures_for(
+        &mut self,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        count: usize,
+        over: &[Over<'_>],
+    ) -> Option<Arc<OwnPictures>> {
+        let key = (size[0], size[1], format.0);
+        let (over_descs, over_for): (Vec<_>, Vec<_>) = over.iter().map(|plane| describe(&plane.0.texture)).unzip();
+        if let Some(p) =
+            self.own.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
+        {
+            return Some(p.clone());
+        }
+        let desc = |flags: D3D12_RESOURCE_FLAGS| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0].max(1)),
+            Height: size[1].max(1),
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: flags,
+            ..Default::default()
+        };
+        let kept = texture(&desc(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), PICTURE_REST)?;
+        let generated = (0..count)
+            .map(|_| texture(&desc(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), PICTURE_REST))
+            .collect::<Option<Vec<_>>>()?;
+        // As the title's, less what only its own use needs: a copy is
+        // written by copies and read by the draw.
+        let over = over_descs
+            .into_iter()
+            .zip(over)
+            .map(|(mut desc, plane)| {
+                desc.Alignment = 0;
+                desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+                Some((texture(&desc, OVER_REST)?, plane.1))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let made = Arc::new(OwnPictures { kept, generated, over, made_for: key, over_for });
+        if let Some(old) = self.own.replace(made.clone()) {
+            self.retire(Box::new(old));
+        }
+        Some(made)
+    }
+
+    /// The own generator's context ([`crate::mvfg`]) for pictures of
+    /// `picture` and inputs of `render` at most, made again when either
+    /// changes.
+    fn own_mvfg_for(
+        &mut self,
+        picture: (u32, u32, i32),
+        render: [u32; 2],
+    ) -> Option<Arc<crate::mvfg::Context>> {
+        let made_for = (picture, render);
+        if let Some(made) = self.mvfg.as_ref().filter(|_| self.mvfg_for == made_for) {
+            return Some(made.clone());
+        }
+        match crate::mvfg::Context::make([picture.0, picture.1], DXGI_FORMAT(picture.2), render) {
+            Ok(made) => {
+                tracing::info!(bytes = made.memory, "MVFG frame generation: the layer's own generator is ready");
+                let made = Arc::new(made);
+                if let Some(old) = self.mvfg.replace(made.clone()) {
+                    self.retire(Box::new(old));
+                }
+                self.mvfg_for = made_for;
+                Some(made)
+            }
+            Err(why) => {
+                give_up(Generator::Mvfg, format_args!("its context could not be made: {why}"));
+                None
+            }
+        }
+    }
 }
 
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
+
+/// One of the own generator's pictures to show: a frame it generated, or
+/// the title's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Generated(usize),
+    Kept,
+}
+
+/// The pictures that wait to be shown ([`pacer`]) and the thread that shows
+/// them, each at its time.
+static WAITING: Condvar = Condvar::new();
+
+static PRESENTED: AtomicU64 = AtomicU64::new(0);
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+static LATE: AtomicU64 = AtomicU64::new(0);
+
+/// The due picture, and how many waiting ones it superseded (only generated
+/// ones are skipped; the title's own is always shown).
+fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(Shown, u64)> {
+    let mut skipped = 0;
+    while let Some(&(at, shown)) = waiting.front() {
+        if at > now {
+            break;
+        }
+        waiting.pop_front();
+        if shown == Shown::Kept || waiting.front().is_none_or(|&(next, _)| next > now) {
+            return Some((shown, skipped));
+        }
+        skipped += 1;
+    }
+    None
+}
+
+/// Moves the waiting pictures' deadlines to start at `start + shift`, at
+/// even steps over their span: a late pacer cannot display pictures at
+/// deadlines already passed, and 4x keeps the title's own picture within a
+/// quarter of its own deadline.
+fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
+    if waiting.len() == 3 {
+        let first = start + shift;
+        let last = waiting.back().expect("len checked").0;
+        let span = last.saturating_duration_since(first);
+        for (i, (at, _)) in waiting.iter_mut().enumerate() {
+            *at = first + span * (i as u32 + 1) / 3;
+        }
+    } else {
+        for (at, _) in waiting {
+            *at += shift;
+        }
+    }
+}
+
+/// Caps how long the pacer waits for the first generated picture to finish.
+fn pace_anchor_limit(interval: Duration, waiting_len: usize) -> Duration {
+    if waiting_len >= 3 {
+        // 4x: preserve at least half the span for `anchor_deadlines`.
+        interval / 4
+    } else {
+        // 2x/3x: allow waiting up to three quarters of the frame interval
+        // so GPU-bound frames still pace from their first picture.
+        (interval * 3) / 4
+    }
+}
+
+/// Whether the steps between shown pictures start when the card has made
+/// the first generated one (`LARP_FG_PACE_MADE`, on unless `0`) or at the
+/// title's present.
+fn pace_from_made() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Our pictures for one frame of the own generator: the title's own, the
+/// generated ones, and our copies of the planes over them.
+struct OwnPictures {
+    kept: ID3D12Resource,
+    generated: Vec<ID3D12Resource>,
+    over: Vec<(ID3D12Resource, DXGI_FORMAT)>,
+    made_for: (u32, u32, i32),
+    over_for: Vec<(u64, u32, i32)>,
+}
+
+/// The thread that shows the pictures that wait, each at its time.
+fn pacer() {
+    crate::host::frame_thread();
+    let Some(host) = crate::host::host() else { return };
+    let mut presenting = held(&PRESENTING);
+    loop {
+        // Wait for the first generated picture before pacing the waiting
+        // ones, checking its fence every half millisecond.
+        if let Some(p) = presenting.as_mut()
+            && let Some((value, since)) = p.anchor
+        {
+            // SAFETY: our fence.
+            let made = unsafe { p.fence.GetCompletedValue() } >= value;
+            let took = since.elapsed();
+            let most = pace_anchor_limit(p.interval, p.waiting.len());
+            if made || took >= most {
+                p.anchor = None;
+                anchor_deadlines(&mut p.waiting, since, took.min(most));
+            } else {
+                presenting = WAITING
+                    .wait_timeout(presenting, Duration::from_micros(500))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                continue;
+            }
+        }
+        let due = presenting.as_ref().and_then(|p| p.waiting.front().map(|(at, _)| *at));
+        presenting = match due {
+            None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
+            Some(at) => {
+                let now = Instant::now();
+                if at > now {
+                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
+                } else {
+                    if let Some(p) = presenting.as_mut()
+                        && let Some((shown, skipped)) = take_due(&mut p.waiting, now)
+                    {
+                        if skipped != 0 {
+                            DROPPED.fetch_add(skipped, Relaxed);
+                        }
+                        let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
+                        p.show(host, shown);
+                    }
+                    presenting
+                }
+            }
+        };
+    }
+}
+
+/// Why the generator was given up on, once for the run.
+fn give_up(generator: Generator, why: impl std::fmt::Display) {
+    if GAVE_UP[generator.index()].set(why.to_string()).is_err() {
+        return;
+    }
+    tracing::error!("{} frame generation: given up for the rest of the run: {why}", generator.name());
+}
+
+/// The title presents a frame with the layer's own generator chosen,
+/// `count` frames to be generated to each (0: off): the generated frames
+/// and this one are shown by the presenting side, each at its time, and
+/// the caller presents nothing. A frame without inputs has the generation
+/// stepped aside for (the caller presents it as it is).
+#[allow(clippy::too_many_arguments)]
+fn own_frame(
+    host: &Host,
+    swap_chain: &IDXGISwapChain3,
+    shown: &crate::resource::HostTexture,
+    over: &[Over<'_>],
+    surface: Surface,
+    count: u32,
+) -> bool {
+    let _zone = larp_tracy::zone!("frame generation: the layer's own generator");
+    static MVFG_EACH: AtomicU32 = AtomicU32::new(0);
+    if count == 0 {
+        return false;
+    }
+    if count != MVFG_EACH.swap(count, Relaxed) {
+        GENERATED_EACH.store(count, Relaxed);
+        RUNNING.store(Generator::Mvfg.index() as u32 + 1, Relaxed);
+        tracing::info!(
+            generated_each = count,
+            "MVFG frame generation: on, {count} generated to each frame of the title ({}x); we present and pace",
+            count + 1
+        );
+    }
+    TITLE_FRAMES.fetch_add(1, Relaxed);
+    let inputs = take_submitted();
+    let mut presenting = held(&PRESENTING);
+    if presenting.is_none() {
+        *presenting = Presenting::new(host);
+        static PACER: std::sync::Once = std::sync::Once::new();
+        PACER.call_once(|| {
+            let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
+        });
+    }
+    let Some(p) = presenting.as_mut() else { return false };
+    if p.swap_chain.as_ref() != Some(swap_chain) {
+        p.swap_chain = Some(swap_chain.clone());
+    }
+    p.window = Some((surface.window, surface.format));
+    // What still waits is shown in the window as it was when it was made.
+    p.catch_up(host);
+    let now = Instant::now();
+    if let Some(last) = p.last.replace(now) {
+        // Half the last step and half the one before: one long frame does
+        // not double the next few frames' steps.
+        let step = now.duration_since(last).clamp(Duration::from_millis(4), Duration::from_millis(160));
+        p.interval = (p.interval + step) / 2;
+    }
+    let aside = |p: &mut Presenting, counter: &AtomicU64| -> bool {
+        counter.fetch_add(1, Relaxed);
+        p.anew = true;
+        p.earlier = None;
+        false
+    };
+    if surface.plain {
+        return aside(p, &STEPPED_ASIDE);
+    }
+    let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
+    let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
+        return aside(p, &NO_CAMERA);
+    };
+    let failed = &FAILED[Generator::Mvfg.index()];
+    let picture = (surface.size[0], surface.size[1], surface.format.0);
+    let Some(pictures) = p.own_pictures_for(surface.size, surface.format, count as usize, over) else {
+        give_up(Generator::Mvfg, "no textures for the generated frames");
+        return aside(p, failed);
+    };
+    let Some(context) = p.own_mvfg_for(picture, inputs.render) else { return aside(p, failed) };
+    let reset = p.anew || inputs.reset || p.earlier.is_none();
+    let mut failure: Option<String> = None;
+    let ran = p.run(host, |list| {
+        // SAFETY: an open list of ours; the title's textures, read where the
+        // layouts they already hold a copy's read or bracketed to where one
+        // does (`crate::barriers::bracket`); our pictures and copies in
+        // their states of rest, which they are left in.
+        unsafe {
+            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            for plane in over {
+                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE);
+                read.extend(there);
+                unread.extend(from);
+            }
+            crate::barriers::record_textures(list, &read);
+            list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.CopyResource(&pictures.kept, &shown.texture);
+            for ((ours, _), plane) in pictures.over.iter().zip(over) {
+                list.ResourceBarrier(&[transition(ours, OVER_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                list.CopyResource(ours, &plane.0.texture);
+                list.ResourceBarrier(&[transition(ours, D3D12_RESOURCE_STATE_COPY_DEST, OVER_REST)]);
+            }
+            crate::barriers::record_textures(list, &unread);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            )]);
+            let to_write: Vec<_> = pictures
+                .generated
+                .iter()
+                .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                .collect();
+            list.ResourceBarrier(&to_write);
+            let frame = crate::mvfg::Frame {
+                depth: &inputs.copies.depth,
+                vectors: &inputs.copies.vectors,
+                picture: &pictures.kept,
+                outputs: &pictures.generated,
+                size: surface.size,
+                format: surface.format,
+                render: inputs.render,
+                vectors_scale: inputs.vectors_scale,
+                planes: inputs.planes,
+                depth_inverted: inputs.depth_inverted,
+                reset,
+            };
+            failure = context.generate(list, &frame).err();
+            let to_show: Vec<_> = pictures
+                .generated
+                .iter()
+                .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
+                .collect();
+            list.ResourceBarrier(&to_show);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                PICTURE_REST,
+            )]);
+        }
+    });
+    // What the list names, until it has run.
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone())));
+    if !ran {
+        // Nothing of ours ran: the caller's own copy shows the frame.
+        give_up(Generator::Mvfg, "a list of ours did not run");
+        return aside(p, failed);
+    }
+    if let Some(why) = failure {
+        failed.fetch_add(1, Relaxed);
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::error!("MVFG frame generation: {why}; the frame is presented as it is (said once; counted)");
+        }
+        p.failures += 1;
+        if p.failures >= FAILURES_TO_GIVE_UP {
+            give_up(Generator::Mvfg, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
+        }
+        // The title's picture is in ours: shown from there, once.
+        p.anew = true;
+        p.earlier = None;
+        p.show(host, Shown::Kept);
+        return true;
+    }
+    p.failures = 0;
+    p.anew = false;
+    p.earlier = Some(view);
+    RESETS.fetch_add(u64::from(reset), Relaxed);
+    GENERATED[Generator::Mvfg.index()].fetch_add(u64::from(count), Relaxed);
+    // The first generated frame now; the others and the title's own at
+    // even steps of its frame time.
+    p.show(host, Shown::Generated(0));
+    // The steps start when the card has made that picture (`pacer`).
+    p.anchor = pace_from_made().then_some((p.sent, now));
+    let step = p.interval / (count + 1);
+    for k in 1..count {
+        p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
+    }
+    p.waiting.push_back((now + step * count, Shown::Kept));
+    drop(presenting);
+    WAITING.notify_one();
+    true
+}
+
+
 
 /// Inputs gathered so far are let go: no present takes them.
 fn forget_inputs() {
@@ -1245,12 +1853,16 @@ pub(crate) fn present(
             shared,
         );
     }
-    // DLSS: Streamline generates, presents and paces.
-    {
-        let mut presenting = held(&PRESENTING);
-        drop_finished(&mut presenting);
+    // DLSS: Streamline generates, presents and paces. The layer's own
+    // generator: we generate, present and pace ([`own_frame`]).
+    match target.0 {
+        Generator::Dlss => {
+            let mut presenting = held(&PRESENTING);
+            drop_finished(&mut presenting);
+            streamline_frame(host, swap_chain, shown, over, surface, target.1)
+        }
+        Generator::Mvfg => own_frame(host, swap_chain, shown, over, surface, target.1),
     }
-    streamline_frame(host, swap_chain, shown, over, surface, target.1)
 }
 
 /// DLSS, through Streamline: the frames generated to each of the title's
@@ -1819,6 +2431,13 @@ pub(crate) fn before_resize() {
     }
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
+    // Nothing of the own generator's waits to be shown: the buffers it
+    // writes are about to be made again.
+    DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
+    p.waiting.clear();
+    p.anchor = None;
+    p.anew = true;
+    p.earlier = None;
     p.wait();
 }
 
@@ -1852,6 +2471,18 @@ pub(crate) fn report(frames: f64) {
         UNSUBMITTED.swap(0, Relaxed),
         COPIES_MADE.load(Relaxed),
     );
+    let mvfg = Generator::Mvfg.index();
+    if GENERATED[mvfg].load(Relaxed) > 0 || FAILED[mvfg].load(Relaxed) > 0 {
+        tracing::debug!(
+            "  frame generation by the layer's own generator: per second {:.1} frames generated, \
+             per frame of the title {:.2} failed (generation or list), {:.2} of its own pictures \
+             shown late, {:.2} generated pictures let go superseded",
+            per_second(take(&GENERATED[mvfg])),
+            take(&FAILED[mvfg]) / frames,
+            take(&LATE) / frames,
+            take(&DROPPED) / frames,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2151,5 +2782,64 @@ mod tests {
         in_flight.pop();
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
+    }
+}
+
+#[cfg(test)]
+mod mvfg_pace_tests {
+    use super::{Shown, anchor_deadlines, pace_anchor_limit, take_due};
+    use std::collections::VecDeque;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn four_x_and_two_x_anchor_deadlines_and_limits() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+
+        // 4x preserves the original title deadline within `interval / 4`.
+        let interval_4x = Duration::from_millis(32);
+        let most_4x = pace_anchor_limit(interval_4x, 3);
+        assert_eq!(most_4x, Duration::from_millis(8));
+        let mut boundary_4x = VecDeque::from([
+            (at(8), Shown::Generated(1)),
+            (at(16), Shown::Generated(2)),
+            (at(24), Shown::Kept),
+        ]);
+        anchor_deadlines(&mut boundary_4x, start, most_4x);
+        assert_eq!(boundary_4x.back().unwrap().0, at(24));
+        assert!(boundary_4x[0].0 < boundary_4x[1].0 && boundary_4x[1].0 < boundary_4x[2].0);
+
+        // 2x/3x allow waiting up to three quarters of the frame interval.
+        let interval_2x = Duration::from_millis(40);
+        let most_2x = pace_anchor_limit(interval_2x, 1);
+        assert_eq!(most_2x, Duration::from_millis(30));
+        assert_eq!(pace_anchor_limit(interval_2x, 2), Duration::from_millis(30));
+
+        // A shift that reaches the last deadline moves every deadline to it:
+        // `saturating_duration_since` prevents Instant underflow.
+        let mut underflow = VecDeque::from([
+            (at(8), Shown::Generated(1)),
+            (at(16), Shown::Kept),
+        ]);
+        anchor_deadlines(&mut underflow, start, Duration::from_millis(16));
+        assert!(underflow.iter().all(|&(t, _)| t == at(16)));
+    }
+
+    #[test]
+    fn late_pacer_skips_only_superseded_generated_pictures() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let batch = || {
+            VecDeque::from([(at(8), Shown::Generated(1)), (at(16), Shown::Generated(2)), (at(24), Shown::Kept)])
+        };
+        let mut q = batch();
+        // Nothing is due before 8 ms: the first take finds nothing.
+        assert!(take_due(&mut q, at(0)).is_none());
+        // Everything is due at 24 ms: the two superseded generated pictures
+        // are skipped and the title's own is shown.
+        assert!(matches!(take_due(&mut q, at(24)), Some((Shown::Kept, 2))));
+        let mut q = batch();
+        // A take while the next is also due skips the superseded one.
+        assert!(matches!(take_due(&mut q, at(9)), Some((Shown::Generated(1), 0))));
     }
 }

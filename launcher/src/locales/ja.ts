@@ -1,6 +1,8 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "MVFG": "MVFG",
+  "Mvfg": "Mvfg",
   "Apply FSR preset": "FSR プリセットを適用",
   "Car LS": "車両時の L スティック",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",

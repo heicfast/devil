@@ -1,5 +1,7 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "MVFG": "MVFG",
+  "Mvfg": "Mvfg",
   "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "仅支持 DirectX Raytracing 层级 1.0。VODKA 的光线追踪需要层级 1.1，因此不支持此 GPU：物体的背光面和室内会显得非常暗甚至全黑。任何设置都无法解决；需要支持 DXR 1.1 的 GPU（GeForce RTX）。",
   "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing 层级 {0}：受支持。",
   "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "不支持 DirectX Raytracing。VODKA 的光线追踪需要层级 1.1，因此不支持此 GPU：物体的背光面和室内会显得非常暗甚至全黑。任何设置都无法解决；需要支持 DXR 1.1 的 GPU（GeForce RTX）。",

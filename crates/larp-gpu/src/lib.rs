@@ -60,6 +60,7 @@ pub mod framewarp;
 pub mod rr;
 pub(crate) mod mip_bias;
 mod fgwires;
+mod mvfg;
 pub mod capture;
 pub mod console;
 pub mod copyback;

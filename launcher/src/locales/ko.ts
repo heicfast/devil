@@ -1,6 +1,8 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "MVFG": "MVFG",
+  "Mvfg": "Mvfg",
   "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing 티어 1.0만 지원합니다. VODKA의 레이 트레이싱에는 티어 1.1이 필요하므로 이 GPU는 지원되지 않습니다: 물체의 그늘진 면과 실내가 매우 어둡거나 검게 표시됩니다. 설정으로는 해결할 수 없으며 DXR 1.1을 지원하는 GPU가 필요합니다 (예: GeForce RTX).",
   "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing 티어 {0}: 지원됨.",
   "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing을 지원하지 않습니다. VODKA의 레이 트레이싱에는 티어 1.1이 필요하므로 이 GPU는 지원되지 않습니다: 물체의 그늘진 면과 실내가 매우 어둡거나 검게 표시됩니다. 설정으로는 해결할 수 없으며 DXR 1.1을 지원하는 GPU가 필요합니다 (예: GeForce RTX).",

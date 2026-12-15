@@ -213,6 +213,13 @@ pub fn placed(push: usize) {
     PUSH.store(push, Relaxed);
 }
 
+/// Whether the slot at `handle` still waits to go back to the title's pool
+/// (the table slots' diagnostics ask; the record at it already reads as none).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn waits(handle: u64) -> bool {
+    PUSH.load(Relaxed) != 0 && WAITING.contains(handle)
+}
+
 fn clear_record(slot: u64, holds: Option<&Holds>) {
     // No holds lock spans a record write, a queue lock or a host call.
     if let Some(holds) = holds {

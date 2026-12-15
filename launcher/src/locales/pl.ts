@@ -1,4 +1,6 @@
 export default {
+  "MVFG": "MVFG",
+  "Mvfg": "Mvfg",
   "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Tylko DirectX Raytracing poziomu 1.0. Ray tracing w VODKA wymaga poziomu 1.1, więc ta karta graficzna nie jest obsługiwana: zacienione strony obiektów i wnętrza są bardzo ciemne lub czarne. Żadne ustawienie tego nie naprawi; potrzebna jest karta z DXR 1.1 (np. GeForce RTX).",
   "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing poziom {0}: obsługiwany.",
   "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Brak obsługi DirectX Raytracing. Ray tracing w VODKA wymaga poziomu 1.1, więc ta karta graficzna nie jest obsługiwana: zacienione strony obiektów i wnętrza są bardzo ciemne lub czarne. Żadne ustawienie tego nie naprawi; potrzebna jest karta z DXR 1.1 (np. GeForce RTX).",

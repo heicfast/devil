@@ -646,6 +646,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   frame_generator: [
     { value: 'default', label: 'Auto' },
     { value: 'dlss', label: 'DLSS' },
+    { value: 'mvfg', label: 'MVFG' },
   ],
   reflex: [
     { value: 'default', label: 'Auto' },
