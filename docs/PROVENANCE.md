@@ -295,6 +295,7 @@ compiles the replacement shaders on a Linux host, and the app crate
 type-checks clean on the Windows target with it (1 m 30 s). Tools at
 `/home/z/my-project/tools/bin/dxc`.
 
+<<<<<<< HEAD
 ## Optimization session (Session 12, 2026-12-15, this lane)
 
 | Commit | File(s) | Upstream | License | What was adapted |
@@ -302,3 +303,20 @@ type-checks clean on the Windows target with it (1 m 30 s). Tools at
 | `ce7a715` | `crates/larp-gpu/src/cardmem.rs` | none — own design, informed by the classic Windows memory-manager standby-list model (the technique `K32EmptyWorkingSet` under RAM pressure; no code taken) | — (own) | `trim_working_set`: at free physical RAM under 2 GiB, and at most once per 30 s on the `pressure_tick` cadence, `K32EmptyWorkingSet` writes the working set to the standby list — freed buffers, retired arenas, and swept copies leave RAM without hard faults; live pages re-page as soft faults. Gating policy split out as the pure `trim_decision` with a table-driven unit test (interval hold, backwards clock, floor boundary at exactly 2 GiB, unknown RAM) |
 
 Also in `ce7a715`: resolved the leftover `<<<<<<<`/`>>>>>>>` merge-marker block in `crates/larp-hle/src/settings.rs` (the neural-rendering scale test; both sides were the same auto-tier fix — a parallel lane landed the same resolution at `69a02f4` and this rebase carries theirs, mine being identical in substance).
+=======
+
+## Session E — 2026-12-15: optimization research (analysis-only, no integrations)
+
+Twelve same-family/peer emulator trees analyzed (blob-less clones; pins in
+docs/OPTIMIZATION_RESEARCH_2026-12-15E.md §6): xenia, xenia-canary (BSD-3),
+RPCS3, PCSX2 (GPL-3), shadPS4, Dolphin, Flycast, xemu, Vita3K, Cxbx (GPL-2
+— mechanism-only), larp-amd `b6f8949`, vodka-rdna `20b03d5` (same lineage).
+No code copied. License table for future copy work: xenia BSD-3
+copy-with-attribution; RPCS3/PCSX2/larp-family GPL-3 copy-with-provenance;
+the GPL-2 trees mechanism-only per the ppsspp precedent.
+
+Findings: the fork already implements the published optimization catalog
+(see the research doc's have/missing/blocked audit); the two blocked
+candidates carry design sketches there (§3.1 RT decode holding, §3.2 ReBAR
+upload heaps).
+>>>>>>> f78826b (docs: optimization research session E — 12-tree catalog, license classification, and tree audit)
