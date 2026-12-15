@@ -127,6 +127,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LOG",
     "LARP_LOG_FILE",
     "LARP_CARD_TIMES",
+    // Translation audits only add log lines: they never change what a blob's
+    // name follows from, so toggling them must not invalidate the manifest.
+    "LARP_SAMPLER_AUDIT",
+    "LARP_WAVE64_AUDIT",
     // Private recording paths, sample position and pacing have no effect
     // on translated title shaders or the pipeline descriptions they use.
     "LARP_CAPTURE",
@@ -1492,6 +1496,7 @@ mod tests {
             "LARP_LIGHTING_3WAY_SYNC", "LARP_LIGHTING_BOOST", "LARP_LIGHTING_PROF",
             "LARP_P11_SPLIT", "LARP_RT_PHASE_BOOST",
             "LARP_STARTUP_PRETRANSLATE",
+            "LARP_SAMPLER_AUDIT", "LARP_WAVE64_AUDIT",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
