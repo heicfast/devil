@@ -294,3 +294,11 @@ microsoft/DirectXShaderCompiler's Linux `dxc` (v1.10.2611) named in `DXC`
 compiles the replacement shaders on a Linux host, and the app crate
 type-checks clean on the Windows target with it (1 m 30 s). Tools at
 `/home/z/my-project/tools/bin/dxc`.
+
+## Optimization session (Session 12, 2026-12-15, this lane)
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `ce7a715` | `crates/larp-gpu/src/cardmem.rs` | none — own design, informed by the classic Windows memory-manager standby-list model (the technique `K32EmptyWorkingSet` under RAM pressure; no code taken) | — (own) | `trim_working_set`: at free physical RAM under 2 GiB, and at most once per 30 s on the `pressure_tick` cadence, `K32EmptyWorkingSet` writes the working set to the standby list — freed buffers, retired arenas, and swept copies leave RAM without hard faults; live pages re-page as soft faults. Gating policy split out as the pure `trim_decision` with a table-driven unit test (interval hold, backwards clock, floor boundary at exactly 2 GiB, unknown RAM) |
+
+Also in `ce7a715`: resolved the leftover `<<<<<<<`/`>>>>>>>` merge-marker block in `crates/larp-hle/src/settings.rs` (the neural-rendering scale test; both sides were the same auto-tier fix — a parallel lane landed the same resolution at `69a02f4` and this rebase carries theirs, mine being identical in substance).
