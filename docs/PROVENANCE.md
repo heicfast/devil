@@ -580,7 +580,13 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   tracing is off (`!rt::active()`), and this fork requires DXR 1.1 (RTX)
   by design (the scope reduction and the launcher's tier check); it has no
   RT-off mode, so the port would be dead code or re-introduce an excluded
-  configuration.
+  configuration. *Amended the same day: the PR lane then landed vodka
+  #1407's tier<1.1 ray-query stub path for GTX 16-series hosts (0e53dc9)
+  — exactly the rays-find-nothing condition ambient stands in for — so
+  ambient returns to the candidate queue scoped to that path: it would
+  light the GTX-16 stub's black interiors, gated on `rt::active()`'s
+  equivalent for the stub, with the draw.rs interceptor still the large
+  woven part. Re-evaluate with the #1407 stub's semantics in hand.
 - **vodka upstream's four fresh perf/stability commits** (scoped copy
   barriers `7e11294`, VAD-lock rain cache `2ee84de`, 8C/16T audio
   crackling `3ab56a9`, mixer/spin yield `4d323f0`): already ported by the
