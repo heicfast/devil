@@ -402,3 +402,19 @@ record (docs/UPSTREAM_SESSION_2026-12-16.md).
 
 Fork-infrastructure (not PR count): `d0dc4d7` (launcher compile repairs +
 path-independent win-check).
+
+
+## Session 14 (2026-12-15, later)
+
+- `crates/larp-hle/src/modules/xmem.rs` (+651) — the late partial
+  `MEM_COMMIT` on 64 KiB placeholder ranges: commit_placeholders_with /
+  commit_ranges_with / replace_placeholder / PriorState / PrivateSpan /
+  write_watched / query_region / allocation_region / is_placeholder /
+  region_bytes / commit_private / Physical::{private_commits,
+  reports_placeholders, forget_range} / forget_allocations /
+  title_virtual_free / release_module, from iceboerg00/larp @ 411f3c9
+  (PR #6901, GPL-3.0-or-later, same license as this tree). Adapted onto
+  this fork's shapes: host_alloc/allocate_with_cushion and the
+  process-wide WorkingSet statistics kept; the title-memory walk and
+  RESERVATIONS recording not carried. Six adapted late-commit tests.
+  Commit: 9be9c6c.
