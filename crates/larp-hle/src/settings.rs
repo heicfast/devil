@@ -1634,7 +1634,8 @@ mod tests {
         let def = SETTINGS.iter().find(|setting| setting.target == Target::NeuralRenderingScale).unwrap();
         assert_eq!(def.key, "neural_rendering_scale");
         // The auto tier (dlss::nr `6aadd80`): the default ask, which sizes
-        // the model's working set by the frame's render.
+        // the model's working set by the frame's render — 100% on the NGX
+        // core's route, 50% on the compat route.
         assert_eq!(def.target.layer_default(), Some("auto"));
         assert_eq!(def.choices[0].text, "auto", "the auto tier sizes the model by the frame's render");
         for (text, scale) in [("auto", 0.0), ("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {

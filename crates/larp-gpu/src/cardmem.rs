@@ -491,7 +491,67 @@ pub(crate) fn pressure_tick(frame: u64) {
         drop(g);
         summary(level, used, budget, refused, f, interval);
     }
+    trim_working_set();
 }
+
+/// At high host-RAM pressure, the process's working set holds pages the
+/// layer no longer faults in — freed buffers, retired staging arenas,
+/// copies let go by the idle sweeps — because Windows keeps them resident
+/// until the memory manager needs them elsewhere. `K32EmptyWorkingSet`
+/// writes the whole set back to the standby list at once: the next touch
+/// of a live page faults it in from the pagefile, and the standby pages
+/// themselves are reused without disk I/O, so what this costs is soft
+/// faults, not frames. Called only while free physical RAM stays under
+/// [`TRIM_FREE_RAM_FLOOR`] (and at most once a [`TRIM_INTERVAL_MS`], by
+/// [`pressure_tick`] on the frame origin), where those soft faults are
+/// worth the RAM the rest of the machine gets back; the metric-driven
+/// idle tiers (`crate::host::ram_idle_ms`) have already taken their
+/// cheaper share.
+#[cfg(windows)]
+fn trim_working_set() {
+    use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let decision = trim_decision(*last, crate::host::now_ms(), crate::host::available_physical_ram());
+    let (gate, at) = decision;
+    *last = at;
+    if gate {
+        // SAFETY: our current process's pseudo-handle; the call trims at
+        // most the working set and cannot fail the process.
+        let trimmed = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) } != 0;
+        tracing::info!(
+            free_ram_mb = ?crate::host::available_physical_ram().map(|b| b >> 20),
+            trimmed,
+            "host RAM pressure: working set trimmed to the standby list (soft faults re-page what is live)"
+        );
+    }
+}
+
+/// The trim's gating policy apart from the call: free physical RAM under
+/// the 2 GiB floor (below this, a 16 GB machine is paging the title's own
+/// threads), and one trim at most per 30 s sweep interval. The first trim
+/// (a 0 stamp) may come at once. Returns the gate and the new stamp.
+fn trim_decision(last: u64, now: u64, free: Option<u64>) -> (bool, u64) {
+    /// Free physical RAM below which the working set is trimmed.
+    const TRIM_FREE_RAM_FLOOR: u64 = 2 << 30;
+    /// Milliseconds between two trims (one full sweep interval).
+    const TRIM_INTERVAL_MS: u64 = 30_000;
+    let Some(free) = free else {
+        return (false, last);
+    };
+    if free >= TRIM_FREE_RAM_FLOOR {
+        return (false, last);
+    }
+    if last != 0 && now.saturating_sub(last) < TRIM_INTERVAL_MS {
+        return (false, last);
+    }
+    (true, now.max(last))
+}
+
+#[cfg(not(windows))]
+fn trim_working_set() {}
 
 /// Free space in the texture heaps the pool's next textures are placed in,
 /// less one heap (the allocator keeps one empty): room under the card's
@@ -890,6 +950,29 @@ mod tests {
         assert!(committed.is_some());
         assert!(ram_free.is_some());
         assert!(commit_free.is_some());
+    }
+
+    #[test]
+    fn working_set_trim_requires_low_ram_and_holds_its_interval() {
+        const GIB: u64 = 1 << 30;
+        const MS: u64 = 30_000;
+        // Comfortable RAM: never, whatever the clock says.
+        assert_eq!(trim_decision(0, 60_000, Some(4 * GIB)), (false, 0));
+        assert_eq!(trim_decision(99_999, 100_000, Some(6 * GIB)), (false, 99_999));
+        // Unknown RAM (query refused): stay idle, keep the stamp.
+        assert_eq!(trim_decision(0, 60_000, None), (false, 0));
+        // Low RAM, first time: trim at once.
+        assert_eq!(trim_decision(0, 60_000, Some(1 * GIB)), (true, 60_000));
+        // Low RAM within the interval: hold, stamp unchanged.
+        assert_eq!(trim_decision(60_000, 60_000 + MS - 1, Some(1 * GIB)), (false, 60_000));
+        // Exactly the interval later: trim again, stamp moves.
+        assert_eq!(trim_decision(60_000, 60_000 + MS, Some(512 << 20)), (true, 60_000 + MS));
+        // The clock may go backwards under the lock: the stamp never does.
+        assert_eq!(trim_decision(90_000, 10_000, Some(1 * GIB)), (true, 90_000));
+        assert_eq!(trim_decision(90_000, 95_000, Some(1 * GIB)), (false, 90_000));
+        // Free RAM is measured, not guessed: 2 GiB exactly is enough.
+        assert_eq!(trim_decision(0, 60_000, Some(2 * GIB)), (false, 0));
+        assert_eq!(trim_decision(0, 60_000, Some(2 * GIB - 1)), (true, 60_000));
     }
 
     #[test]
