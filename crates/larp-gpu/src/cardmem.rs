@@ -179,11 +179,21 @@ struct Look {
     frame: u64,
     at: Option<Instant>,
     figures: Option<Figures>,
+    /// The shared (non-local) segment's budget and use at the same look:
+    /// the PC's memory the card spills into. (larp #6911, adapted.)
+    non_local: Option<(u64, u64)>,
     heaps: u64,
     placed: u64,
 }
 
-static LOOK: Mutex<Look> = Mutex::new(Look { frame: 0, at: None, figures: None, heaps: 0, placed: 0 });
+static LOOK: Mutex<Look> = Mutex::new(Look {
+    frame: 0,
+    at: None,
+    figures: None,
+    non_local: None,
+    heaps: 0,
+    placed: 0,
+});
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
 /// look that gave them; the system is asked at the first call of a frame
@@ -199,30 +209,60 @@ fn refresh_look(l: &mut Look) {
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return;
     }
-    l.figures = fresh_figures();
+    let (figures, non_local) = fresh_sample();
+    l.figures = figures;
+    l.non_local = non_local;
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
-    if l.figures.is_some_and(|f| f.used > f.target()) {
+    if l.figures.is_some_and(|f| f.used > f.target()) || non_local_tight(l.non_local) {
         add(LOOKS_OVER, 1);
     }
 }
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
+    fresh_sample().0
+}
+
+/// One query, both segments: the card's own memory as the layer goes by
+/// it, and the shared segment's budget and use. `None`: the system reports
+/// none. (larp #6911, adapted from larpcity/larp 34e3c363,
+/// GPL-3.0-or-later, same lineage.)
+pub(crate) fn fresh_sample() -> (Option<Figures>, Option<(u64, u64)>) {
     let asked = ASKED.load(Relaxed);
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
-        system,
-        used,
-    })
+    match crate::host::host().and_then(|h| h.video_memory()) {
+        Some([system, used, non_local_budget, non_local_used]) => (
+            Some(Figures {
+                budget: if asked == 0 { system } else { system.min(asked) },
+                system,
+                used,
+            }),
+            Some((non_local_budget, non_local_used)),
+        ),
+        _ => (None, None),
+    }
+}
+
+/// Whether the shared segment is tight: its use at 95% of its budget or
+/// past it. This layer runs discrete NVIDIA adapters only (its platform
+/// scope), so the segment reports a real second pressure and not the same
+/// RAM twice as an integrated adapter would. (larp #6911, adapted.)
+fn non_local_tight(non_local: Option<(u64, u64)>) -> bool {
+    non_local.is_some_and(|(budget, used)| budget != 0 && used >= budget - budget / 20)
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
 /// system reports no figures.
 pub(crate) fn figures() -> Option<Figures> {
     look().0
+}
+
+/// The shared (non-local) segment's budget and use at the same look;
+/// `None`: the system reports none. (larp #6911, adapted.)
+pub(crate) fn shared_segment() -> Option<(u64, u64)> {
+    LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).non_local
 }
 
 /// The texture detail the player asked for (`larp_game` `settings.rs`
@@ -497,6 +537,7 @@ pub(crate) fn pressure_tick(frame: u64) {
         return;
     }
     let card = figures();
+    let non_local = shared_segment();
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };
@@ -505,14 +546,25 @@ pub(crate) fn pressure_tick(frame: u64) {
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
     let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
-    let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+    // The shared segment tight is the card's memory system under pressure
+    // too: the bounded streaming response thins as past the target. A
+    // segment worth less than 256 MB is not a pressure signal. (larp
+    // #6911, adapted from larpcity/larp 34e3c363, GPL-3.0-or-later, same
+    // lineage.)
+    let shared_tight =
+        non_local_tight(non_local) && non_local.is_some_and(|(budget, _)| budget >= 256 << 20);
+    let card_floor = card.as_ref().map_or(0, Figures::pressure_floor).max(u32::from(shared_tight) * CARD_OVER_MOST);
     let shortage = shortage(refused, delta.space, budget, next_budget);
     if let Some(level) = p.step(Sample { refused: shortage, card_floor }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
+        // Both DXGI segments, as the card reports them (larp #6911,
+        // adapted): the shared one is where refused copies fall back to.
+        let shared_mb = non_local.map(|(budget, used)| format!("{} of {} MB", used >> 20, budget >> 20));
         tracing::info!(
             level,
             pool_mb = used >> 20,
             budget_mb = budget >> 20,
+            shared_mb,
             refused,
             shortage,
             card_over = card_floor != 0,
@@ -1324,5 +1376,26 @@ mod tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+}
+
+/// The shared segment's tightness, adapted from larpcity/larp 34e3c363
+/// (#6911, GPL-3.0-or-later, same lineage; source of record:
+/// heicfast/larp-archive).
+#[cfg(test)]
+mod non_local_tight_tests {
+    use super::non_local_tight;
+
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn tight_starts_at_ninety_five_percent_of_the_shared_budget() {
+        assert!(!non_local_tight(None), "no segment reported is not tight");
+        assert!(!non_local_tight(Some((0, 0))), "no budget is not tight");
+        assert!(!non_local_tight(Some((16 * GIB, 0))));
+        assert!(!non_local_tight(Some((16 * GIB, 15 * GIB))), "94% is not tight");
+        assert!(non_local_tight(Some((20 * GIB, 19 * GIB))), "95% is tight");
+        assert!(non_local_tight(Some((20 * GIB, 20 * GIB))), "at the budget is tight");
+        assert!(non_local_tight(Some((20 * GIB, 22 * GIB))), "past the budget is tight");
     }
 }
