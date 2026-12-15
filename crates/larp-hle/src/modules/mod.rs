@@ -57,6 +57,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         placement::module(),
         waits::module(),
         xmem::module(),
+        xmem::release_module(),
         xsystem::module(),
     ]
 }
