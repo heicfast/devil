@@ -16331,7 +16331,17 @@ impl Host {
             // scene before `planes::record` and `overlay::record` composite the
             // HUD/UI unwarped on top.
             let sl_warped = crate::dlssfg::take_streamline_warped();
-            let direct_warped = if sl_warped.is_none() && crate::framewarp::active() {
+            // Where every picture shown is warped (`crate::framewarp::each`),
+            // this frame's interface is laid over each of its pictures at
+            // their presents: the picture presented here has none. And the
+            // warp of a frame presented the old way waits while a picture's
+            // warp may still run on the swap chain's queue: one feature, one
+            // queue at a time.
+            let interface_later = crate::framewarp::each::given();
+            let direct_warped = if sl_warped.is_none()
+                && crate::framewarp::active()
+                && !crate::framewarp::each::recent()
+            {
                 crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
                     let mut work = crate::framewarp::WarpWork::default();
                     let target = crate::framewarp::record_warp(
@@ -16363,7 +16373,7 @@ impl Host {
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
             }
-            if drawn {
+            if drawn && !interface_later {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 for plane in &over {
                     crate::planes::record(
@@ -16393,7 +16403,7 @@ impl Host {
             // The layer's panel over the frame, if one shows (expects and leaves `back` in COPY_DEST).
             // When the overlay is hidden, skip the redundant `state -> COPY_DEST` barrier and
             // transition directly `state -> PRESENT` below.
-            let overlay = if crate::overlay::shown() {
+            let overlay = if crate::overlay::shown() && !interface_later {
                 if state != D3D12_RESOURCE_STATE_COPY_DEST {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 }
@@ -16437,7 +16447,9 @@ impl Host {
                 let called = std::time::Instant::now();
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
+                crate::presenthook::proxy_begins(frame);
                 presented(p.swap_chain.Present(sync_interval, flags));
+                crate::presenthook::proxy_ended();
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
                 crate::hitch::since(crate::hitch::What::Present, called);
                 if flown != 0 {
@@ -16450,6 +16462,11 @@ impl Host {
             #[cfg(not(feature = "diagnostics"))]
             Some(false)
         }
+    }
+
+    /// The graphics queue: what the layer makes its swap chain on.
+    pub(crate) fn graphics_queue(&self) -> &ID3D12CommandQueue {
+        &self.queues[crate::queues::GRAPHICS]
     }
 
     /// Graphics queue timestamp frequency in Hz for GPU timing passes (`framewarp`).
@@ -16525,6 +16542,9 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
+            // The queue a swap chain is made on, whoever makes it
+            // (`crate::presenthook`, vodka #2978).
+            crate::presenthook::watch_factory(&factory);
             // The VRAM trace's swap-chain site (`crate::vramtrace`).
             let swap_chain = {
                 let _vt = crate::vramtrace::scope(crate::vramtrace::Site::SwapChain);
@@ -16533,6 +16553,9 @@ impl Host {
             }
             .cast::<IDXGISwapChain3>()?;
             crate::hdr::apply_swap_chain(&swap_chain, format);
+            // The presents under Streamline's proxy, where something is done
+            // to every picture shown (`crate::presenthook`, vodka #2978).
+            crate::presenthook::install(&swap_chain);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
             // its buffers are made again for the screen; ours follow the
