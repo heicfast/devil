@@ -2,6 +2,7 @@
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
   "Apply FSR preset": "FSR プリセットを適用",
+  "Car LS": "車両時の L スティック",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
   "Downloading and installing shader compiler…": "シェーダーコンパイラーをダウンロードしてインストールしています…",
@@ -880,6 +881,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "RTX 20/30 INT8 アクセラレーション",
   "RTX 20/30/40 DLSS FG Unlocker": "RTX 20/30/40 DLSS FG アンロッカー",
   "RTX Ray Reconstruction": "RTX レイ再構成",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 フレームワープ",
+  "Reduces camera input latency on RTX cards (optional).": "RTX カードでカメラの入力遅延を低減します（任意）。",
   "RTX Upscaling": "RTX アップスケーリング",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "ネイティブ 1:1 エイムが有効なときの、マウス 1 カウントあたりのラジアン (デフォルト 0.0015)。",
   "Ray Reconstruction": "レイ再構成",
@@ -911,7 +914,8 @@ export default {
   "Reflection quality": "反射の品質",
   "Reflex 2 Frame Warp": "Reflex 2 フレームワープ",
   "Frame Warp reach": "フレームワープの最大回転角",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "試験的な機能です。HUD を動かさずに、表示直前にカメラの視点を補正します。NVIDIA RTX GPU と nvngx_latewarp.dll が必要です。アップスケーラーを有効にしてください。フレーム生成をオフにするか、DLSS フレーム生成を使用してください。FSR と XeSS のフレーム生成には対応していません。初期設定はオフです。",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "試験的な機能です。HUD を動かさずに、表示直前にカメラの視点を補正します。NVIDIA RTX GPU と nvngx_latewarp.dll（システム → ランタイム取得からインストール）が必要です。アップスケーラーを有効にしてください。フレーム生成をオフにするか、DLSS フレーム生成を使用してください。FSR と XeSS のフレーム生成には対応していません。初期設定はオフです。",
+
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "フレームワープとフレーム生成を併用するには、DLSS フレーム生成を選択してください。",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "各フレームの回転角度を制限します。初期値の 1.9° は NGX のシングルパスギャザーカーネルに合わせた値です。これより大きい値にすると、画面の端に映像の乱れが生じることがあります。",
   "Refresh": "更新",

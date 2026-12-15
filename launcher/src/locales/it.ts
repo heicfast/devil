@@ -1,5 +1,6 @@
 export default {
   "Automatic controller layout": "Layout automatico del controller",
+  "Car LS": "Levetta sinistra in auto",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adatta i comandi da tastiera a piedi al layout del controller nel gioco. Disattiva per usare direttamente le tue assegnazioni.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Le assegnazioni dei tasti sono cambiate sul disco. La modifica non è stata salvata. Ricarica le assegnazioni e riprova.",
   "Aircraft Pitch Forward": "Picchiata",
@@ -8,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "Alza il muso. Rimuovi una delle due assegnazioni per tornare a controllare il beccheggio con avanti e indietro.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "Estende o ritrae il carrello durante il volo. Questo tasto ha la precedenza sul lancio rapido.",
   "Aircraft Landing Gear": "Carrello d’atterraggio",
-  "Horn": "Clacson",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "Dimensione dell’overlay prestazioni (F9). Più piccolo copre meno l’HUD.",
   "Sound the horn while driving.": "Suona il clacson alla guida.",
   "Crouch / Gear": "Accovacciati / Carrello",
@@ -685,6 +685,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "Accelerazione INT8 per RTX 20/30",
   "RTX 20/30/40 DLSS FG Unlocker": "DLSS FG Unlocker per RTX 20/30/40",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "Riduce la latenza di input della telecamera sulle schede RTX (facoltativo).",
   "RTX Upscaling": "Upscaling RTX",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "Radianti per unità di movimento del mouse con la mira nativa 1:1 attiva (valore predefinito 0,0015).",
   "Ray Reconstruction": "Ray Reconstruction",
@@ -709,15 +711,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Riduce il rumore nei riflessi e nell’illuminazione sulle schede RTX.",
   "Reduces the delay between input and what you see.": "Riduce il tempo tra un comando e la risposta sullo schermo.",
   "Reflection quality": "Qualità dei riflessi",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (sperimentale)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "Ampiezza di Frame Warp",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Funzione sperimentale. Regola la telecamera subito prima di mostrare l’immagine senza spostare l’HUD. Richiede una GPU NVIDIA RTX, nvngx_latewarp.dll e un sistema di upscaling attivo. Funziona senza generazione di fotogrammi o con quella di DLSS. Non supporta la generazione di fotogrammi di FSR o XeSS. Disattivata per impostazione predefinita.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Funzione sperimentale. Regola la telecamera subito prima di mostrare l’immagine senza spostare l’HUD. Richiede una GPU NVIDIA RTX, nvngx_latewarp.dll (installabile da Sistema → Runtime) e un sistema di upscaling attivo. Funziona senza generazione di fotogrammi o con quella di DLSS. Non supporta la generazione di fotogrammi di FSR o XeSS. Disattivata per impostazione predefinita.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Per usare Frame Warp con la generazione di fotogrammi, seleziona quella di DLSS.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Limita l’angolo di rotazione di ogni fotogramma. Il valore predefinito di 1,9° corrisponde al kernel di campionamento a passaggio singolo di NGX. Valori più alti possono causare artefatti ai bordi dello schermo.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Reload": "Ricarica",
   "Reload / Cancel / Melee": "Ricarica / Annulla / Corpo a corpo",
   "Reload INI": "Ricarica INI",

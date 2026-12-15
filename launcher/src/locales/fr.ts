@@ -10,7 +10,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "Relève le nez de l’appareil. Effacez l’une des deux affectations pour rétablir le tangage avec les touches avancer et reculer.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "Sort ou rentre le train d’atterrissage en vol. Cette touche a priorité sur le lancer rapide.",
   "Aircraft Landing Gear": "Train d’atterrissage aéronef",
-  "Horn": "Klaxon",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "Taille de l’affichage des performances (F9). Plus petit, il cache moins le HUD.",
   "Sound the horn while driving.": "Klaxonner au volant.",
   "Crouch / Gear": "S’accroupir / Train d’atterrissage",
@@ -837,6 +836,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "Accélération INT8 sur RTX 20/30",
   "RTX 20/30/40 DLSS FG Unlocker": "Déblocage de DLSS FG sur RTX 20/30/40",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "Réduit la latence d’entrée de la caméra sur les cartes RTX (facultatif).",
   "RTX Upscaling": "Mise à l’échelle RTX",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "Angle de rotation (en radians) par déplacement élémentaire de la souris lorsque la visée native 1:1 est activée (0,0015 par défaut).",
   "Ray Reconstruction": "Ray Reconstruction",
@@ -870,15 +871,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Réduit le bruit des reflets et de l’éclairage sur les cartes RTX.",
   "Reduces the delay between input and what you see.": "Réduit le délai entre vos actions et leur affichage à l’écran.",
   "Reflection quality": "Qualité des reflets",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (expérimental)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "Amplitude de Frame Warp",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Fonction expérimentale. Ajuste la caméra juste avant l’affichage sans déplacer le HUD. Nécessite une carte graphique NVIDIA RTX, nvngx_latewarp.dll et une mise à l’échelle active. Fonctionne sans génération d’images ou avec celle de DLSS. La génération d’images de FSR et de XeSS est incompatible. Désactivée par défaut.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Fonction expérimentale. Ajuste la caméra juste avant l’affichage sans déplacer le HUD. Nécessite une carte graphique NVIDIA RTX, nvngx_latewarp.dll (à installer via Système → Composants) et une mise à l’échelle active. Fonctionne sans génération d’images ou avec celle de DLSS. La génération d’images de FSR et de XeSS est incompatible. Désactivée par défaut.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Pour utiliser Frame Warp avec la génération d’images, sélectionnez celle de DLSS.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Limite l’angle de rotation de chaque image. La valeur par défaut de 1,9° correspond au noyau d’échantillonnage en une seule passe de NGX. Des valeurs plus élevées peuvent créer des artefacts sur les bords de l’écran.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Reload": "Recharger",
   "Reload / Cancel / Melee": "Recharger / Annuler / Mêlée",
   "Reload INI": "Recharger l’INI",

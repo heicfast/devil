@@ -9,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "Поднимает нос. Уберите одно из назначений, чтобы снова управлять тангажом клавишами движения вперёд и назад.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "Выпускает или убирает шасси во время полёта. Эта клавиша имеет приоритет над быстрым броском.",
   "Aircraft Landing Gear": "Шасси",
-  "Horn": "Сигнал",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "Размер панели производительности F9. Чем она меньше, тем меньше закрывает интерфейс.",
   "Sound the horn while driving.": "Подать звуковой сигнал за рулём.",
   "Crouch / Gear": "Присесть / Шасси",
@@ -831,6 +830,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "Ускорение INT8 для RTX 20/30",
   "RTX 20/30/40 DLSS FG Unlocker": "Разблокировка DLSS FG для RTX 20/30/40",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "Снижает задержку ввода камеры на видеокартах RTX (необязательно).",
   "RTX Upscaling": "Масштабирование RTX",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "Радианы на отсчёт мыши при прямом прицеливании 1:1 (по умолчанию 0,0015).",
   "Ray Reconstruction": "DLSS Ray Reconstruction",
@@ -864,15 +865,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Уменьшает шум в отражениях и освещении на видеокартах RTX.",
   "Reduces the delay between input and what you see.": "Сокращает задержку между нажатием и действием на экране.",
   "Reflection quality": "Качество отражений",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (экспериментально)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "Угол поворота Frame Warp",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Экспериментальная функция. Корректирует ракурс камеры перед выводом кадра на экран, не смещая интерфейс. Требуются видеокарта NVIDIA RTX, файл nvngx_latewarp.dll и включённое масштабирование. Работает без генерации кадров или с генерацией кадров DLSS. Генерация кадров FSR и XeSS не поддерживается. По умолчанию выключена.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Экспериментальная функция. Корректирует ракурс камеры перед выводом кадра на экран, не смещая интерфейс. Требуются видеокарта NVIDIA RTX, файл nvngx_latewarp.dll (устанавливается в разделе Система → Компоненты) и включённое масштабирование. Работает без генерации кадров или с генерацией кадров DLSS. Генерация кадров FSR и XeSS не поддерживается. По умолчанию выключена.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Чтобы использовать Frame Warp вместе с генерацией кадров, выберите генерацию кадров DLSS.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Ограничивает угол поворота каждого кадра. Значение по умолчанию (1,9°) соответствует однопроходному ядру выборки NGX. При более высоких значениях по краям экрана могут появиться артефакты.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "Обновить",
   "Release is missing SHA256SUMS.txt — cannot verify update integrity": "В релизе отсутствует SHA256SUMS.txt. Не удалось проверить целостность обновления",
   "Release is missing vodka-win64.zip": "В релизе отсутствует vodka-win64.zip",

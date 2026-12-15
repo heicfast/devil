@@ -1,5 +1,6 @@
 export default {
   "Automatic controller layout": "Automatyczny układ kontrolera",
+  "Car LS": "Lewy drążek w pojeździe",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",
   "Aircraft Pitch Forward": "Opuść dziób",
@@ -8,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "Unosi dziób. Usuń jedno z przypisań, aby znów sterować pochyleniem za pomocą klawiszy ruchu do przodu i do tyłu.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "Wysuwa lub chowa podwozie podczas pilotowania. Ten klawisz ma pierwszeństwo przed szybkim rzutem.",
   "Aircraft Landing Gear": "Podwozie w locie",
-  "Horn": "Klakson",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "Rozmiar nakładki wydajności (F9). Mniejsza zasłania mniej HUD-u.",
   "Sound the horn while driving.": "Użyj klaksonu podczas jazdy.",
   "Crouch / Gear": "Kucanie / Podwozie",
@@ -685,6 +685,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "Przyspieszenie INT8 dla RTX 20/30",
   "RTX 20/30/40 DLSS FG Unlocker": "DLSS FG Unlocker dla RTX 20/30/40",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "Zmniejsza opóźnienie reakcji kamery na kartach RTX (opcjonalnie).",
   "RTX Upscaling": "Skalowanie RTX",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "Liczba radianów na jednostkę ruchu myszy przy włączonym natywnym celowaniu 1:1 (domyślnie 0,0015).",
   "Ray Reconstruction": "Rekonstrukcja promieni",
@@ -709,15 +711,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Zmniejsza szum w odbiciach i oświetleniu na kartach RTX.",
   "Reduces the delay between input and what you see.": "Skraca czas od wykonania akcji do jej wyświetlenia na ekranie.",
   "Reflection quality": "Jakość odbić",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (eksperymentalne)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "Zakres obrotu Frame Warp",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Funkcja eksperymentalna. Koryguje widok kamery tuż przed wyświetleniem obrazu, nie przesuwając interfejsu HUD. Wymaga karty NVIDIA RTX, pliku nvngx_latewarp.dll i aktywnego skalowania obrazu. Działa bez generowania klatek lub z generowaniem klatek DLSS. Nie obsługuje generowania klatek FSR ani XeSS. Domyślnie wyłączona.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Funkcja eksperymentalna. Koryguje widok kamery tuż przed wyświetleniem obrazu, nie przesuwając interfejsu HUD. Wymaga karty NVIDIA RTX, pliku nvngx_latewarp.dll (zainstaluj w System → Biblioteki) i aktywnego skalowania obrazu. Działa bez generowania klatek lub z generowaniem klatek DLSS. Nie obsługuje generowania klatek FSR ani XeSS. Domyślnie wyłączona.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Aby korzystać z funkcji Frame Warp z generowaniem klatek, wybierz generowanie klatek DLSS.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Ogranicza kąt obrotu każdej klatki. Domyślna wartość 1,9° odpowiada jednoprzebiegowemu jądru próbkowania NGX. Wyższe wartości mogą powodować artefakty przy krawędziach ekranu.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Reload": "Wczytaj ponownie",
   "Reload / Cancel / Melee": "Przeładowanie / anulowanie / walka wręcz",
   "Reload INI": "Wczytaj ponownie INI",

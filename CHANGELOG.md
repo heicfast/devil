@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.5 - 1-click Reflex 2 Frame Warp runtime installer (Windows port merge of upstream v0.7.4/v0.7.5)
+
+**Upgrading from v0.7.3?** Keep your existing shader cache. v0.7.5 preserves **100% of existing CPU VSH5 shader translations and cached PSO blobs** with **zero full shader rebuild**.
+
+### 1-click Reflex 2 Frame Warp runtime (`nvngx_latewarp.dll`)
+- **Get Runtimes integration:** Add `NVIDIA Reflex 2 Frame Warp 310.7` (`dlss-latewarp`, ~0.9 MB, NVIDIA Authenticode-signed `nvngx_latewarp.dll` 310.7.0.0 hosted on `skuza-oss/vodka-runtimes` and verified strictly by SHA-256) to **System -> Get Runtimes** in the launcher and to `scripts/get-runtimes.ps1` (`-Components DLSSLATEWARP`).
+- **Clearer guidance across all 13 locales:** Update the in-game F9/F10 missing-DLL status text, `docs/frame-warp.md`, and all 13 launcher translations to point directly to **Get Runtimes**.
+- **Not carried from upstream:** the launcher runtime *recommendation* wiring (`frameWarp` selection feeding `runtimePlan`). This fork deliberately keeps `frame_warp` an unmanaged, hand-written `[picture]` experiment per the `settings.rs` contract, so the plan wiring would be dead code; the package still installs in one click under Get Runtimes.
+
+### Absorbed from upstream v0.7.4 (already on this fork since the v0.7.4 core absorption)
+- **Falling rain fix & opt-in Rain Fix (`LARP_RAIN_FIX`, F10/live):** scoped Enhanced Buffer Barriers replace legacy full-UAV barriers in the card-side padded SRV/CBV copies, and remapped wet-weather presets with a 16-slot `MappedCache` (zero steady-state `VirtualQuery` syscalls).
+- **8C/16T audio crackling & `prep_ms` priority inversion fix:** mixer timer opt-out preserved on throttling fallback, descriptor-spin yield.
+- **Reflex 2 Frame Warp upgrade:** adaptive controller & mouse-prediction calibrators, DLSS Frame Generation pairing, live F10 toggle and reach control (`1.0°–4.0°`, default `1.9°`).
+- **Seven Beer-by-Foxhound hardening and UX improvements**, including the MnK weightlifting trigger delay and Map/View binding fixes (vodka#1380).
+- **Zero-rebuild Wave 1+2 CPU, streaming, RT & UX core** (vodka `24c529a`), minus the Linux launcher-ux line.
+- Excluded per this fork's hard platform scope: AMD/Radeon (`Mirrored::Held`, AMD-adapter test, FSR dispatch), Intel-Arc/XeSS (`xefg`, `VKD3D_CONFIG`), and Linux launcher code.
+
 ## 0.7.3 - Zero-rebuild RTX 40 tile fix, all-RTX DLSS 5, streaming & CPU pacing (Windows port merge of upstream v0.7.3)
 
 **Upgrading from v0.7.2?** Keep your existing shader cache — v0.7.3 preserves all v0.7.2 CPU shader translations and cached pipelines with **zero full shader rebuild** (only the two guarded NVIDIA sun-tile compute pipelines compile once in milliseconds and stay cached).

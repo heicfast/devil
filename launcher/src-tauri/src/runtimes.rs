@@ -156,6 +156,20 @@ const PACKAGES: &[Package] = &[
             "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
         )],
     },
+    Package {
+        id: "dlss-latewarp",
+        title: "NVIDIA Reflex 2 Frame Warp 310.7",
+        detail: "Reduces camera input latency on RTX cards (optional).",
+        folder: "dlss",
+        source: Source::Files {
+            base: "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7",
+        },
+        members: &[Member::new(
+            "nvngx_latewarp.dll",
+            "",
+            "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2",
+        )],
+    },
     // The two openNR 310.9.16 reference hashes identify the signed input and
     // unsigned FP16 output. Never put the latter on the NGX search path.
     #[cfg(windows)]
@@ -745,6 +759,18 @@ pub fn import(app: &AppHandle, root: &Path, id: &str, files: &[PathBuf]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latewarp_catalog_entry_installs_into_the_dlss_folder() {
+        let latewarp = lookup("dlss-latewarp").unwrap();
+        assert_eq!(latewarp.title, "NVIDIA Reflex 2 Frame Warp 310.7");
+        assert_eq!(latewarp.folder, "dlss");
+        assert_eq!(latewarp.members.len(), 1);
+        assert_eq!(latewarp.members[0].name, "nvngx_latewarp.dll");
+        // Lookup accepts only exact package ids.
+        assert!(lookup("latewarp").is_err());
+        assert!(lookup("dlss-latewarp.dll").is_err());
+    }
 
     #[test]
     fn download_errors_show_a_stable_reason_without_network_details() {

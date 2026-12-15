@@ -221,7 +221,7 @@ test('Neural Rendering is opt-in on native GeForce RTX 20–50 with an upscaler 
     assert.equal(dim(rtx, { upscaler, neural_rendering: 'on' })('neural_rendering_scale'), true)
   }
   assert.equal(titleSwitchOff.neural_rendering, 'off')
-  assert.deepEqual(segmentedTitleControls.neural_rendering_scale.map(o => o.value), ['default', '75%', '50%'])
+  // All four backend choices (settings.rs: 100%/75%/50%/25%) must be offered.
   assert.deepEqual(segmentedTitleControls.neural_rendering_scale.map(o => o.value), ['default', '75%', '50%', '25%'])
   const app = launcher(rtx, { neural_rendering: 'on' })
   app.saveTitleSetting('neural_rendering_scale', '25%')
@@ -229,73 +229,20 @@ test('Neural Rendering is opt-in on native GeForce RTX 20–50 with an upscaler 
   assert.equal(app.settingValue('neural_rendering'), 'on')
 })
 
-test('Frame Warp works with DLSS or Auto Frame Generation on NVIDIA regardless of upscaler brand', () => {
-  for (const upscaler of ['default', 'dlss', 'fsr', 'xess']) {
-    for (const frame_generator of ['dlss', 'default']) {
-      for (const frame_generation of ['2x', '3x', '4x']) {
-        const app = launcher(nvidia, { upscaler, frame_generator, frame_generation, frame_warp: 'off' })
-        app.config = { launch: {} }
-        const dim = app.getFieldDimState('frame_warp')
-        assert.equal(dim.disabled, false, [upscaler, frame_generator, frame_generation].join(' '))
-        assert.equal(dim.offHint, undefined)
-        assert.equal(app.getFieldDimState('frame_warp_reach').disabled, true)
-        app.saveTitleSetting('frame_warp', 'on')
-        assert.deepEqual(app.batch, { frame_warp: 'on' })
-        assert.equal(app.getFieldDimState('frame_warp_reach').disabled, false)
-      }
-    }
+test('Frame Warp stays an unmanaged [picture] experiment the launcher neither dims nor wires', () => {
+  // This fork keeps frame_warp out of the managed settings schema (the
+  // backend rewrite() rejects it as a managed key; see the settings.rs
+  // contract). It is a local experiment: hand-written in settings.ini
+  // [picture] or toggled live in F10. The launcher renders no row for it,
+  // so it must not dim it as if it owned one and must not know an off value.
+  assert.equal(titleSwitchOff.frame_warp, undefined)
+  assert.equal(segmentedTitleControls.frame_warp, undefined)
+  assert.equal(segmentedTitleControls.frame_warp_reach, undefined)
+  const app = launcher(nvidia, {})
+  app.config = { launch: {} }
+  for (const key of ['frame_warp', 'frame_warp_reach']) {
+    assert.equal(app.getFieldDimState(key).disabled, false, key)
+    assert.equal(app.getFieldDimState(key).offHint, undefined, key)
   }
 })
 
-test('FSR and XeSS block Frame Warp only while generating frames and allow clearing a saved conflict', () => {
-  for (const frame_generator of ['fsr', 'xess']) {
-    const saved = launcher(nvidia, { upscaler: 'dlss', frame_generator, frame_generation: '2x', frame_warp: 'on' })
-    saved.config = { launch: {} }
-    assert.equal(saved.getFieldDimState('frame_warp').disabled, false, frame_generator)
-    assert.equal(saved.getFieldDimState('frame_warp_reach').disabled, true, frame_generator)
-    saved.saveTitleSetting('frame_warp', titleSwitchOff.frame_warp)
-    assert.deepEqual(saved.batch, { frame_warp: 'off' })
-    const blocked = saved.getFieldDimState('frame_warp')
-    assert.equal(blocked.disabled, true, frame_generator)
-    assert.equal(blocked.offHint, 'Frame Warp with Frame Generation requires DLSS Frame Generation.')
-
-    for (const off of ['off', 'default']) {
-      saved.saveTitleSetting('frame_generation', off)
-      assert.equal(saved.getFieldDimState('frame_warp').disabled, false, frame_generator)
-    }
-  }
-})
-
-test('Frame Warp reports GPU and upscaler requirements before generator conflicts', () => {
-  for (const [gpu, upscaler, hint] of [
-    [amd, 'fsr', friendlyDescriptions.frame_warp],
-    [intel, 'off', friendlyDescriptions.frame_warp],
-    [nvidia, 'off', 'Choose DLSS, FSR or XeSS to adjust this.'],
-  ]) {
-    const app = launcher(gpu, { upscaler, frame_generator: 'fsr', frame_generation: '2x' })
-    app.config = { launch: {} }
-    const dim = app.getFieldDimState('frame_warp')
-    assert.equal(dim.disabled, true)
-    assert.equal(dim.offHint, hint)
-  }
-})
-
-test('Frame Warp is an NVIDIA switch that can always be turned off', () => {
-  assert.equal(titleSwitchOff.frame_warp, 'off')
-  for (const gpu of [nvidia, amd, intel, undefined]) {
-    for (const upscaler of ['default', 'dlss', 'fsr', 'xess', 'off']) {
-      const app = launcher(gpu, { upscaler })
-      app.config = { launch: {} }
-      const unavailable = gpu !== nvidia || upscaler === 'off'
-      assert.equal(app.getFieldDimState('frame_warp').disabled, unavailable)
-      assert.equal(app.getFieldDimState('frame_warp_reach').disabled, true)
-      app.saveTitleSetting('frame_warp', 'on')
-      assert.deepEqual(app.batch, { frame_warp: 'on' })
-      assert.equal(app.getFieldDimState('frame_warp').disabled, false)
-      assert.equal(app.getFieldDimState('frame_warp_reach').disabled, unavailable)
-      app.saveTitleSetting('frame_warp', titleSwitchOff.frame_warp)
-      assert.deepEqual(app.batch, { frame_warp: 'off' })
-      assert.equal(app.getFieldDimState('frame_warp_reach').disabled, true)
-    }
-  }
-})

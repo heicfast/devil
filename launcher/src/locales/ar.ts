@@ -1,5 +1,6 @@
 export default {
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
+  "Car LS": "العصا اليسرى في السيارة",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",
   "Aircraft Pitch Forward": "خفض مقدمة الطائرة",
@@ -8,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "ارفع مقدمة الطائرة. ألغِ تعيين أحد اتجاهي الميل لإعادة التحكم في الميل إلى مفتاحي التقدم والتراجع.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "افتح عجلات الهبوط أو اطوِها أثناء القيادة. لهذا المفتاح الأولوية على الرمي السريع.",
   "Aircraft Landing Gear": "عجلات هبوط الطائرة",
-  "Horn": "البوق",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "حجم عرض مؤشرات الأداء (F9). الحجم الأصغر يغطي جزءًا أقل من واجهة اللعب.",
   "Sound the horn while driving.": "استخدم البوق أثناء القيادة.",
   "Crouch / Gear": "انحناء / عجلات الهبوط",
@@ -678,6 +678,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "تسريع INT8 لبطاقات RTX 20/30",
   "RTX 20/30/40 DLSS FG Unlocker": "أداة تفعيل DLSS FG لبطاقات RTX 20/30/40",
   "RTX Ray Reconstruction": "إعادة بناء الأشعة بتقنية RTX",
+  "RTX Reflex 2 Frame Warp": "تقنية RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "يقلّل تأخر استجابة الكاميرا على بطاقات RTX (اختياري).",
   "RTX Upscaling": "رفع الدقة بتقنية RTX",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "زاوية الدوران بالراديان لكل وحدة حركة للماوس عند تفعيل التصويب الأصلي بنسبة 1:1 (الافتراضي 0.0015).",
   "Ray Reconstruction": "إعادة بناء الأشعة",
@@ -703,15 +705,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "يقلل التشويش في الانعكاسات والإضاءة على بطاقات RTX.",
   "Reduces the delay between input and what you see.": "يقلّل التأخير بين إدخال الأمر وظهور نتيجته على الشاشة.",
   "Reflection quality": "جودة الانعكاسات",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (تجريبي)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "نطاق دوران Frame Warp",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "ميزة تجريبية تضبط زاوية الكاميرا قبل العرض مباشرةً من دون تحريك واجهة اللعب. تتطلب بطاقة NVIDIA RTX وملف nvngx_latewarp.dll وتفعيل رفع الدقة. تعمل من دون توليد الإطارات أو مع توليد الإطارات بتقنية DLSS. لا تدعم توليد الإطارات بتقنيتَي FSR وXeSS. معطّلة افتراضيًا.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "ميزة تجريبية تضبط زاوية الكاميرا قبل العرض مباشرةً من دون تحريك واجهة اللعب. تتطلب بطاقة NVIDIA RTX وملف nvngx_latewarp.dll (ثبّته من النظام ← مكونات التشغيل) وتفعيل رفع الدقة. تعمل من دون توليد الإطارات أو مع توليد الإطارات بتقنية DLSS. لا تدعم توليد الإطارات بتقنيتَي FSR وXeSS. معطّلة افتراضيًا.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "لاستخدام Frame Warp مع توليد الإطارات، اختر توليد الإطارات بتقنية DLSS.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "يحدّد أقصى زاوية يمكن أن يدير بها Frame Warp كل إطار. تتوافق القيمة الافتراضية 1.9° مع نواة التجميع أحادية التمريرة في NGX. قد تظهر عيوب بصرية عند حواف الشاشة مع القيم الأعلى.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "تحديث",
   "Reload": "إعادة التحميل",
   "Reload / Cancel / Melee": "إعادة تلقيم / إلغاء / قتال قريب",

@@ -9,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "抬高机头。清除任一俯仰方向的绑定，即可恢复用前进和后退键控制俯仰。",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "驾驶飞行器时收放起落架。此键优先于快速投掷。",
   "Aircraft Landing Gear": "飞行器起落架",
-  "Horn": "喇叭",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "F9 性能监控面板的大小。越小，遮挡的游戏界面越少。",
   "Sound the horn while driving.": "驾驶时按喇叭。",
   "Crouch / Gear": "蹲下 / 起落架",
@@ -798,6 +797,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "RTX 20/30 INT8 加速",
   "RTX 20/30/40 DLSS FG Unlocker": "RTX 20/30/40 DLSS FG 解锁器",
   "RTX Ray Reconstruction": "RTX 光线重建",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 帧扭曲",
+  "Reduces camera input latency on RTX cards (optional).": "降低 RTX 显卡上的镜头输入延迟（可选）。",
   "RTX Upscaling": "RTX 超分辨率",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "启用原生 1:1 瞄准后，鼠标每单位输入对应的弧度（默认 0.0015）。",
   "Ray Reconstruction": "光线重建",
@@ -831,15 +832,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "减少 RTX 显卡上的反射和光照噪点。",
   "Reduces the delay between input and what you see.": "缩短从操作到画面响应的时间。",
   "Reflection quality": "反射质量",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 帧变换（实验性）",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 帧变换",
   "Frame Warp reach": "帧变换最大旋转角度",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "实验性功能。在画面显示前的最后一刻调整相机视角，保持 HUD 位置不变。需要 NVIDIA RTX 显卡和 nvngx_latewarp.dll，并须启用超分辨率。可以关闭帧生成，也可以搭配 DLSS 帧生成使用。不支持 FSR 或 XeSS 帧生成。默认关闭。",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "实验性功能。在画面显示前的最后一刻调整相机视角，保持 HUD 位置不变。需要 NVIDIA RTX 显卡和 nvngx_latewarp.dll（可在“系统 → 运行库”中一键安装），并须启用超分辨率。可以关闭帧生成，也可以搭配 DLSS 帧生成使用。不支持 FSR 或 XeSS 帧生成。默认关闭。",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "如需同时使用帧变换和帧生成，请选择 DLSS 帧生成。",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "限制每帧画面的旋转角度。默认值 1.9° 与 NGX 单遍采样内核的范围一致。更高的值可能会导致屏幕边缘出现伪影。",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "刷新",
   "Reload": "重新加载",
   "Reload / Cancel / Melee": "装填 / 取消 / 近战",

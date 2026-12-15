@@ -1,5 +1,6 @@
 export default {
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
+  "Car LS": "Araçta sol çubuk",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",
   "Aircraft Pitch Forward": "Burnu aşağı indir",
@@ -8,7 +9,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "Burnu yukarı kaldırır. İleri ve geri tuşlarıyla tekrar yunuslama yapmak için atamalardan birini kaldırın.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "Pilot koltuğundayken iniş takımını açar veya kapatır. Bu tuş hızlı fırlatmaya göre önceliklidir.",
   "Aircraft Landing Gear": "Hava aracının iniş takımı",
-  "Horn": "Korna",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "Performans göstergesinin (F9) boyutu. Küçüldükçe HUD’un daha azını kapatır.",
   "Sound the horn while driving.": "Sürüş sırasında korna çal.",
   "Crouch / Gear": "Çömel / İniş takımı",
@@ -678,6 +678,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "RTX 20/30 INT8 hızlandırması",
   "RTX 20/30/40 DLSS FG Unlocker": "RTX 20/30/40 DLSS FG kilit açıcı",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "RTX ekran kartlarında kamera giriş gecikmesini azaltır (isteğe bağlı).",
   "RTX Upscaling": "RTX görüntü ölçekleme",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "Fareyle doğrudan 1:1 nişan açıkken farenin her hareket birimi için dönüş açısı (radyan, varsayılan: 0,0015).",
   "Ray Reconstruction": "Işın yeniden yapılandırma",
@@ -703,15 +705,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "RTX kartlarda yansıma ve aydınlatmadaki gürültüyü azaltır.",
   "Reduces the delay between input and what you see.": "Komutunuzla ekrandaki tepki arasındaki gecikmeyi azaltır.",
   "Reflection quality": "Yansıma kalitesi",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (deneysel)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Frame Warp reach": "Frame Warp dönüş sınırı",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Deneysel özellik. Görüntü ekrana gelmeden hemen önce HUD’ı hareket ettirmeden kamera açısını ayarlar. NVIDIA RTX ekran kartı, nvngx_latewarp.dll ve etkin bir çözünürlük yükseltici gerekir. Kare oluşturma kapalıyken veya DLSS Kare Oluşturma ile çalışır. FSR ve XeSS ile kare oluşturmayı desteklemez. Varsayılan olarak kapalıdır.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Deneysel özellik. Görüntü ekrana gelmeden hemen önce HUD’ı hareket ettirmeden kamera açısını ayarlar. NVIDIA RTX ekran kartı, nvngx_latewarp.dll (Sistem → Bileşenler bölümünden yükleyin) ve etkin bir çözünürlük yükseltici gerekir. Kare oluşturma kapalıyken veya DLSS Kare Oluşturma ile çalışır. FSR ve XeSS ile kare oluşturmayı desteklemez. Varsayılan olarak kapalıdır.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Frame Warp’ı kare oluşturma ile birlikte kullanmak için DLSS Kare Oluşturma’yı seçin.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Her karenin döndürülebileceği en yüksek açıyı belirler. Varsayılan 1,9° değeri, NGX’in tek geçişli örnek toplama çekirdeğine karşılık gelir. Daha yüksek değerler ekran kenarlarında görüntü bozulmalarına yol açabilir.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "Yenile",
   "Reload": "Yeniden yükle",
   "Reload / Cancel / Melee": "Şarjör değiştir / İptal / Yakın dövüş",

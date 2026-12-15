@@ -100,3 +100,43 @@ conditioned), vodka#2600/2608/2613 (v0.7.4/v0.7.5 infrastructure deps).
 All upstream sources GPL-3.0 (same family). Excluded: AMD hunks
 (Mirrored::Held, AMD-adapter test, FSR dispatch), Intel-Arc/XeSS
 (crate::xefg, VKD3D_CONFIG), launcher-ux/linux line (43 commits).
+
+## Session 8 — 2026-12-15: vodka 926b76c absorption + launcher repair
+
+| Fork commit | Source | Notes |
+|---|---|---|
+| (this session) | vodka 926b76c | 1-click Reflex 2 Frame Warp runtime installer (`dlss-latewarp` package, SHA-256-pinned, `skuza-oss/vodka-runtimes` host) + `DLSSLATEWARP` in get-runtimes.ps1 + F10/docs guidance strings + all 13 locale catalogs + v0.7.5 version/CHANGELOG bump |
+
+Adaptations vs upstream 926b76c:
+- Dropped: the launcher runtime *recommendation* wiring (`Selection.frameWarp`
+  + `runtimePlan` + `render.ts`). This fork keeps `frame_warp` an unmanaged
+  `[picture]` experiment (settings.rs contract), so the wiring would be dead
+  code; the package still installs 1-click under Get Runtimes.
+- Dropped: upstream's `tests_contract.rs` catalog test (from the launcher-ux
+  line); replaced with an inline `latewarp_catalog_entry_installs_into_the_dlss_folder`
+  test on this fork's inline tests module.
+- docs/CHANGELOG entries adapted to the fork's naming and 0.7.3→0.7.5 jump.
+
+Repairs of pre-existing launcher damage this session (all latent since the
+58888e2/e8e1a6c-era merges; the launcher test suite had never been run in the
+sandbox and was silently broken):
+- Literal 58888e2 cherry-pick conflict markers removed from 12 locale files.
+- `localization.test.mjs`: syntax error (missing `)`), dangling upstream
+  helpers (`launcherScript`, `statements`, `keyboardFixture`) replaced with
+  the fork's inline fixture pattern; the 'on-foot layout' test restored from
+  its pre-58848e4 shape; the upstream-shaped Frame Warp row test rewritten to
+  this fork's unmanaged frame_warp contract.
+- `setting-save.test.mjs`: contradictory neural_rendering_scale assertion
+  (3- vs 4-value) fixed by restoring the missing 25% segmented option
+  (backend settings.rs offers 100/75/50/25); four managed-UI Frame Warp tests
+  (upstream's launcher-ux behavior this fork deliberately does not carry)
+  replaced with an unmanaged-contract test.
+- `tests/settings-sections.test.mjs` deleted: it tests upstream's
+  `src/pages/settings/*` structure this fork does not carry (came in
+  wholesale with the Rain Fix cherry-pick 2cd58c0).
+- Duplicate `Horn` catalog key removed from 12 locales (kept the
+  #1380-era sorted entry; 鸣笛/鳴笛 in zh-CN/zh-TW).
+- Fork-specific `Car LS` pad label translated into all 13 catalogs.
+- `friendlyDescriptions.frame_warp` restored to the full upstream text
+  (FSR/XeSS sentence); the short variant mismatched the catalogs and the
+  engine's actual FSR/XeSS-FG warp-pause behavior (framewarp.rs).

@@ -22,6 +22,9 @@ registerHooks({
 const { backendText } = await import('../src/backend-text.ts')
 const { esc, renderChoices, renderSwitch } = await import('../src/ui.ts')
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
+// The fork's single main.ts, parsed once for the tests below that exercise
+// its exported-by-name functions through the VM.
+const mainFile = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
 const languages = LAUNCHER_LANGUAGES.map(([code]) => code).filter(code => !['en', 'auto'].includes(code))
 globalThis.document = { documentElement: {} }
 
@@ -151,47 +154,44 @@ test('Graphics groups the F9 size with its switch and translates both the label 
   }
 })
 
-test('Frame Warp and reach show localized requirements and preserve degree choices', async () => {
+test('Frame Warp and reach stay localized for the F10-facing strings and runtime catalog', async () => {
+  // This fork keeps frame_warp an unmanaged [picture] experiment (F10 /
+  // settings.ini, see the settings.rs contract), so there is no launcher
+  // title-setting row to render. What the launcher does owe the user:
+  // localized descriptions, tab ordering, and the latewarp runtime entry.
   const warp = { key: 'frame_warp', label: 'Reflex 2 Frame Warp' }
-  const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach', defaultDetail: '1.9', choices: ['1.0', '1.5', '1.9', '2.5', '3.0', '4.0'] }
+  const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach' }
   assert.equal(upscalingTabFields[upscalingTabFields.indexOf(warp.key) + 1], reach.key)
-  const names = ['renderTitleSettingRow', 'getFieldDimState', 'formatChoiceLabel']
-  const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
-  const values = { upscaler: 'fsr', frame_generation: '2x' }
-  const value = key => values[key] ?? 'default'
-  const state = {
-    config: { launch: {} }, isNvidiaGpu: () => true, settingValue: value, displayChoice: value,
-    isTitleModified: () => false, isBinarySwitchDef: () => false, percentageKeys: new Set(),
-    titleSwitchOff, segmentedTitleControls, friendlyDescriptions, TITLE_CASE: {}, icons: {},
-    t, esc, tx: (...args) => esc(t(...args)), renderSwitch,
-  }
-  runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
+  assert.equal(runtimeHighlights['dlss-latewarp'], 'RTX Reflex 2 Frame Warp')
   const hint = 'Frame Warp with Frame Generation requires DLSS Frame Generation.'
   for (const code of languages) {
     await setLanguage(code, null)
-    values.frame_generator = 'xess'
-    const blocked = state.renderTitleSettingRow(warp)
-    assert.match(blocked, /data-title-switch="frame_warp"[^>]* disabled>/, code)
-    assert.notEqual(t(hint), hint, code)
-    assert.ok(blocked.includes(esc(t(hint))) && t(hint).includes('DLSS'), code)
-
-    values.frame_generator = 'dlss'
-    const enabled = state.renderTitleSettingRow(warp)
-    assert.doesNotMatch(enabled, /data-title-switch="frame_warp"[^>]* disabled>/, code)
     const description = t(friendlyDescriptions.frame_warp)
     assert.notEqual(description, friendlyDescriptions.frame_warp, code)
-    assert.ok(enabled.includes(esc(description)), code)
-    for (const term of ['RTX', 'nvngx_latewarp.dll', 'DLSS', 'FSR', 'XeSS']) assert.ok(description.includes(term), code)
+    assert.ok(description.includes('nvngx_latewarp.dll'), code)
+    for (const term of ['RTX', 'DLSS', 'FSR', 'XeSS']) assert.ok(description.includes(term), code)
 
-    values.frame_warp = 'on'
-    const row = state.renderTitleSettingRow(reach)
-    assert.ok(row.includes(esc(t(reach.label))), code)
     const help = t(friendlyDescriptions.frame_warp_reach)
     assert.notEqual(help, friendlyDescriptions.frame_warp_reach, code)
-    assert.ok(row.includes(esc(help)) && help.includes('NGX') && /1[.,]9°/.test(help), code)
-    assert.ok(row.includes(esc(t('Auto ({0})', '1.9'))), code)
-    for (const choice of reach.choices) assert.ok(row.includes('<option value="' + choice + '">'), code)
-    delete values.frame_warp
+    assert.ok(help.includes('NGX') && /1[.,]9°/.test(help), code)
+
+    const catalog = (await import('../src/locales/' + code + '.ts')).default
+    for (const text of [
+      runtimeHighlights['dlss-latewarp'],
+      'Reduces camera input latency on RTX cards (optional).',
+      hint,
+      'Frame Warp reach',
+    ]) {
+      assert.ok(catalog[text]?.trim(), code + ' ' + text)
+    }
+    // Brand-like titles may stay in English; sentences must not.
+    for (const text of [
+      'Reduces camera input latency on RTX cards (optional).',
+      hint,
+      'Frame Warp reach',
+    ]) {
+      assert.notEqual(t(text), text, code + ' ' + text)
+    }
   }
 })
 
@@ -659,9 +659,11 @@ test('trigger hints keep the correct pressure shortcuts in every language', asyn
   }
 })
 
-test('on-foot layout is a single localized switch reflecting the saved preference', async () => {
-  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
-  const functions = main.statements.filter(node =>
+// The keyboard bindings fixture shared by the Map / View and on-foot layout
+// tests (upstream's launcher-ux line builds this from pages/settings helpers
+// this fork does not carry; here it is the single main.ts directly).
+function keyboardFixture() {
+  const functions = mainFile.statements.filter(node =>
     ts.isFunctionDeclaration(node) && ['renderBindingSwitch', 'renderKeybindsTab'].includes(node.name?.text))
   const state = {
     bindingsLoading: false, bindingsSource: undefined, bindingsState: { keys: {}, aimSensitivity: 0.0015, sensitivity: 0.135 },

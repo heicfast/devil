@@ -10,7 +10,6 @@ export default {
   "Raise the nose. Clear either pitch direction to restore forward/back for pitch.": "기수를 올립니다. 한쪽 피치 키를 해제하면 전진과 후진 키로 다시 피치를 조절합니다.",
   "Toggle landing gear while piloting. This key takes priority over Quick Throw.": "조종 중 랜딩 기어를 펴거나 접습니다. 이 키는 빠른 투척보다 우선합니다.",
   "Aircraft Landing Gear": "항공기 랜딩 기어",
-  "Horn": "경적",
   "Size of the F9 performance overlay. Smaller covers less of the HUD.": "F9 성능 오버레이의 크기입니다. 작을수록 HUD를 덜 가립니다.",
   "Sound the horn while driving.": "운전 중 경적을 울립니다.",
   "Crouch / Gear": "앉기 / 랜딩 기어",
@@ -809,6 +808,8 @@ export default {
   "RTX 20/30 INT8 Acceleration": "RTX 20/30 INT8 가속",
   "RTX 20/30/40 DLSS FG Unlocker": "RTX 20/30/40용 DLSS FG 잠금 해제 도구",
   "RTX Ray Reconstruction": "RTX Ray Reconstruction",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Reduces camera input latency on RTX cards (optional).": "RTX 그래픽 카드에서 카메라 입력 지연을 줄입니다(선택 사항).",
   "RTX Upscaling": "RTX 업스케일링",
   "Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).": "네이티브 1:1 조준 활성화 시 마우스 카운트당 회전 라디안 값입니다 (기본값 0.0015).",
   "Ray Reconstruction": "레이 리컨스트럭션",
@@ -842,15 +843,11 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "RTX 그래픽 카드에서 반사와 조명의 노이즈를 줄입니다.",
   "Reduces the delay between input and what you see.": "입력이 화면에 반영되기까지 걸리는 시간을 줄입니다.",
   "Reflection quality": "반사 품질",
-<<<<<<< HEAD
-  "Reflex 2 Frame Warp (Experimental)": "Reflex 2 프레임 워프 (실험적)",
-=======
   "Reflex 2 Frame Warp": "Reflex 2 프레임 워프",
   "Frame Warp reach": "프레임 워프 최대 회전각",
-  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "실험적 기능입니다. HUD는 고정한 채 화면에 표시하기 직전에 카메라 시점을 보정합니다. NVIDIA RTX GPU와 nvngx_latewarp.dll이 필요하며 업스케일링이 켜져 있어야 합니다. 프레임 생성을 끄거나 DLSS 프레임 생성을 사용하세요. FSR 및 XeSS 프레임 생성은 지원하지 않습니다. 기본값은 꺼짐입니다.",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "실험적 기능입니다. HUD는 고정한 채 화면에 표시하기 직전에 카메라 시점을 보정합니다. NVIDIA RTX GPU와 nvngx_latewarp.dll(시스템 → 런타임 받기에서 설치)이 필요하며 업스케일링이 켜져 있어야 합니다. 프레임 생성을 끄거나 DLSS 프레임 생성을 사용하세요. FSR 및 XeSS 프레임 생성은 지원하지 않습니다. 기본값은 꺼짐입니다.",
   "Frame Warp with Frame Generation requires DLSS Frame Generation.": "프레임 워프와 프레임 생성을 함께 사용하려면 DLSS 프레임 생성을 선택하세요.",
   "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "각 프레임의 최대 회전 각도를 설정합니다. 기본값인 1.9°는 NGX의 단일 패스 개더 커널에 맞춘 값입니다. 이보다 높이면 화면 가장자리에 왜곡이 생길 수 있습니다.",
->>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "새로고침",
   "Reload": "새로고침",
   "Reload / Cancel / Melee": "재장전 / 취소 / 근접 공격",
