@@ -1570,7 +1570,7 @@ impl HostHeap {
     /// not fed, or when the slot is not the one shaders know.
     pub(crate) fn heap_view(&self, address: u64, size: u32) -> Option<u32> {
         let at = self.heap_offset(address, size)?;
-        (at % 16 == 0).then_some((at / 16) as u32)
+        at.is_multiple_of(16).then_some((at / 16) as u32)
     }
 
     /// [`Self::heap_view`] of a buffer view's bytes on any 4 bytes: the bits
