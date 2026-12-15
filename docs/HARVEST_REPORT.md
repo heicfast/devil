@@ -214,3 +214,47 @@ Sandbox notes carried forward: llvm-mingw at /home/z/my-project/mingw/root
 needs `-posix` name symlinks for the current win-check.sh; target/ debug
 incremental (4.3G) is safe to delete when the disk fills; host-target
 workspace check is Linux-blocked at windows-future (known, CI covers it).
+
+
+## Session 13 (2026-12-15, later): the hitch kinds + the CI-red chain closed
+
+Two threads of work:
+
+1. The hitch kinds (`cffa34e`, later carried into main): the per-`What`
+   accounting from larp-amd's hitch.rs — pipeline waits, buffer-object
+   uploads, other-buffer copies, texture sends, card waits, submission
+   preparation, Present — noted where the slow thing happened, summed per
+   frame (counts, total, longest), emitted as `stood_for` beside the
+   stage attribution on the long-frame line. Validated: Windows-target
+   check + clippy clean; 4/4 hitch unit tests standalone on Linux.
+
+2. The CI-red chain (the parallel lanes were landing commits faster than
+   a Windows build completes, cancelling each run; the runs that did
+   complete exposed real breaks, each caught and closed):
+   - `8b8fc4c` — six test failures + a release-build E0308 (sysreport
+     signature) + a manifest-wording break; repaired by `5c40926`
+     (the parallel lane; the NR test batch's expectations, the
+     sysreport call, my wide-variant test's fixture path, the manifest
+     none/invalid distinction).
+   - `f85aff5` — one settings test red: the neural-rendering scale's
+     layer default had moved to the auto tier in the session-11 NR work
+     while the test still named the 100% default. Diagnosed here and in
+     the parallel lane simultaneously; the lane's `67f5928` landed first
+     (my identical fix was not needed).
+   - `2ae3d61` — a botched doc-rename rebase left unresolved merge
+     conflict markers inside settings.rs ON MAIN (the build failed on
+     'encountered diff marker'). Resolved: both conflict sides were the
+     same fix written twice; the union (auto-tier comments + the full
+     choices tuple the parse indices require) landed as `69a02f4` (the
+     parallel lane won the race with an identical resolution).
+
+   **Windows CI on `69a02f4`: release build success, tests + clippy
+   success, game-test harness success** — the whole chain closed green.
+
+Operational notes for the next session: the parallel lanes converge on
+the same fixes within minutes — before pushing a fix, `git fetch` and
+check whether the lane already landed it; a completed non-cancelled run
+is the only real CI verdict (ci-watch.sh in scripts/ polls for one); the
+llvm-mingw toolchain needs the `-posix` name symlinks for the current
+win-check.sh; and target/debug (4.3G incremental) is safe to delete when
+the disk fills.
