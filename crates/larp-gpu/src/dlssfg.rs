@@ -1444,8 +1444,10 @@ fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(S
 /// quarter of its own deadline.
 fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
     // The queue's last deadline (the kept picture's) is the anchor the shift
-    // may not move anything past: a shift that reaches it moves every
-    // deadline onto it (`saturating_duration_since` keeps the span positive).
+    // may not move the *earlier* pictures past: a shift that reaches it moves
+    // them onto it (03d50d5). The last one itself shifts whole (d3468f4):
+    // the batch's present is late by the shift, and the order before it
+    // stays. (`saturating_duration_since` keeps the span positive.)
     let anchor = waiting.back().map_or(start, |&(at, _)| at);
     if waiting.len() == 3 {
         let first = start + shift;
@@ -1455,8 +1457,12 @@ fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, sh
             *at = first + span * (i as u32 + 1) / 3;
         }
     } else {
-        for (at, _) in waiting {
+        let len = waiting.len();
+        for (at, _) in waiting.iter_mut().take(len.saturating_sub(1)) {
             *at = (*at + shift).min(anchor);
+        }
+        if let Some((at, _)) = waiting.back_mut() {
+            *at = *at + shift;
         }
     }
 }

@@ -3587,7 +3587,16 @@ fn bulk_thresholds_for(ram_gib: Option<u64>) -> BulkThresholds {
 
 fn bulk_thresholds() -> BulkThresholds {
     static T: OnceLock<BulkThresholds> = OnceLock::new();
-    *T.get_or_init(|| bulk_thresholds_for(total_ram_gib()))
+    *T.get_or_init(|| {
+        // A test binary does not stand for the host it runs on: its
+        // thresholds stay the defaults (`bulk_thresholds_for(None)`).
+        // The 16 GiB shape is covered through `effective_compile_slots_with`.
+        #[cfg(test)]
+        let ram = None;
+        #[cfg(not(test))]
+        let ram = total_ram_gib();
+        bulk_thresholds_for(ram)
+    })
 }
 
 impl BulkLimit {
