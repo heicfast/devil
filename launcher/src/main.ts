@@ -3687,7 +3687,8 @@ async function applySetupFix(id: string): Promise<boolean> {
     } else if (id === 'driver') {
       await invoke<void>('open_link', { name: 'nvidia-driver' })
     } else {
-      setupResults[id] = await invoke<string>('pc_fix', { config, id })
+      const action = setupChecks.find(c => c.id === id)?.action ?? id
+      setupResults[id] = await invoke<string>('pc_fix', { config, id: action })
     }
     return true
   } catch (error) {
@@ -3698,9 +3699,10 @@ async function applySetupFix(id: string): Promise<boolean> {
   }
 }
 
-// Opening links and removing files require an explicit click on their own row.
+// Opening links, removing files and optional changes the user decides on
+// (the Defender exclusion) require an explicit click on their own row.
 function isBulkSetupFix(check: SetupCheck): boolean {
-  return Boolean(check.fix) && !['gpu', 'driver', 'shaders'].includes(check.id)
+  return Boolean(check.fix) && !['gpu', 'driver', 'shaders', 'defender'].includes(check.id)
 }
 
 async function applyAllSetupFixes(): Promise<void> {
