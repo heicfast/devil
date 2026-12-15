@@ -352,18 +352,39 @@ fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()>
 
 fn scan(
     paths: &[PathBuf],
+    cache: Option<&std::path::Path>,
     submit: impl FnMut(Vec<u8>, blake3::Hash, &mut dyn FnMut()) -> Result<()>,
     report: impl FnMut(usize, usize),
 ) -> Result<(usize, Duration)> {
-    scan_with_interval(paths, SCAN_REPORT_INTERVAL, submit, report)
+    scan_with_interval(paths, cache, SCAN_REPORT_INTERVAL, submit, report)
 }
 
 fn scan_with_interval(
     paths: &[PathBuf],
+    cache: Option<&std::path::Path>,
     report_interval: Duration,
     mut submit: impl FnMut(Vec<u8>, blake3::Hash, &mut dyn FnMut()) -> Result<()>,
     mut report: impl FnMut(usize, usize),
 ) -> Result<(usize, Duration)> {
+    // A portable install can write translated DXBC back under the input
+    // tree. Prune its configured cache before descending into it (vodka
+    // #3028). Resolve once per root, then compare in the walk's original
+    // path spelling.
+    let cache = cache.and_then(|dir| dir.canonicalize().ok());
+    let paths = paths.iter().flat_map(|root| {
+        let skip = cache.as_ref().and_then(|cache| {
+            let relative = cache.strip_prefix(root.canonicalize().ok()?).ok()?;
+            Some(root.join(relative))
+        });
+        walkdir::WalkDir::new(root)
+            .into_iter()
+            .filter_entry(move |entry| {
+                // Always honor explicit input files and directories.
+                entry.depth() == 0
+                    || !entry.file_type().is_dir()
+                    || Some(entry.path()) != skip.as_deref()
+            })
+    });
     let mut hashing = Duration::ZERO;
     let mut seen = HashSet::new();
     let mut last = Instant::now();
@@ -530,6 +551,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         let mut reporter = ScanReporter::new(print_status);
         let counts = scan(
             &paths,
+            Some(&cache_dir),
             |bytes, hash, on_wait| {
                 let before = Instant::now();
                 queue.push(bytes, hash, || byte_budget(slots().0), on_wait)?;
@@ -967,6 +989,7 @@ mod tests {
             let mut ids = Vec::new();
             let result = scan(
                 std::slice::from_ref(&path),
+                None,
                 |bytes, _, _| {
                     ids.push(bytes[4]);
                     anyhow::bail!("queue closed")
