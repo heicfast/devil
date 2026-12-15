@@ -221,8 +221,9 @@ test('Neural Rendering is opt-in on native GeForce RTX 20–50 with an upscaler 
     assert.equal(dim(rtx, { upscaler, neural_rendering: 'on' })('neural_rendering_scale'), true)
   }
   assert.equal(titleSwitchOff.neural_rendering, 'off')
-  // All four backend choices (settings.rs: 100%/75%/50%/25%) must be offered.
-  assert.deepEqual(segmentedTitleControls.neural_rendering_scale.map(o => o.value), ['default', '75%', '50%', '25%'])
+  // All five backend choices (settings.rs: auto/100%/75%/50%/25%) must be offered.
+  assert.deepEqual(segmentedTitleControls.neural_rendering_scale.map(o => o.value), ['default', '100%', '75%', '50%', '25%'])
+  assert.deepEqual(segmentedTitleControls.neural_rendering_scale.map(o => o.label), ['Auto', '100%', '75%', '50%', '25%'])
   const app = launcher(rtx, { neural_rendering: 'on' })
   app.saveTitleSetting('neural_rendering_scale', '25%')
   assert.deepEqual(app.batch, { neural_rendering_scale: '25%' })

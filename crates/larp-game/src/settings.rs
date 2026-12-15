@@ -53,7 +53,7 @@ pub enum Target {
     /// (`larp_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
     /// The size its model works at, each side as a part of the picture's
-    /// (`larp_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
+    /// (`larp_gpu::dlss::nr::ask_scale`): auto, or 1, 0.75, 0.5 or 0.25.
     NeuralRenderingScale,
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
@@ -104,7 +104,7 @@ impl Target {
             Target::Sharpening => Some("0.2"),
             Target::RayReconstruction => Some("off"),
             Target::NeuralRendering => Some("off"),
-            Target::NeuralRenderingScale => Some("100%"),
+            Target::NeuralRenderingScale => Some("auto"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -542,9 +542,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "neural_rendering_scale",
         page: Page::Picture,
         label: "Neural Rendering resolution",
-        about: "Sets the model resolution. Lower settings reduce GPU work and fine detail. The display resolution stays the same.",
+        about: "auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower settings reduce GPU work.",
         target: Target::NeuralRenderingScale,
-        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
+        choices: &[c("auto", 0.0), c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
         when: When::Now,
         env: None,
     },
@@ -988,12 +988,15 @@ mod tests {
     }
 
     #[test]
-    fn neural_rendering_is_opt_in_and_defaults_to_full_resolution() {
+    fn neural_rendering_is_opt_in_and_its_scale_defaults_to_auto() {
         assert_eq!(Target::NeuralRendering.layer_default(), Some("off"));
         let def = SETTINGS.iter().find(|s| s.key == "neural_rendering_scale").unwrap();
         assert_eq!(def.target, Target::NeuralRenderingScale);
-        assert_eq!(def.target.layer_default(), Some("100%"));
-        assert_eq!(def.choices, &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]);
+        assert_eq!(def.target.layer_default(), Some("auto"));
+        assert_eq!(
+            def.choices,
+            &[c("auto", 0.0), c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]
+        );
     }
 
     #[test]

@@ -570,6 +570,7 @@ export default {
   "Lower this if you run out of video memory.": "显存不足时，请调低此项。",
   "Lower this to show fewer distant objects and improve FPS.": "调低此项可减少远处显示的物体，提高帧率。",
   "Lower values cost less FPS but keep less fine detail.": "数值越低，帧率开销越小，但保留的细节也越少。",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "自动：RTX 50 为 100%，RTX 20/30/40 为 50%。绝不超过帧自身的渲染分辨率。数值越低，保留的细节也越少。",
   "Lower values sharpen textures but may cause shimmer.": "数值越低，纹理越清晰，但可能出现闪烁。",
   "Lowering texture detail saves VRAM on 8 GB GPUs.": "降低纹理细节可为 8 GB 显卡节省显存。",
   "MB4": "鼠标键 4",

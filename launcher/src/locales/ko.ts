@@ -579,6 +579,7 @@ export default {
   "Lower this if you run out of video memory.": "비디오 메모리가 부족하면 이 값을 낮추세요.",
   "Lower this to show fewer distant objects and improve FPS.": "이 값을 낮추면 멀리 있는 물체가 적게 표시되어 FPS가 높아집니다.",
   "Lower values cost less FPS but keep less fine detail.": "값이 낮을수록 FPS 부담이 줄지만 세밀한 디테일도 줄어듭니다.",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "자동: RTX 50에서 100%, RTX 20/30/40에서 50%. 프레임의 실제 렌더링 해상도보다 높지 않습니다. 값이 낮을수록 세밀한 디테일도 줄어듭니다.",
   "Lower values sharpen textures but may cause shimmer.": "값을 낮추면 텍스처가 선명해지지만 반짝임이 생길 수 있습니다.",
   "Lowering texture detail saves VRAM on 8 GB GPUs.": "텍스처 품질을 낮추면 8 GB GPU에서 VRAM을 절약할 수 있습니다.",
   "MB4": "마우스4",

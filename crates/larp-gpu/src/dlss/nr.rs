@@ -30,7 +30,7 @@
 //!
 //! - a pass of ours makes the "proxy" the model is shown: the picture as
 //!   8-bit, display-encoded colour at the model's working size ([`scale`]:
-//!   100%, 75%, 50% or 25% of each side). An HDR10 picture is
+//!   auto, or 100%, 75%, 50% or 25% of each side). An HDR10 picture is
 //!   brought to linear light relative to the paper white and pressed into
 //!   the proxy's range by one hue-keeping scalar;
 //! - the model is evaluated on the proxy;
@@ -42,6 +42,15 @@
 //!   highlight was pressed into the proxy), the model's change is laid on
 //!   as a ratio of each channel's light, so the picture keeps its own
 //!   detail and highlights.
+//!
+//! The working size never goes finer than the frame's rendered scene
+//! ([`bounded_work`]): the depth guides say how fine the picture's own
+//! light is, and the model's change is laid back at the picture's own
+//! size anyway, so evaluating finer only costs GPU time (#2564: 1080p
+//! pictures from a 720p render took 174-688 ms of GPU a frame at 100%).
+//! The cap travels through the same 250 ms settle as a scale edit
+//! ([`Resolution`]), so a title whose render size moves frame to frame
+//! cannot remake the feature every frame.
 //!
 //! Not done: the model's interface and mask inputs (planes the title lays
 //! over its picture stay out of it; an interface drawn into the picture
@@ -91,11 +100,13 @@ const GIVE_UP_AFTER: u32 = 8;
 // Zero is off, one is waiting for the runtime check. Values above one
 // identify a specific activation, so a late probe cannot undo an F10 edit.
 const PENDING: u64 = 1;
-static ASKED_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static ASKED_SCALE: AtomicU32 = AtomicU32::new(0);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static NEEDS_CLEANUP: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 static ACTIVE_SCALE: AtomicU32 = AtomicU32::new(0);
+/// The active working size is bounded by the frame's render size.
+static ACTIVE_CAPPED: AtomicU32 = AtomicU32::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
@@ -129,18 +140,34 @@ pub(crate) fn epoch() -> u64 {
     }
 }
 
-/// The model's working scale, each side as a part of the picture's: one
-/// of the scales it is offered ([`SCALES`]), the nearest to what is asked.
+/// The model's working scale the settings ask for: one of the scales it
+/// is offered ([`SCALES`]), the nearest to what is asked, or `auto`
+/// ([`auto_scale`], the default) when nothing or `0` is.
 pub fn ask_scale(scale: Option<f64>) {
     let bits = scale
-        .filter(|v| v.is_finite())
-        .map_or(1.0, |v| nearest_scale(v as f32))
-        .to_bits();
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map_or(AUTO_BITS, |v| nearest_scale(v as f32).to_bits());
     ASKED_SCALE.store(bits, Relaxed);
 }
 
 /// Fractions of each output dimension, largest first to break ties.
 pub const SCALES: [f32; 4] = [1.0, 0.75, 0.5, 0.25];
+
+/// The `auto` ask: the bits of `0.0`, which no scale choice can produce
+/// (only `nearest_scale` bits are stored otherwise, all positive).
+const AUTO_BITS: u32 = 0;
+
+fn auto_asked() -> bool {
+    ASKED_SCALE.load(Relaxed) == AUTO_BITS
+}
+
+/// What `auto` resolves to: the whole picture on the signed NGX core
+/// (RTX 50, fast enough there), half on the openNR compat route the
+/// RTX 20/30/40 direct ABI uses, where the model at the whole size was
+/// measured at 174-688 ms of GPU a frame on an RTX 4060 Laptop (#2564).
+fn auto_scale() -> f32 {
+    if runtime::compat_route() { 0.5 } else { 1.0 }
+}
 
 fn nearest_scale(v: f32) -> f32 {
     let mut best = SCALES[0];
@@ -152,37 +179,51 @@ fn nearest_scale(v: f32) -> f32 {
     best
 }
 
+/// The working scale in force: the ask, `auto` resolved by the
+/// selected runtime route.
 pub fn scale() -> f32 {
-    f32::from_bits(ASKED_SCALE.load(Relaxed))
+    let asked = f32::from_bits(ASKED_SCALE.load(Relaxed));
+    if asked > 0.0 { asked } else { auto_scale() }
 }
 
-/// Keep using the current feature while a sequence of scale edits settles.
+/// Keep using the current feature while a sequence of scale edits settles,
+/// and while the frame's own render size moves: the working size asked for
+/// only becomes the one evaluated at once it has been asked for a settle
+/// ([`DEBOUNCE`]) in a row.
 struct Resolution {
-    applied: f32,
-    pending: Option<(f32, Instant)>,
+    /// The working size the feature and its textures were made for.
+    applied: Option<[u32; 2]>,
+    pending: Option<([u32; 2], Instant)>,
 }
 
 impl Resolution {
-    fn new(applied: f32) -> Self {
+    fn new() -> Self {
         Self {
-            applied,
+            applied: None,
             pending: None,
         }
     }
 
-    fn update(&mut self, requested: f32, now: Instant) -> f32 {
+    /// The working size in force; the first ask applies without a settle
+    /// (there is nothing to keep using yet).
+    fn update(&mut self, requested: [u32; 2], now: Instant) -> [u32; 2] {
         const DEBOUNCE: Duration = Duration::from_millis(250);
+        if self.applied.is_none() {
+            self.applied = Some(requested);
+            self.pending = None;
+            return requested;
+        }
         match self.pending {
-            _ if requested == self.applied => self.pending = None,
+            _ if Some(requested) == self.applied => self.pending = None,
             Some((value, since)) if value == requested => {
                 if now.duration_since(since) >= DEBOUNCE {
-                    self.applied = value;
+                    self.applied = Some(requested);
                     self.pending = None;
                 }
             }
             _ => self.pending = Some((requested, now)),
         }
-        self.applied
+        self.applied.unwrap_or(requested)
     }
 }
 
@@ -194,6 +235,24 @@ fn work_size(size: [u32; 2], scale: f32) -> [u32; 2] {
     }
     let side = |v: u32| (((v as f32 * scale).round() as u32) & !1).clamp(64.min(v), v);
     [side(size[0]), side(size[1])]
+}
+
+/// The working size a frame asks for, bounded by the size it rendered:
+/// the guides say how fine the picture's own light is, and the model's
+/// change is laid back at the picture's own size, so nothing finer than
+/// the render can reach the output. A side of zero says the frame did not
+/// say, and the model's 64-pixel minimum is kept.
+fn bounded_work(work: [u32; 2], render: [u32; 2]) -> [u32; 2] {
+    let side = |w: u32, r: u32| if r == 0 || r >= w { w } else { ((w.min(r)) & !1).max(64.min(w)) };
+    [side(work[0], render[0]), side(work[1], render[1])]
+}
+
+/// The working size as a part of the picture's pixels, for the F10 row.
+fn work_ratio(work: [u32; 2], size: [u32; 2]) -> f32 {
+    let part = u64::from(work[0]) * u64::from(work[1]);
+    let whole = u64::from(size[0]) * u64::from(size[1]);
+    if whole == 0 { return 1.0; }
+    (part as f32 / whole as f32).clamp(0.25, 1.0)
 }
 
 /// Model defaults shared by creation and evaluation.
@@ -261,9 +320,16 @@ pub fn status() -> String {
     if applied == 0.0 {
         return "Waiting for depth and motion vectors from DLSS, FSR or XeSS.".into();
     }
-    let mut text = format!("Active at {}.", scale_name(applied));
+    let mut text = format!("Active at {}", scale_name(applied));
+    if auto_asked() {
+        text.push_str(", auto");
+    }
+    if ACTIVE_CAPPED.load(Relaxed) != 0 {
+        text.push_str(", render-bounded");
+    }
+    text.push('.');
     let requested = scale();
-    if requested != applied {
+    if requested != applied && ACTIVE_CAPPED.load(Relaxed) == 0 {
         text.push_str(&format!(" Pending {}.", scale_name(requested)));
     }
     text
@@ -761,7 +827,7 @@ impl State {
             retiring: Vec::new(),
             last_serial: 0,
             epoch: epoch(),
-            resolution: Resolution::new(scale()),
+            resolution: Resolution::new(),
             timer: timing::Timer::new(host),
             gap: true,
             failures: 0,
@@ -1080,12 +1146,9 @@ pub(crate) fn present(
     let start = Instant::now();
     evaluate(host, shown, size, format, &mut guard, &mut enhanced);
     NEEDS_CLEANUP.store(true, Relaxed);
-    let applied = if enhanced.is_some() {
-        guard.as_ref().map_or(0, |s| s.resolution.applied.to_bits())
-    } else {
-        0
-    };
-    ACTIVE_SCALE.store(applied, Relaxed);
+    if enhanced.is_none() {
+        ACTIVE_SCALE.store(0, Relaxed);
+    }
     if !asked() {
         enhanced = None;
         ACTIVE_SCALE.store(0, Relaxed);
@@ -1137,7 +1200,6 @@ fn evaluate(
         s.epoch = current;
         s.gap = true;
     }
-    let applied = s.resolution.update(scale(), Instant::now());
     let aside = |s: &mut State, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
         s.gap = true;
@@ -1176,7 +1238,15 @@ fn evaluate(
         }
     }
     let tuning = Tuning::DEFAULT;
-    let work = work_size(size, applied);
+    // The working size: the scale in force, bounded by the frame's own
+    // render size, settled like a scale edit so a moving render cannot
+    // remake the feature every frame.
+    let scale_in_force = scale();
+    let unbounded = work_size(size, scale_in_force);
+    let requested = bounded_work(unbounded, inputs.render);
+    let work = s.resolution.update(requested, Instant::now());
+    ACTIVE_SCALE.store(work_ratio(work, size).to_bits(), Relaxed);
+    ACTIVE_CAPPED.store(u32::from(requested != unbounded), Relaxed);
     let made = Made {
         size,
         work,
@@ -1597,17 +1667,52 @@ mod tests {
     }
 
     #[test]
+    fn the_working_size_never_goes_finer_than_the_frame_rendered() {
+        // #2564: a 1080p picture from a 720p render; the model was made at
+        // the whole picture and cost 174-688 ms of GPU a frame.
+        assert_eq!(bounded_work([1920, 1080], [1280, 720]), [1280, 720]);
+        // A frame that did not say (its guides' region is zero).
+        assert_eq!(bounded_work([2560, 1440], [0, 0]), [2560, 1440]);
+        // A finer render than the working size changes nothing.
+        assert_eq!(bounded_work([1280, 720], [2560, 1440]), [1280, 720]);
+        // Odd sides stay even.
+        assert_eq!(bounded_work([1000, 1000], [501, 501]), [500, 500]);
+        // The model's 64-pixel minimum is kept even under a smaller render.
+        assert_eq!(bounded_work([256, 256], [50, 50]), [64, 64]);
+        // A user's own smaller scale is never raised by finer guides.
+        assert_eq!(bounded_work([480, 270], [1280, 720]), [480, 270]);
+    }
+
+    #[test]
+    fn the_reported_ratio_never_overstates_the_working_size() {
+        assert_eq!(work_ratio([1280, 720], [1920, 1080]), 1280.0 * 720.0 / (1920.0 * 1080.0));
+        assert_eq!(work_ratio([1920, 1080], [1920, 1080]), 1.0);
+        assert_eq!(work_ratio([960, 540], [3840, 2160]), 0.0625);
+        assert_eq!(work_ratio([480, 270], [3840, 2160]), 0.25, "the scale ladder's floor");
+        assert_eq!(work_ratio([64, 64], [0, 0]), 1.0, "no picture says no ratio");
+    }
+
+    #[test]
     fn scale_edits_coalesce_and_cancel() {
         let t = Instant::now();
-        let mut r = Resolution::new(1.0);
-        let mut set = |ms, v| r.update(v, t + Duration::from_millis(ms));
-        assert_eq!(set(0, 0.75), 1.0);
-        assert_eq!(set(100, 0.5), 1.0);
-        assert_eq!(set(349, 0.5), 1.0);
-        assert_eq!(set(350, 0.5), 0.5);
-        assert_eq!(set(400, 1.0), 0.5);
-        assert_eq!(set(500, 0.5), 0.5);
-        assert_eq!(set(800, 1.0), 0.5);
+        let mut r = Resolution::new();
+        // The first ask applies without a settle.
+        assert_eq!(r.update([1920, 1080], t), [1920, 1080]);
+        assert_eq!(r.update([1440, 810], t), [1920, 1080]);
+        assert_eq!(r.update([960, 540], t + Duration::from_millis(100)), [1920, 1080]);
+        assert_eq!(r.update([960, 540], t + Duration::from_millis(349)), [1920, 1080]);
+        assert_eq!(r.update([960, 540], t + Duration::from_millis(350)), [960, 540]);
+        // An ask that goes back cancels the settle.
+        assert_eq!(r.update([1920, 1080], t + Duration::from_millis(400)), [960, 540]);
+        assert_eq!(r.update([960, 540], t + Duration::from_millis(500)), [960, 540]);
+        // A moving render size (a dynamic-resolution title) never settles
+        // into a remake.
+        assert_eq!(r.update([1440, 810], t + Duration::from_millis(600)), [960, 540]);
+        assert_eq!(r.update([1180, 664], t + Duration::from_millis(700)), [960, 540]);
+        assert_eq!(r.update([960, 540], t + Duration::from_millis(800)), [960, 540]);
+        // One that stays does.
+        assert_eq!(r.update([720, 404], t + Duration::from_millis(1000)), [960, 540]);
+        assert_eq!(r.update([720, 404], t + Duration::from_millis(1250)), [720, 404]);
     }
 
     #[test]
@@ -1627,6 +1732,48 @@ mod tests {
         assert_eq!(scale_name(0.75), "75% resolution");
         assert_eq!(scale_name(0.5), "50% resolution");
         assert_eq!(scale_name(0.25), "25% resolution");
+    }
+
+    #[test]
+    fn auto_and_zero_and_absent_asks_resolve_by_runtime_route() {
+        let was = ASKED_SCALE.load(Relaxed);
+        // Nothing asked, an explicit 0, a negative and a NaN all mean auto.
+        ASKED_SCALE.store(AUTO_BITS, Relaxed);
+        assert!(auto_asked());
+        assert_eq!(scale(), 1.0, "the signed NGX core before any runtime is selected");
+        ask_scale(None);
+        assert!(auto_asked());
+        ask_scale(Some(0.0));
+        assert!(auto_asked());
+        ask_scale(Some(-1.0));
+        assert!(auto_asked());
+        ask_scale(Some(f64::NAN));
+        assert!(auto_asked());
+        // A chosen scale is kept as itself.
+        ask_scale(Some(0.75));
+        assert!(!auto_asked());
+        assert_eq!(scale(), 0.75);
+        ask_scale(Some(0.3));
+        assert_eq!(scale(), 0.25, "the nearest scale the model offers");
+        ASKED_SCALE.store(was, Relaxed);
+    }
+
+    #[test]
+    fn the_f10_row_stays_within_its_columns_whatever_is_active() {
+        let applied = ACTIVE_SCALE.swap(0.667_f32.to_bits(), Relaxed);
+        let capped = ACTIVE_CAPPED.swap(1, Relaxed);
+        let asked = ASKED_SCALE.swap(AUTO_BITS, Relaxed);
+        let said = status();
+        assert_eq!(said, "Active at 67% resolution, auto, render-bounded.");
+        assert!(said.chars().count() <= 74);
+        ASKED_SCALE.store(1.0_f32.to_bits(), Relaxed);
+        ACTIVE_CAPPED.store(0, Relaxed);
+        let said = status();
+        assert_eq!(said, "Active at 67% resolution. Pending 100%.", "unsettled without a bound");
+        assert!(said.chars().count() <= 74);
+        ACTIVE_SCALE.store(applied, Relaxed);
+        ACTIVE_CAPPED.store(capped, Relaxed);
+        ASKED_SCALE.store(asked, Relaxed);
     }
 
     #[test]

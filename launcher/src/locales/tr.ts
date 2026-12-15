@@ -502,6 +502,7 @@ export default {
   "Lower this if you run out of video memory.": "Ekran kartı belleğiniz yetmiyorsa bu değeri düşürün.",
   "Lower this to show fewer distant objects and improve FPS.": "Uzaktaki nesnelerin sayısını azaltıp FPS'yi artırmak için bu değeri düşürün.",
   "Lower values cost less FPS but keep less fine detail.": "Düşük değerler FPS'yi daha az düşürür ancak daha az ince ayrıntı korur.",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "Otomatik: RTX 50'de %100, RTX 20/30/40'ta %50. Karelerin gerçek çözünürlüğünden daha ince olmaz. Düşük değerler daha az ince ayrıntı korur.",
   "Lower values sharpen textures but may cause shimmer.": "Düşük değerler dokuları keskinleştirir ancak parıldamaya yol açabilir.",
   "MB4": "MB4",
   "MB5": "MB5",

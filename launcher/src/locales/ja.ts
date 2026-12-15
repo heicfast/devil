@@ -758,6 +758,7 @@ export default {
   "Native mods": "ネイティブ MOD",
   "Neural Rendering (DLSS 5)": "ニューラルレンダリング (DLSS 5)",
   "Neural Rendering resolution": "ニューラルレンダリングの解像度",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "自動：RTX 50 では 100%、RTX 20/30/40 では 50%。フレーム自体のレンダリング解像度を超えることはありません。低い値ほど細かいディテールが減ります。",
   "Newly translated": "今回変換",
   "No": "いいえ",
   "No GPU reported": "GPU が報告されていません",

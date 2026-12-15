@@ -617,6 +617,7 @@ export default {
   "Lower this if you run out of video memory.": "Réduisez cette valeur si vous manquez de mémoire vidéo.",
   "Lower this to show fewer distant objects and improve FPS.": "Réduisez cette valeur pour afficher moins d’objets au loin et gagner des FPS.",
   "Lower values cost less FPS but keep less fine detail.": "Des valeurs plus basses coûtent moins de FPS, mais conservent moins de détails fins.",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "Auto : 100 % sur RTX 50, 50 % sur RTX 20/30/40. Jamais plus fin que le rendu propre de l'image. Des valeurs plus basses conservent moins de détails fins.",
   "Lower values sharpen textures but may cause shimmer.": "Les valeurs basses rendent les textures plus nettes, mais peuvent provoquer du scintillement.",
   "Lowering texture detail saves VRAM on 8 GB GPUs.": "Réduire le détail des textures économise de la VRAM sur les GPU de 8 Go.",
   "MB4": "MB4",

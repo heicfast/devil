@@ -1534,7 +1534,8 @@ mod tests {
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 0.75);
         change(&mut s, on, Some(1));
-        change(&mut s, scale, Some(2));
+        // Choices are [auto, 100%, 75%, 50%, 25%]: index 3 is 50%.
+        change(&mut s, scale, Some(3));
         assert!(nr::asked());
         assert_eq!(nr::scale(), 0.5);
         assert!(nr::status().chars().count() <= usize::from(COLUMNS - 2));
@@ -1543,6 +1544,14 @@ mod tests {
         let reread = options(&s.path, &file::File::parse(&saved));
         assert_eq!(reread[on].written(), Some(1.0));
         assert_eq!(reread[scale].written(), Some(0.5));
+        // The auto tier round-trips as its own choice, and resolves by
+        // the runtime route (the signed core while no route is selected).
+        change(&mut s, scale, Some(0));
+        assert_eq!(nr::scale(), 1.0);
+        let saved = std::fs::read_to_string(&s.path).unwrap();
+        assert!(saved.contains("auto"), "the choice is written by its name");
+        let reread = options(&s.path, &file::File::parse(&saved));
+        assert_eq!(reread[scale].written(), Some(0.0));
         change(&mut s, on, None);
         change(&mut s, scale, None);
         assert!(!nr::asked());

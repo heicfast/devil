@@ -309,6 +309,16 @@ enum Route {
     OpenNrDirect,
 }
 
+/// True when the selected route is the openNR compat runtime (the
+/// RTX 20/30/40 direct ABI): the signed NGX core is the false case.
+/// Set once by [`discover`] before any feature is made; read by the
+/// working-scale `auto` ([`crate::dlss::nr::auto_scale`]).
+static COMPAT_ROUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn compat_route() -> bool {
+    COMPAT_ROUTE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn select(
     card: Card,
     signed: bool,
@@ -441,6 +451,7 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
         Route::OpenNrDirect => Some(compatibility(program)?),
     };
     tracing::info!(?route, ?driver, "DLSS neural rendering: selected runtime");
+    COMPAT_ROUTE.store(matches!(route, Route::OpenNrDirect), std::sync::atomic::Ordering::Relaxed);
     Ok(Selection {
         _signed: copies,
         compat,

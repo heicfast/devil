@@ -502,6 +502,7 @@ export default {
   "Lower this if you run out of video memory.": "اخفض هذه القيمة إذا نفدت ذاكرة الفيديو.",
   "Lower this to show fewer distant objects and improve FPS.": "اخفض هذه القيمة لعرض عدد أقل من الأجسام البعيدة ورفع معدل الإطارات.",
   "Lower values cost less FPS but keep less fine detail.": "القيم الأقل تكلّف إطارات أقل، لكنها تحتفظ بتفاصيل دقيقة أقل.",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "تلقائي: 100% على RTX 50، و50% على RTX 20/30/40. لا يتجاوز دقة الإطار الفعلية أبدًا. القيم الأقل تحتفظ بتفاصيل دقيقة أقل.",
   "Lower values sharpen textures but may cause shimmer.": "تُظهر القيم المنخفضة الخامات بوضوح أكبر، لكنها قد تسبب وميضًا.",
   "MB4": "MB4",
   "MB5": "MB5",

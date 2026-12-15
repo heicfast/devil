@@ -597,6 +597,7 @@ export default {
   "Lower this if you run out of video memory.": "Уменьшите значение, если не хватает видеопамяти.",
   "Lower this to show fewer distant objects and improve FPS.": "Уменьшите значение, чтобы показывать меньше дальних объектов и повысить FPS.",
   "Lower values cost less FPS but keep less fine detail.": "Меньшие значения меньше снижают FPS, но сохраняют меньше мелких деталей.",
+  "Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame's own render. Lower keeps less fine detail.": "Авто: 100 % на RTX 50, 50 % на RTX 20/30/40. Никогда тоньше собственного разрешения кадра. Меньшие значения сохраняют меньше мелких деталей.",
   "Lower values sharpen textures but may cause shimmer.": "При низких значениях текстуры чётче, но могут мерцать.",
   "Lowering texture detail saves VRAM on 8 GB GPUs.": "Снижение детализации текстур экономит видеопамять на картах с 8 ГБ.",
   "MB4": "Мышь 4",
