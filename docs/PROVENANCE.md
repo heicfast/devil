@@ -446,3 +446,45 @@ needed (this title's interface is separate present planes).
 Cold-skip, foldsends (coalesce), tdr, and hudless were audited first and
 found already covered by this fork (shadow's cold_skip module,
 LARP_COALESCE_SENDS, sysreport's TDR lines, Streamline's HUDLess path).
+
+## Session 14 — 2026-12-16: optimization lane (cross-family harvest: the four new references)
+
+Mandate unchanged (optimization / memory / FPS / NVIDIA / stability only;
+PRs and issues are the parallel lanes'). The four user-named references
+were cloned blobless and audited item by item against this tree:
+`ByBogdy/victory-bogdy` (106 commits), `VGLALALA/vodka-rdna` (229),
+`Praisser/DarlingLucia` (139), `VictoryX-dev/Revive` (100), plus
+`iceboerg00/larp-amd` (296, re-clone). The `larpcity/larp` repository
+itself is gone (GitHub 404, no forks listed); its content lives on
+through the family forks above, which port it with citations.
+
+| Fork commit | What | Source / basis |
+|---|---|---|
+| 9339154 | **Even frame starts** (`frame.rs`): `LARP_EVEN_PACING=1` — a frame begins one interval after the last one began, or at once when late, never sooner to catch up; the grid's short catch-up frames after a stall (presents 14 ms apart after 45 ms ones at a 33 ms cap) are the judder frame generation shows. Opt-in; `paced_wait`/`even_deadline` unit-tested | iceboerg00/larp-amd `frame.rs` (GPL-3.0-or-later, same family), first VGLALALA/vodka-rdna#7 by lalatarkas, citing LarpCity d61fde2856d0 / Zelbrad VIda-LARP 6426a77. The PR's FSR-2x GPU-anchor half is not carried (our FG paces through Streamline) |
+| 03d50d5 | **DirectStorage worker cpu cap + staging knobs**: decode workers cap at 8 on 12+ logical threads (half on 8-11, floor 4) — the 12/16/24 RAM tiers contended during area loads; `LARP_DSTORAGE_STAGING_MB` (16..1024) sets an explicit staging budget; spare upload arenas retained 60 s (was 5) with `LARP_STAGING_IDLE_MS` (1 s..10 min) | VGLALALA/vodka-rdna#80 ff63505 by @ddxsuperman (LarpCity lineage), adapted to our RAM tiers and streaming_workers split; EcoQoS/relay-priority pieces dropped (AMD power modes) |
+| 11c330d | **Cache soft size caps**: `LARP_SHADER_CACHE_MAX_GB` (4) / `LARP_PIPELINE_CACHE_MAX_GB` (8) bound the two caches by oldest-mtime eviction to three quarters, never touching an entry newer than 10 minutes, after the age pass; `LARP_CACHE_PRUNE=0` stops every removal. 18/18 in larp-pipeline on Linux | Praisser/DarlingLucia `cacheprune.rs` (GPL-3.0-or-later), onto our `age.rs` shard walk and handle-checked removal; their stale-driver folder sweep does not apply (our age pass already owns that class) |
+| 9339154-lineage → `1238601` | **Task-graph join wake** (`LARP_JOIN_WAKE`, opt-in off/report/1/all): at `TaskGraph_WaitAndReset`, the title's own `Job_PoolWakeWorkers` is asked for workers sleeping behind queued work — the scene-transition hitch class. Keyed through our hooks table for build b99f876b (the same build the table already pins), with the pool maker's, queue test's and wake loop's entries verified before anything is placed; `current_thread_id()` added to larp-loader | VGLALALA/vodka-rdna `joinwake.rs`, first by MrEikka/jaxe & VictoryX-dev/Revive#106 (GPL-3.0-or-later); re-keyed to `larp_game::hooks` + `callhook::hook_entry` |
+| 03d50d5 | **MVFG pace repair** (`anchor_deadlines`): the 2x/3x branch clamps a shifted deadline to the kept picture's — the queue's anchor — as the be49165 test specifies ('a shift that reaches the last deadline moves every deadline to it'); the Windows run on 8677659 caught the branch adding the shift without the bound | CI repair of the parallel lane's MVFG port; their test taken as the spec |
+| ba12e1c | **Window-cull write ordering**: a global UAV barrier after `CS_DistanceWindowEmissivesCulling` (a1f6cdf8874960a9) dispatches — direct and indirect — orders its writes before the shaders and indirect arguments that read them; night building windows flickered on and off, whole buildings at once. On by default, `LARP_WINDOW_CULL_ORDER=0` removes it; named, counted at its own diagnostics site | iceboerg00/larp-amd b6f8949, carrying larpcity/larp#5243 by TheDragonClaw-dev (issue 3622); flag renamed from LARP_EXP_WINDOW_CULL_ORDER to our naming; both our dispatch paths wired |
+| 7707ffb | **`LARP_DEFER_UPSCALER_RESET`**: upscaler and upscaler-scale changes that the title takes at a frame reset can be deferred to the next start, keeping a session's upscaler stable through changes a mid-session reset would interrupt. Off by default; four live×defer combinations tested | VGLALALA/vodka-rdna settings.rs (LarpCity lineage), adapted to our `Opt::when` and DLSS-only wording |
+
+Verified already-absorbed this session (no action): audio decoder on
+worker threads (our Slot/worker apu.rs + dsp.rs convolutions), texevent
+per-texture sharding, staging RAM floor (a parallel lane's 96 MiB form),
+ownedslab off-lock drop, slab/heapfeed/pager/clzero/detile ports of
+vodka-rdna#79/#80-era LarpCity waves, alias-pool overlap limits,
+R11G11B10 scene-colour protection, whole-level mip retention, hudless,
+warm-manifest identity, stream budget (our `--stream-budget` CLI),
+NVIDIA shadow-OD variant selection (our per-driver allowlist supersedes
+their blanket skip), ByteViews/MRU caches. Excluded by mandate, with the
+reason: every `amd_switch` workaround (BVH_FENCES device fences,
+HEAP_FIRST_LANE, PLAIN_INTS, COHERENT_VIEWS — amdxc64/WGP specifics),
+DCC/HTILE layout preservation, FSR paths and MVFG's vendor-neutral
+generator as the default (DLSS FG owns our path; the parallel lane's
+be49165 landed MVFG as the choice after it), DarlingLucia's dynamic-VRAM
+texture-detail governor and LOD/ambient knobs (quality-compromising),
+victory-bogdy's `bogdy-performance` DRS controller (render-scale trimming),
+their WAVE10-12 experiment scaffolds (measurement-only, no behavior worth
+carrying without their hardware), Revive's Wine/NVIDIA view-age gating
+(Linux), their MSI/installer repairs (different launcher stack: ours is
+Tauri/WebView2).
