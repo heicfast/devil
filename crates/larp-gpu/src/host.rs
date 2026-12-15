@@ -218,6 +218,17 @@ thread_local! {
 /// device creation, before any worker starts).
 static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// PCI vendor id of Intel adapters (Alchemist, Battlemage, integrated).
+pub(crate) const INTEL_VENDOR: u32 = 0x8086;
+
+static HOST_INTEL_VENDOR: AtomicBool = AtomicBool::new(false);
+
+/// Whether the selected host adapter's PCI vendor is Intel (`0x8086`),
+/// under Windows and under Wine/Proton alike (vodka #2872, larp #1156).
+pub(crate) fn is_intel_vendor() -> bool {
+    HOST_INTEL_VENDOR.load(Ordering::Relaxed)
+}
+
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
@@ -2246,6 +2257,11 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // For the preload workers' placement (crate::affinity): whether the
         // host device is a discrete NVIDIA card.
         HOST_NVIDIA.store(nvidia, Ordering::Relaxed);
+        // Vodka #2872 (larp #1156): whether the host adapter's PCI vendor is
+        // Intel, for the auto-exposure UAV wait (crate::barriers). The fork
+        // hosts NVIDIA cards; the flag keeps the neutral barrier's gating
+        // honest if the layer ever runs on one.
+        HOST_INTEL_VENDOR.store(desc.VendorId == INTEL_VENDOR, Ordering::Relaxed);
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
         let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, name, || {
