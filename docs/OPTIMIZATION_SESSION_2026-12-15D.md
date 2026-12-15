@@ -1,102 +1,144 @@
-# Optimization Session D — 2026-12-15 (catalog Cow borrow; mip-bias re-appliance)
+# Optimization Session Report — 2026-12-15 (Session 11, NVIDIA graphics lane)
 
-Base `8b8fc4c` (rebased twice mid-session over the parallel lanes' commits
-to `8494a96`). Two commits:
+*(This record was first written as OPTIMIZATION_SESSION_2026-12-15C.md; a
+parallel lane's session-12 report took the same C filename, so the record
+now lives here as ...15D.md. The ...15C file on main is that lane's.)*
 
-## 1. `237dc52` — the catalog work's conclusion (RAM)
+**Fork:** heicfast/devil · **Landed:** `6aadd80` + `5047374` (rebased on `3b4e058`, pushed to main)
+**Mandate:** optimization / memory / FPS / advanced NVIDIA graphics only — PR and
+issue work belonged to the parallel agents (sessions 6–10).
 
-The parallel lane landed the catalog mapping (fee1813) but the replay
-still **copied every container to private heap** (`StoredShader::Bytes`,
-`into_owned`): the streamed reader's copies were gone, the containers'
-were not — and `shed_dxil` only frees translations, so the replayed
-containers stayed the largest never-freed private block of a warm run.
+## What this session did
 
-Now the two catalogs are process-lifetime statics and a replayed
-container reaches the shared shader table as a `Cow` borrow of the
-mapping: **page-cache-backed, shared with the file system, evictable
-under memory pressure** instead of private commit. The title's own bytes
-still take a private copy (identical behavior). The listing and the
-drawn-shaders preparation now read **one** mapping of the pipelines file
-instead of each opening it.
+Read the FPS/perf issue queue **with the attached logs** (context only, no issue
+fixing), root-caused the DLSS 5 Neural Rendering collapse, and landed the fix as
+two validated commits. A short environment repair and a duplicate-CI-fix were
+also handled (details below).
 
-Also in the commit: `LARP_CATALOG_MMAP` is runtime-only in the manifest
-identity (toggling it previously invalidated every warm manifest — a gap
-in the landed work, with test coverage in both knob tests); `placed_textures`
-in the card-memory summary (the one "only grows" leak figure the fork was
-missing, vodka-rdna's design); `xmem`'s two silent allocation-failure paths
-now warn.
+### The evidence trail (vodka#2564, log attached to the issue)
 
-## 2. `abb68f6` — `LARP_MIP_BIAS=auto` finally applies (vodka#256)
+- RTX 4060 Laptop (openNR compat route, RTX 20/30/40 direct ABI), DLSS Quality:
+  the title renders **1280x720** and displays **1920x1080**.
+- The feature was made at `model=1920x1080` — the whole **display** size, the
+  pre-v0.7.4 default — and after the first evaluated frame: 513–1297 ms frames
+  of which **174–688 ms was GPU time**, base FPS 0.8–1.9. The 13.7 s first-frame
+  gap is model load + feature creation.
+- The module's own design lays the model's change back **at the picture's own
+  size, as a ratio of each channel's light** — so evaluating finer than the
+  frame's render cannot add anything to the output. It only costs GPU time:
+  2.25x the pixels in that session (3.56x at DLSS Performance on a 1080p display).
 
-Root cause, mechanical and confirmed by the reporter's own log: the
-offset `auto` names is read **when the sampler's host slot is made**, and
-the title makes its samplers **before the first dispatch of the upscaler
-that would tell the ratio** — so every sampler kept offset `0.0` for the
-whole run (the `+0.000` in #256's log; `LARP_MIP_BIAS=auto` changing
-nothing at DLSS Quality and below). The same mechanism is the distant-blur
-half of #2682 and #2677.
+### 1. `bounded_work` — the render-bounded working size (6aadd80)
 
-Fix: `descriptor::record` remembers every sampler slot's handle while an
-`auto` mode is set (bounded, the bound said once); when `set_scale` names
-an offset different from the one those slots were made with — the
-upscaler's first dispatch, and each change of its render scale — each slot
-**still holding one of the title's samplers** is made again through
-`descriptor::remake` (the record is re-read, so a freed or reused slot is
-left alone). One INFO line reports the count, offset and time. The
-README's troubleshooting table now documents the switch with the fix.
+The model's working size is capped per side by the frame's rendered size (the
+depth guides' region), keeping even sides and the 64-pixel minimum. Zero/absent
+guide regions leave the size alone. The cap flows through the `Resolution`
+settle machinery, **generalized from a f32 scale to the [u32;2] working size**,
+so a dynamic-resolution title whose render moves frame to frame can never
+remake the feature every frame: only a request that holds for the 250 ms settle
+lands, and `made_for` remakes the feature once when it does.
 
-## The pop-in cluster (#1869, #2762, #2677's streaming half) — diagnosed, not fixed
+Native-resolution users (render == display) see no change; a user's explicit
+lower scale is never raised by finer guides; the VRAM lower-bound check
+(`fits_budget`) only gets easier.
 
-The #1869 reporter's evidence (98 minutes, 172 summaries: `no_room=0
-moved=0 refused=0 level=0`, card 12 of 13.3 GB; copies ~0.3 ms per hitch
-report; LARP fills the same textures with *less* VRAM) rules out capacity
-and upload throughput. What remains:
+### 2. The `auto` scale tier (6aadd80)
 
-1. **Request-chain latency**: read → detile → completion copy → the slot
-   remake at the *next drain* — worth a source-level diff against
-   larpcity/larp's mips chain (the sibling demonstrably fills by arrival).
-2. **The kept-mips retention collapse** the reporter measured
-   (`keptMipsMb 1024`: kept_mb ~1014 → **0-18**, no_room 604, moved 9960):
-   wholesale collapse, not LRU trimming — the pressure thinning
-   interacting with retention. Needs a live title to validate any policy
-   change.
-3. `LARP_ADAPTIVE_MIP_LIMITS=1` (in-tree, off by default) is the
-   experiment the reporter did not try; their p99 of 62.5 ms is plenty of
-   slow frames for the title's native per-frame allowance to starve
-   streaming with.
+`neural_rendering_scale` gains `auto` as the first choice and the new default:
 
-These are next-session candidates with a plan, not blind patches.
+- **auto** = 100% on the signed NGX core (RTX 50, fast enough there) and **50%
+  on the openNR compat route** (RTX 20/30/40), resolved from a route memo set at
+  runtime discovery — the route where the model at the whole size was measured
+  at 174–688 ms a frame.
+- Explicit choices (100%/75%/50%/25%) behave exactly as before.
+- The F10 row reports the effective ratio with `render-bounded` when the cap
+  holds, `auto` when the tier resolves, and `Pending` while a settle is in
+  flight — all within the 74-column row.
+- The launcher's segmented control follows (the `default` row becomes **Auto**
+  with a separate explicit 100%), all **13 locale catalogs** carry the new
+  tooltip, and `setting-save`/`localization` tests cover the round trip.
 
-## The flicker cluster (#2643, #2429, #2122, #2396, #1809) — triaged
+This is a *visible* default change (documented in the setting's about text, the
+F10 row and the commit message), not a hidden clamp — the alternative on that
+route was a sub-2 FPS feature.
 
-- **#2643** (v0.7.5, FG 2x + Frame Warp + HDR + RR): one-frame tile garbage
-  in the cutscene letterbox and intermittently missing cloud tiles. A
-  one-frame stale/garbage flash under Frame Warp points at the warp's
-  sample of a buffer being concurrently rewritten — but the obvious
-  suspect (`LARP_FG_WIRES`, from the fence-named PR #1250) is a false
-  trail: that switch is about wire-mesh *pixels* (two depths per pixel
-  through an in-world fence), not GPU sync. Needs a hardware repro of the
-  warp's texture lifetimes.
-- **#2429** (tree LOD transition: the tree disappears then the detailed
-  version pops; semi-transparent at the boundary; only Tree Quality
-  Ultra/High; re-setting the option in-game loads correctly): an
-  LOD-transition residency gap in the same family as the pop-in cluster —
-  the far LOD is released before the near one is resident. The "second
-  load works" detail says the data path is fine and the transition's
-  ordering is not.
-- **#2122** (blocky shadow flicker since 0.7.2): shadow-map tile behavior;
-  the 0.7.2-era shadow changes (sun-shadow tile packing, pass
-  restructure) are the diff window to audit.
-- All three need a live title or a scoped source diff; none is fixable
-  blind. #1601 (RT local shadows above "low") and #2448/#2471/#2586 are
-  the same family with different triggers.
+### 3. The regression armor (5047374)
+
+Per the test-everything brief, parameterized coverage for everything above:
+7 output sizes × 4 scales × 6 render shapes for the bound (shrink-only, even
+sides, spec-formula per side, honest reported ratio, memory check never
+harder); the 1/64-grid ladder sweep of every ask; the settle state-machine
+walk (stable bursts, oscillations, spikes); the F10 row across every
+applied × capped × ask combination; both sides of the route memo (a
+`cfg(test)` hook); the view-ring ring math; fresh-dispatch parameterization;
+and a `SETTINGS_LOCK` so the statics the tests flip serialize with the
+existing default test.
+
+## Also this session (pre-batch)
+
+- **Sandbox rebuilt after another recycle**: rustup 1.98.1 + windows-gnu
+  target; Debian mingw-w64 debs extracted user-space; plain-named binutils
+  shims (the extracted cross-gcc can't find the PE assembler without them);
+  official Linux `dxc` wired via `DXC` so the workspace's shader build scripts
+  now compile on this host too. All persisted under `/home/z/my-project/`
+  (mingw/, dxc/) for future sessions.
+- **The 3 CI regressions on `f89132c` were root-caused here** (framewarp's
+  74-column row vs the v0.7.5 MissingDll hint; `exclusive_after_event`
+  consuming the pending event on the query; the stale `texture_threads(16)`
+  expectation vs 3ab56a9's ≤16T guardrail) — a parallel agent landed the same
+  three fixes while this session was preparing its own; the duplicate was
+  dropped rather than fought over.
+
+## Left to its owners (with reasons)
+
+- **#2883/#2761/#2603 streaming-pressure stickiness**: the pressure state
+  machine is vodka#2669's subject (PR lane); Copies-pool retention is
+  vodka#2817's.
+- **#2486 prep_ms hitches**: Demand-mode priority inheritance landed in
+  v0.7.4/5; further tuning needs live hardware, not this sandbox.
+- **The mover churn cliff (#2532)**: the compaction mover already carries
+  per-look caps and calm slices; more needs measured profiles.
+- The xenia/xemu clones were audited for ports: their texture-cache models
+  (Xenos-era 32-slot binding) don't transfer to this format's address-sharded
+  late-read design; nothing safe to take this session.
 
 ## Validation
 
-Windows-target `cargo check --tests` and clippy on larp-gpu + larp-hle:
-zero errors, zero new warnings (the 37 baseline warnings are all in files
-this lane never touched). Workspace check runs to the known `apps/larp`
-dxc step (sandbox-only gap; real Windows CI builds it). The larp-gpu unit
-tests (catalog, mip-bias, created) execute on Windows CI. Local shell was
-rebuilt from scratch this session (rustup 1.98.1 + mingw-w64 extracted
-without root).
+- Windows-target `cargo check --tests`: larp-gpu, larp-hle, larp-game, the
+  whole workspace — green (mingw).
+- The CI clippy gate (`--workspace --lib -- -D warnings`): green.
+- Host tests: larp-game **71/71**, larp-formats **99/99**, larp-core **33/33**.
+- Launcher `node --test`: **87/87** (setting-save includes the auto round-trip
+  and the new choice indices; localization covers the new tooltip in all
+  catalogs).
+- Windows CI on `5047374` (real MSVC + the first Windows run of the NR unit
+  tests) is the final gate — status recorded in the session summary.
+
+
+## The Windows CI round (post-landing)
+
+The first full Windows run on the batch (`8b8fc4c`) surfaced six failures
+that every earlier push had cancelled away. Four were this session's own
+test expectations (a `fresh_dispatch` case inverted, a missing word in a
+row string, an area- where a per-side ratio belongs, a ring-arithmetic
+off-by-sixteen) and two plus the release build were the parallel lanes'
+(a manifest's "none" lost under the mmap catalog's empty-file contract,
+a wide-variant test writing the wrong file name, an `Option<&Path>` call
+site). All fixed in `5c40926` (mine) and the parallel lanes' own commits —
+identical fixes that landed at the same time were dropped, twice, rather
+than fought over. One more straggler — larp-hle's own copy of the
+NR-default test — was caught by the `f85aff55` run and fixed by the
+parallel lane as `67f5928`. The per-side `work_ratio` fix also corrects
+the F10 row for non-uniform bounded sizes and removes a spurious
+"Pending 50%" the area ratio would have shown.
+
+## Next-session candidates (this lane)
+
+- `fits_budget`'s lower bound could ask the driver for NGX's own budget needs
+  at feature creation instead of the pixel formula.
+- NR's `Tuning::DEFAULT` (preset/style/intensity) is exposed in creation only —
+  a settings surface exists upstream (vodka) worth watching.
+- The 330 ms loading-screen presents in #2564's pre-NR phase are frame-cap
+  pacing (verified benign) — but the unaccounted ~300–600 ms/frame during the
+  NR collapse deserves a `timing.rs`-driven answer once the cap lands (measure
+  the model's GPU ms per frame at each tier on real hardware).
