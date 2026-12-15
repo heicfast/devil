@@ -10113,7 +10113,14 @@ impl State {
                 let view = self.single(heap_key, host)?;
                 // SAFETY: a live buffer.
                 let width = unsafe { buffer.GetDesc() }.Width;
-                host.raw_at(view, buffer, 0, width);
+                // A refused view gives the slot back and fails the placement:
+                // the list's tables are not read through it. (larp #6858,
+                // adapted from larpcity/larp 93e415ba, GPL-3.0-or-later,
+                // same lineage.)
+                if host.raw_at(view, buffer, 0, width).is_none() {
+                    self.singles = SingleSlots { heap: heap_key, remaining: view..view + 1 };
+                    return None;
+                }
                 self.list_views.insert((heap_key, chunk), view);
                 self.last_list_view = (heap_key, chunk, view);
                 Some(())

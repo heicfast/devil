@@ -1624,7 +1624,12 @@ impl HostHeap {
         let (buffer, from, len) = crate::heapfeed::card_buffer()?;
         *tried = true;
         let len = len.min(larp_shader::emit::CONSTANTS_REACH);
-        self.raw_at(self.dynamic_base, &buffer, 0, len);
+        if self.raw_at(self.dynamic_base, &buffer, 0, len).is_none() {
+            // Pairs with the Acquire load of start above. No range was
+            // published. (larp #6858, adapted.)
+            range[0].store(u64::MAX, Release);
+            return None;
+        }
         tracing::debug!(
             "heap view: a raw view of {from:#x}+{len:#x} of the title's graphics heap fed in the card's memory at \
              view heap slot {}; tables' constants there are read through it by offset",
@@ -1999,7 +2004,9 @@ impl HostHeap {
             self.publish_slot(index);
             self.set_slot_shape(index, shape);
         } else if was_buffer {
-            null_buffer_view(self.write_cpu(index));
+            if let Some(host) = host() {
+                null_buffer_view(&host.device, self.write_cpu(index));
+            }
             self.publish_slot(index);
             self.set_slot_shape(index, 11);
         } else {
@@ -2183,8 +2190,11 @@ impl HostHeap {
     /// of `buffer` from byte `offset` (a multiple of 16): a root SRV with a
     /// size, whose reads past it return zeros instead of reaching whatever
     /// the host placed after the buffer.
-    pub(crate) fn raw_at(&self, index: u32, buffer: &ID3D12Resource, offset: u64, len: u64) {
-        let Some(host) = host() else { return };
+    pub(crate) fn raw_at(&self, index: u32, buffer: &ID3D12Resource, offset: u64, len: u64) -> Option<()> {
+        let Some(host) = host() else {
+            self.keep(index, None);
+            return None;
+        };
         let elements = (len / 4).clamp(1, u64::from(u32::MAX)) as u32;
         let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_R32_TYPELESS,
@@ -2199,17 +2209,31 @@ impl HostHeap {
                 },
             },
         };
-        crate::byteviews::srv(&host.device, buffer, &desc, 4, self.write_cpu(index));
+        // Only a successful view may be named by a list or by the heap's
+        // range: a refused one reads zeros through the null view written
+        // into the slot. (larp #6858, adapted from larpcity/larp 93e415ba,
+        // GPL-3.0-or-later, same lineage.)
+        let Some(buffer) = crate::byteviews::srv(&host.device, buffer, &desc, 4, self.write_cpu(index)) else {
+            REFUSED_VIEWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.publish_slot(index);
+            self.set_shift(index, 0);
+            self.set_slot_shape(index, 11);
+            self.keep(index, None);
+            return None;
+        };
         self.publish_slot(index);
         self.set_shift(index, 0);
         self.set_slot_shape(index, 11);
         self.keep_shown(index, buffer);
+        Some(())
     }
 
     /// Makes slot `index` (a dynamic one) a raw buffer view that reads
     /// zeros.
     pub(crate) fn null_raw_at(&self, index: u32) {
-        null_buffer_view(self.write_cpu(index));
+        if let Some(host) = host() {
+            null_buffer_view(&host.device, self.write_cpu(index));
+        }
         self.publish_slot(index);
         self.set_shift(index, 0);
         self.set_slot_shape(index, 11);
@@ -4005,7 +4029,17 @@ fn buffer_srv_on(
         () if stride > 0 => u64::from(stride),
         () => crate::resource::element(desc.Format.0 as u32).map_or(0, |e| e.0),
     };
-    crate::byteviews::srv(&host.device, on_grid.as_ref().unwrap_or(&shadow.buffer), &desc, bytes, at);
+    // A view the device refused (not validation): a null view was written
+    // into the slot; count it and refuse the hand-out as validation does.
+    // (larp #6858, adapted from larpcity/larp 93e415ba,
+    // GPL-3.0-or-later, same lineage.)
+    if crate::byteviews::srv(&host.device, on_grid.as_ref().unwrap_or(&shadow.buffer), &desc, bytes, at).is_none() {
+        REFUSED_VIEWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let why = refusal(desc.Format, first, count, raw, unit, width);
+        left_null(why, false, address, len, element, first);
+        null_buffer(why);
+        return None;
+    }
     #[cfg(feature = "diagnostics")]
     made_how(
         false,
@@ -5117,11 +5151,11 @@ fn write_null(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE, is_buffer: impl Fn(&
         // the hardware does not survive in general (GPU-based validation
         // reports it).
         View::Shader(r, desc) if is_buffer(r) || desc.is_some_and(|d| d[1] == 1) => {
-            null_buffer_view(at);
+            null_buffer_view(&host.device, at);
             return 11;
         }
         View::Placed(false, resource, _) if resource[0] == 1 => {
-            null_buffer_view(at);
+            null_buffer_view(&host.device, at);
             return 11;
         }
         // Textures: a null view of the title's dimension (1D, arrays, 3D,
@@ -5208,8 +5242,7 @@ fn null_uav_desc(dimension: Option<u32>) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
 
 /// A buffer view that reads zeros (raw, as translated shaders mostly read
 /// buffers).
-fn null_buffer_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
-    let Some(host) = host() else { return };
+pub(crate) fn null_buffer_view(device: &ID3D12Device, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R32_TYPELESS,
         ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
@@ -5224,7 +5257,7 @@ fn null_buffer_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     };
     // SAFETY: a slot of our heap; a null resource is allowed with a desc.
     unsafe {
-        host.device
+        device
             .CreateShaderResourceView(None::<&ID3D12Resource>, Some(&desc), at)
     };
     crate::shows::wrote(at, None, "null");
