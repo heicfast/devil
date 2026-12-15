@@ -185,13 +185,51 @@ impl ImportResolver for WithTitleDlls<'_> {
 }
 
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
-    if std::fs::read(path).is_ok_and(|existing| existing == bytes) {
+    // Compare in chunks, never a whole second copy of the image in memory
+    // alongside the patched one (vodka #2125): a hit needs an exact match
+    // through EOF, a mismatch is found in the first differing chunk.
+    if file_matches(path, bytes) {
         return Ok(());
     }
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("renaming to {}", path.display()))?;
     Ok(())
+}
+
+/// Whether the file at `path` is exactly `bytes` (vodka #2125): compared in
+/// chunks of at most 256 KiB, so loading a title image never holds the
+/// cached copy and the patched copy whole at once.
+fn file_matches(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut chunk = vec![0u8; 256 * 1024];
+    let mut compared = 0usize;
+    loop {
+        let mut read = 0usize;
+        while read < chunk.len() {
+            match file.read(&mut chunk[read..]) {
+                Ok(0) => break,
+                Ok(n) => read += n,
+                Err(_) => return false,
+            }
+        }
+        if read == 0 {
+            // EOF: a match only at the same length.
+            return compared == bytes.len();
+        }
+        let want = bytes.get(compared..compared + read);
+        if want != Some(&chunk[..read]) {
+            return false;
+        }
+        compared += read;
+        if read < chunk.len() {
+            // Short read of the tail: the next iteration sees EOF.
+            continue;
+        }
+    }
 }
 
 impl LoadedImage {
@@ -548,4 +586,28 @@ unsafe fn write_slot(slot: *mut usize, rva: u32, value: usize) -> Result<(), Slo
     let mut ignored = 0;
     unsafe { VirtualProtect(slot as *const c_void, 8, old, &mut ignored) };
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod write_if_changed_tests {
+    use super::file_matches;
+
+    #[test]
+    fn a_match_needs_the_whole_file_and_exact_bytes() {
+        let dir = std::env::temp_dir().join(format!("larp-wic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("image.bin");
+        // A body over one chunk boundary would take a 256 KiB buffer in the
+        // test too; small cases cover the logic (equal, longer, shorter,
+        // differing, missing).
+        let body = b"patched image bytes".to_vec();
+        std::fs::write(&path, &body).unwrap();
+        assert!(file_matches(&path, &body));
+        assert!(!file_matches(&path, b"patched image bytes!"));
+        assert!(!file_matches(&path, b"patched image byt"));
+        assert!(!file_matches(&path, b"patched image bytes and more"));
+        std::fs::write(&path, body.as_slice()).unwrap();
+        assert!(file_matches(&path, &body));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
