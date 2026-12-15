@@ -259,3 +259,27 @@ tests run on Windows CI (the crate is Windows-only).
   (GPL-3.0-or-later), folded onto this tree's stage-only port from the
   same upstream. Producers (pipeline/make.rs, shadow.rs, host.rs
   texture_send/PREP/GPU_WAIT/PRESENT sites) written for this tree's shapes.
+
+## Session D (2026-12-15, optimization lane: catalog Cow borrow, mip-bias re-appliance)
+
+| Fork commit | What | Source / basis |
+|---|---|---|
+| 237dc52 | The catalog work (fee1813) taken to its conclusion: the two catalogs become process-lifetime statics and a replayed shader container is handed to the shared table as a `Cow` borrow of the mapping (page-cache-backed, evictable) instead of a private heap copy — `StoredShader::Mapped`, `Shader::container: Cow<'static, [u8]>`, `scan_containers` over borrowed slices; `Mapped` is Send/Sync; `catalog_stats` accumulate per catalog; `LARP_CATALOG_MMAP` is runtime-only (toggling it must not invalidate warm manifests); `cardmem` summary `placed_textures` (never-reset leak figure); `xmem` failed-allocation warns | Original re-land of this lane's earlier session (lost with the sandbox recycle) onto the landed catalog base; vodka-rdna's cardmem long-run keys and xmem warn designs |
+| abb68f6 | `LARP_MIP_BIAS=auto` now applies: sampler slots are remembered at `descriptor::record` while an `auto` mode is set (bounded), and made again when `set_scale` names a different offset — the upscaler's first dispatch (the title makes its samplers before it, so every one kept `0.0` for the run) and each render-scale change. `remake` re-reads each record, so freed/reused slots are untouched. README row | vodka#256 (the `+0.000` log, `auto` changing nothing at Quality); the distant-blur half of #2682/#2677. larp's `mip_bias.rs` carries the same gap in its Timing note |
+
+Not done in this lane (left with the reasoning):
+- The pop-in half of #2677/#2682, and #1869/#2762 (late streaming): the
+  reporter's evidence rules out capacity and upload throughput; the
+  candidates are the request chain's latency (mips read→detile→completion
+  copy→next-drain slot remake) and the kept-mips retention collapse they
+  saw (kept_mb 1014 → 0-18 with no_room 604, moved 9960 — the pressure
+  thinning interacting with retention). Both need a live title; a
+  source-level diff of our mips chain against larpcity/larp's is the
+  next session's first move. `LARP_ADAPTIVE_MIP_LIMITS=1` (already in
+  the tree, off by default) is the experiment the reporter did not try.
+
+Validation: Windows-target check --tests and clippy on larp-gpu/larp-hle
+(zero errors, zero new warnings; the 37 baseline warnings are untouched
+files); workspace check to the apps/larp dxc step (the known
+sandbox-only gap). The larp-gpu tests (catalog, mip-bias, created) run on
+Windows CI.
