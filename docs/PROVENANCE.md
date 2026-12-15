@@ -631,3 +631,46 @@ Ledger reconciliation: the pcsx2 host-texture recycle pool and xenia arena-reten
 candidates from earlier gap analyses are now superseded by the parallel lanes'
 `cc55d3f` (fence-tracked recycled upload arenas for pieces) and `b4073f3` (60 s
 spare-arena retention) — recorded, not re-implemented.
+
+## Optimization session (Session 14, this lane — 2026-12-16)
+
+The sandbox recycled between sessions: this session re-cloned the fork,
+restored the toolchain (rustup 1.98.1, mingw symlinks, dxc), and re-verified
+the gates before grafting. `larpcity/larp`'s source of record remains the
+`heicfast/larp-archive` mirror (its main @ 9704be8d, 2,267 commits; the
+backup the user asked for landed earlier this day).
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `c69ff5f` | `crates/larp-core/src/commit.rs` (new), `Cargo.toml`, `lib.rs`; `crates/larp-loader/src/{tls.rs,crash.rs}`; `crates/larp-gpu/src/{pager.rs,wcdemand.rs}`, `Cargo.toml`; `crates/larp-hle/src/modules/xmem.rs`; `crates/larp-game/src/hooks.rs`; `apps/larp/src/hooks.rs` | larpcity/larp @ `9704be8d` (#6784) | GPL-3.0-or-later | **The commit-limit survival graft, redone** (the session lost to the recycle had it local-only, unpushed). `larp_core::commit` (seqlock recorder, system figures, one message format) replaces xmem's private copy; pager gets `TakeError::CommitLimit` (counted apart, said once, starves the title's pool outside the streaming pause, drains the warm pool) and the title's `g_sys_pause_q` byte (table offset 0x744_6278); wcdemand retries refused eager commits with the lock released, marks refused ranges, credits per-range bytes exactly; xmem rate-limits 1455 warning storms to powers of two and records refusals; tls stops the near-image search at the first limit refusal; the crash report carries the refusal and the advice |
+| `b99e79f` | `apps/larp/src/pieces.rs` | larpcity/larp @ `2fb9b927` (#6856) | GPL-3.0-or-later | `bvh_index_count`: zero index count when neither the packed-triangles object nor the index buffer exists (the geometry hook never reads address 0x8); packed triangles stay ahead of plain indices. Two tests ported |
+| `3261856` | `crates/larp-gpu/src/host.rs` | larpcity/larp @ `a14a3780` (#6853) | GPL-3.0-or-later | The same wait decision in both builds: a wait that returns anything but `WAIT_OBJECT_0` ends the run instead of passing as satisfied, at `wait_long`, `wait_card` and the synchronous submission wait (whose non-diagnostics arm ignored the return entirely). The 5 s list dump on timeout kept |
+| `71568b7` | `crates/larp-gpu/src/{byteviews.rs,descriptor/host.rs,draw.rs}` | larpcity/larp @ `93e415ba` (#6858) | GPL-3.0-or-later | Only successful buffer views publish: `byteviews::srv` writes a null view on refusal and returns the shown buffer; `raw_at` counts refusals and keeps no reference; the heap-view range and a list's table placement treat a refused view as absent; `null_buffer_view` takes the device in hand |
+| `7a0861b` | `crates/larp-gpu/src/list.rs` | larpcity/larp @ `cbd731a5` (#6862) | GPL-3.0-or-later | `resolve_dispatch` validates MSAA resolves (2D, counts, subresources in range, extents fit a RECT) before recording a write; mismatched bases/extents use a bounded region clipped to both selected mips; skipped resolves counted and warned once. Seven tests ported |
+| `6bbc94b` | `crates/larp-gpu/src/cardmem.rs` | larpcity/larp @ `34e3c363` (#6911) | GPL-3.0-or-later | One query, both DXGI segments; the shared (non-local) segment at 95% of its budget raises the pressure floor to the target-past level (this fork runs discrete NVIDIA adapters only, so the segment is a real second pressure); the pressure line reports both segments |
+| `f1ec19e` | `crates/larp-gpu/src/descriptor/host.rs` | (drive-by) | — | The parallel lane's `3135323` left the clippy gate red (`unnecessary_lazy_evaluations`); `then_some` repair, amended into `e492434`'s push |
+
+Session verdicts (checked against the tree, not assumed):
+- **#6859** (fence waits across deferred signal batches): absorbed by this
+  fork's own fence design — `rewind_seq` + slot waiters with strict lock
+  ordering already hide no reached threshold across rewinds.
+- **#6916** (sharpen 0.2 default): absorbed —
+  `Target::Sharpening => sharpen::ask(value.unwrap_or(0.2))` and the menu
+  already name it.
+- **#6873** (rebind indexed buffer views at submission): the same problem
+  class is addressed by this fork's own descriptor machinery
+  (publish/keep/`shows` + the #6858 refusal semantics); a full
+  revalidation-architecture port (943 lines in descriptor/host.rs alone)
+  is its own dedicated session.
+- **#6921** (map drag let go outside the window): N/A — the world-map
+  mouse subsystem (`mapmouse.rs`) was never taken by this fork.
+- **#6848** (typeless no-discard hardware test): N/A — the
+  `scope_hardware_test.rs` suite it fixes is not in this fork.
+- **#6861** (PadHaptics resume on reconnect): deferred — this fork's
+  haptics player design (start/wake on demand) differs from the source's
+  session-latch design; needs a mapping pass before porting.
+- **#6897** (Reflex frame latency from NVAPI/Streamline): deferred — this
+  fork's reflex.rs diverged (Frame Warp work); the 594-line latency meter
+  needs its own adaptation pass.
+- **#1955** (audio buffer retention): deferred — a deep multi-part
+  adaptation over this fork's evolved apu.rs/audio.rs.
