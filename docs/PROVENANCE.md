@@ -488,3 +488,24 @@ their WAVE10-12 experiment scaffolds (measurement-only, no behavior worth
 carrying without their hardware), Revive's Wine/NVIDIA view-age gating
 (Linux), their MSI/installer repairs (different launcher stack: ours is
 Tauri/WebView2).
+
+## Session F3 (2026-12-15, PR-merge lane: eight whole-PR ports)
+
+All eight are whole-PR ports from `skuza-oss/vodka` open PRs (no excluded
+content; the token gate ran on each batch's diff; every hunk kept, none
+dropped). Commit `13771e0`: #2983 (watchdog feed while no frame begins),
+#2915 (16 GiB bulk-throttle halving), #3009 (upload budget's
+preparing/queued split — `release_room` adapted to our `Held` RAII guard
+via a `DerefMut` generic), #2554 (falling rain: live count re-copied at
+the sort pass and before the draw; card-owned raw SRVs bind the card's
+shadow copy — the program table walks our `HostPipeline::stages` /
+`stage.shader.hash` and `Stage::translated()` returns `&Translated`
+directly here). Commit `d7c1902`: #2964 (`placedrt.rs` new module,
+extracted from the PR's new-file hunk; `poolheap::castable_info` made
+pub(crate); `host_texture`'s placed path inserted before the committed
+zone and its accounting switched to `hostmem::heap`), #2967
+(Generation shard-mask release on file close), #2976 (`Pending.made`
+boxed), #3001 (25 FPS on 30 Hz). Deferred: #2991 — its float_bounds and
+fdiv-denominator changes alter translated shader output (the
+highest-risk class to port without visual validation); #2978 — needs
+the Reflex 2 warp runtime validated on hardware.
