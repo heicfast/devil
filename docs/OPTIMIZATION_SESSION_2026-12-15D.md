@@ -111,8 +111,12 @@ existing default test.
 - Launcher `node --test`: **87/87** (setting-save includes the auto round-trip
   and the new choice indices; localization covers the new tooltip in all
   catalogs).
-- Windows CI on `5047374` (real MSVC + the first Windows run of the NR unit
-  tests) is the final gate — status recorded in the session summary.
+- Windows CI on the `8c2f20a` head (which carries every commit above): the
+  workspace lib tests **2138 passed, 0 failed** — including all 25 NR tests
+  and every parameterized addition — and the **Clippy gate success**. The
+  run was cancelled by the next parallel push only after both gates
+  completed. The release build was green on every head after the
+  `Option<&Path>` call-site fix (`211a87f`, parallel lane).
 
 
 ## The Windows CI round (post-landing)
