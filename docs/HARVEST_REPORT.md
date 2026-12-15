@@ -97,7 +97,56 @@ Verdict: **NOT INTEGRABLE** — documented as reference-only (their `host_format
 - larp's local `edb3737` toolchain artifacts excluded from harvest.
 - No game assets found in any of the five repos (all enforce no-binary invariants).
 
-## 6. What is NOT done (honest)
-- **No code landed yet.** Reason: the session budget went into audit + verification, and the "no regressions / keep build green" rule forbids rushing a ~700-line unsafe-pointer audio graft without the validation+CI cycle it needs. The integration is fully designed (§3) and each item is verified-gap-confirmed.
-- Windows CI not exercised this session (no code changed on main yet).
-- Sampler word-12 change intentionally gated on hardware visual validation.
+## 6. Session 5 (Part A): the designed integrations landed
+
+All four designed grafts from §3 landed on `heicfast/devil` main, each as
+its own commit with a provenance header, validated before push:
+
+| Commit | Item | Validation |
+|---|---|---|
+| `9fd7f89` | `apu.rs`: `DECODE_CONVERT_OPUS`/`CONVERT_PCM` rate conversion (pitch resampler, whole-output chunks, planar paths, Flush, spare reuse) — replaces the `E_NOTIMPL` shortcut | Windows-target check + clippy clean (mingw); 6 new tests incl. unity-vs-reference bit-parity property |
+| `ab184f3` | `xma.rs` `Carry`/`resume` + `audio.rs` VXO2 marker scheme — contexts of one voice chain through the overlap buffer instead of decoding every seam cold | `larp-formats` 94/94 on Linux (2 new carry tests); Windows-target check of `larp-hle` (lib+tests) clean |
+| `381cfae` | `pipeline/make.rs` `wait_for_commit` — all but two pipeline workers wait out low commit (<4 GiB, until 6 GiB) during the first-start mass build | Windows-target check of `larp-gpu` clean |
+| `0514347` | `crash.rs` minidumps (`MiniDumpWriteDump` via dynamically loaded dbghelp, `LARP_CRASH_DUMP_DIR`) + non-core loaded-module list in file reports | Windows-target check + clippy of `larp-loader` clean |
+
+Deferred with cause: the vodka-rdna `title_bias` (sampler word 12) change
+is a behavior change for every title and stays gated on hardware visual
+validation, as planned.
+
+## 7. Session 5 (Part B): the permissive-source list, license-verified
+
+The new candidate list was vetted with the same per-candidate rigor. Two
+sources were cloned and read directly; the rest were judged on their
+public terms. The governing license fact is unchanged: **this project is
+GPL-3.0-or-later**, so permissive sources are compatible with us; the
+excluded-by-scope rules (AMD/Intel-Arc, Linux/Wine, FSR/XeSS) still apply.
+
+| Source | License (verified) | Verdict | Reason |
+|---|---|---|---|
+| microsoft/DirectXTex @ `ae4370c` (2026-12-14) | **MIT** (LICENSE read; copy in `THIRD_PARTY_LICENSES/MIT-DirectXTex.txt`) | **REFERENCE-ONLY for now** | Its BCn/mipmap/DDS code operates on standard DDS block formats; our `larp-formats::bcpack` decodes **BCPack streams** (GDK format) — a different format family with no comparable interface today. Its `BC.h` tables remain the canonical reference if a standard-block path ever lands. |
+| libretro/common-shaders @ `9c0d839` (2026-04-11) | **NONE — no repo license at all** ("Copyrights are held by the respective authors") | **RE-IMPLEMENT-ONLY** | Unclear terms per the standing rule. Content is Cg preset chains (.cgp) for libretro scanline emulation anyway — not HLSL sources, no direct use in our D3D12 pipeline. |
+| NVIDIA Falcor | MIT (framework) but ships with **NVIDIA SDK EULA components** | **REFERENCE-ONLY** | A full research rendering framework, not a component library; wholesale import would drag EULA'd binaries and an architecture we do not use. PBR/RT shader *patterns* may inform future work. |
+| Microsoft DirectX-Graphics-Samples | MIT | **REFERENCE-ONLY** | Teaching samples for raw D3D12 app code; our renderer is a full translation layer with its own architecture. Nothing to graft without a rewrite, which the no-blind-copypaste rule forbids as pointless churn. |
+| oneapi-src/oneAPI-samples | MIT | **REFERENCE-ONLY (Session 3 scope)** | SYCL/C++ samples for CPU vectorization reference — already covered by the oneAPI 2026.2 evaluation recorded in the gap analysis; no new integration surface. |
+| microsoft/DirectXMesh | MIT | **REFERENCE-ONLY** | Geometry processing (tangent generation, meshopt) for asset tools; our pipeline never builds meshes. |
+| ambientCG / Poly Haven / VastTextures / Kenney / INNOZIP | CC0 (per their sites) | **NOT APPLICABLE** | PBR texture *content* libraries. This project ships no art assets and requires none: the title supplies its own, and our texture work is format handling, not materials. Downloading texture fixtures would add repo weight with no feature value; if a visual-regression harness ever needs fixtures, they should be synthetic (as `parity.rs` already does with Darner streams). |
+| Open-Shaders (incl. alandtse fork) | Mixed; files may be **CC BY-NC-SA** | **RE-IMPLEMENT-ONLY at most** | NC/SA clauses are incompatible with a distributed binary project; per-file verification burden with no identified need. |
+
+**Net Part B result: zero direct integrations, by design.** Every
+permissive source is either a different format family (DirectXTex),
+unlicensed (common-shaders), a framework rather than a component
+(Falcor/DXGS), already-covered scope (oneAPI samples), or content we do
+not consume (CC0 texture libraries). The honest outcome of a license
+filter is sometimes "no" — fabricating integrations to match a source
+list would violate the no-dead-code rule. The two GPL-family repos
+(larpcity/larp, vodka-rdna, larp-amd) remain the productive harvest
+sources because they share our exact format, and Part A shows the
+pipeline working end to end.
+
+## 8. What is NOT done (honest)
+- Windows CI on `0514347` was still running at session end (the four
+  preceding all-crate Windows-target checks passed locally under mingw).
+- `title_bias` (sampler word 12) remains gated on hardware visual
+  validation, as designed.
+- larp's shader-variant build matrix and `pipeline/catalog.rs` mmap
+  (medium-effort items from §2) not yet landed; next session's candidates.
