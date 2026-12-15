@@ -77,8 +77,11 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
-                When::Start("DLSS is not there, or no hook of the title's frame reset")
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) => {
+                static DEFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let defer =
+                    *DEFER.get_or_init(|| larp_core::switch::on("LARP_DEFER_UPSCALER_RESET"));
+                upscaler_when(larp_gpu::dlss::live(), defer)
             }
             w => w,
         }
@@ -158,6 +161,23 @@ pub fn rain_fix() -> Option<bool> {
 /// Called once during startup, after the weather update hook is ready.
 pub fn set_rain_hook_available() {
     RAIN_HOOK.store(true, Ordering::Relaxed);
+}
+
+/// When an upscaler or its scale change lands, for a settings option that
+/// the title applies at a frame reset: at once when the upscaler runs there
+/// (a reset of the title's frame, not of the device), and otherwise at the
+/// next start — or, with `LARP_DEFER_UPSCALER_RESET`, always at the next
+/// start, keeping a session's upscaler stable through changes that a
+/// reset-in-the-middle would interrupt (VGLALALA/vodka-rdna, from
+/// LarpCity's settings lineage).
+fn upscaler_when(live: bool, defer: bool) -> When {
+    if !live {
+        When::Start("DLSS is not there, or no hook of the title's frame reset")
+    } else if defer {
+        When::Start("upscaler changes deferred by LARP_DEFER_UPSCALER_RESET")
+    } else {
+        When::Reset
+    }
 }
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
@@ -1262,6 +1282,19 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upscaler_reset_applies_at_a_live_frame_reset_and_can_be_deferred() {
+        assert_eq!(upscaler_when(true, false), When::Reset);
+        assert!(matches!(upscaler_when(true, true), When::Start(_)));
+        assert!(matches!(upscaler_when(false, false), When::Start(_)));
+        assert!(matches!(upscaler_when(false, true), When::Start(_)));
+        // The deferral is for the upscaler and its scale alone: a frame
+        // generation option is still applied as its definition says.
+        let def = SETTINGS.iter().find(|s| s.key == "frame_generation").unwrap();
+        let opt = Opt { def, wanted: None, running: None, queued: None, title: None, env: None };
+        assert_eq!(opt.when(true), When::Now);
+    }
 
     #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
