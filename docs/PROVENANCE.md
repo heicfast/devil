@@ -153,3 +153,11 @@ RDNA2 comment in #1246's table file, not functional code). Host-test gap:
 the dxil.dll validator's LoadLibrary symbols keep larp-shaper's Linux host
 test link broken (test-side uses now cfg(windows); the audit harness still
 references it) — Windows-target lib+tests are the gate and are green.
+
+## Optimization research session (Session 9, 2026-12-15)
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `f54932a` | `crates/larp-gpu/src/frame/sleep.rs`, `frame.rs` | hrydgard/ppsspp @ `06efa71f29d1cc02da0dd1fabe781a8a627fe2e4` | GPL-2.0-or-later (GPL-3 tree: mechanism-only re-implementation, no code copied — hand-written Rust from the published mechanism) | `sleep_precise` high-resolution waitable-timer frame pacing: per-thread `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` timer, slices under the scheduler quantum, 1 ms spin tail; replaces `thread::sleep`+1.5 ms spin. ppsspp is GPL-2.0-or-later; per the no-GPL2-copy rule the mechanism was re-implemented in original Rust, not copied |
+
+Research corpus cloned under `/home/z/research/` (13 repos: xenia, xenia-canary, xemu, cxbx-reloaded, dolphin, pcsx2, rpcs3, ppsspp, mupen64plus-core, pcsx-redux, darner, xenia-manager, vodka-upstream). Gap analysis verdict: fence epochs/allocator pooling/staging arenas/VRAM budget/mips trim/deferred retire already exist in this fork; the highest-value genuine gaps found and landed: precision frame pacing (f54932a). Deferred candidates (documented, not yet landed): xenia-canary readback-buffer age eviction tiers (command_processor.h:215), pcsx2 host-texture recycle pool (GSDevice.cpp:686), xenia arena retention policy (arena.cc:39).
