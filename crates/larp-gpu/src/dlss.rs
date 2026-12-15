@@ -2172,7 +2172,7 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Console, DLSS, Duration, FSR, Instant, Mutex, OWN, QUALITY, SrBackoff, SrIdle, XESS,
+        Console, DLSS, Duration, Instant, Mutex, OWN, QUALITY, SrBackoff, SrIdle,
         feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
