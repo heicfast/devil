@@ -4412,10 +4412,16 @@ mod tests {
                 UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
             )
         };
-        let press = |b: &Bindings, vk| press_in(b, vk, Seat::Driver, false);
+        let press_in = |b: &Bindings, vk, seat, cinematic| {
+            let keys = [ks(vk)];
+            eval_pad(
+                b, |key| key_held(&keys, key), &keys, seat, cinematic, false,
+                UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
+            )
+        };
         let b = stock_bindings();
-        assert_eq!(b.horn, b'T', "Horn defaults to T when bindings.ini does not name it");
-        assert_eq!(parse(DEFAULT_BINDINGS_INI).expect("default bindings parse").horn, b'T');
+        assert_eq!(b.horn, b'N', "Horn defaults to N when bindings.ini does not name it");
+        assert_eq!(parse(DEFAULT_BINDINGS_INI).expect("default bindings parse").horn, b'N');
 
         // Ctrl (LS) only leans back while driving: a wheelie does not honk (#814).
         for ctrl in [0xA2, 0xA3] {
@@ -4463,8 +4469,8 @@ mod tests {
 
         // On foot Ctrl stays LS (crouch); there and in aircraft the Horn key does nothing.
         assert_eq!(press_in(&b, 0xA2, Seat::None, false).buttons, LEFT_STICK);
-        assert_eq!(press_in(&b, b'T', Seat::None, false).buttons, 0);
-        assert_eq!(press_in(&b, b'T', Seat::AircraftPilot, false).buttons, 0);
+        assert_eq!(press_in(&b, b'N', Seat::None, false).buttons, 0);
+        assert_eq!(press_in(&b, b'N', Seat::AircraftPilot, false).buttons, 0);
 
         // A Horn key shared with a button only honks while driving.
         let shared = parse("Horn = E\nDpadRight = E, Right\n").expect("shared horn parses");
