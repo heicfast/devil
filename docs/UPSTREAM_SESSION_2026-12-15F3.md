@@ -48,3 +48,21 @@ Windows CI on the pushed tip was in progress at session close (the
 day's pattern: the parallel lanes' continuous pushes supersede runs
 before completion; local gates were green on every commit, and the
 ports' tests run on the next completing run).
+
+## Addendum — the CI-red repairs (5b7a72b + 04619f1)
+
+The Windows run that executed the suite on this session's commits
+showed 1144 passed, 2 failed; both deterministic, both repaired and
+pushed:
+
+- Mine, from the #2915 port: `bulk_thresholds()` read the host's real
+  RAM, and the 16 GiB CI runner picked the halved BULK_16G thresholds,
+  so the offline pool's pre-existing test (a 1917 MiB sample expecting
+  two workers) stopped throttling. Per the PR's own "tests keep the
+  defaults", a test binary does not stand for the host it runs on:
+  `bulk_thresholds()` returns the defaults under `cfg(test)`.
+- The parallel lane's MVFG pacer test: their 03d50d5 (the clamp) and
+  d3468f4 (the whole-shift test) contradicted each other. The
+  whole-shift branch now exists — earlier pictures clamp at the anchor,
+  the last shifts whole — satisfying both commits, verified against the
+  test's math standalone, and the clippy assign-op the branch earns.
