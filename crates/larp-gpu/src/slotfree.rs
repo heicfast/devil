@@ -173,6 +173,13 @@ impl Holds {
         }
     }
 
+    /// Whether `slot` waits here: the diagnostics' table of the free slots
+    /// names such a record WAITING (crate::tableslots).
+    #[cfg(any(feature = "diagnostics", test))]
+    fn waits(&self, slot: u64) -> bool {
+        self.contains(slot)
+    }
+
     #[cfg(any(feature = "diagnostics", test))]
     fn contains(&self, slot: u64) -> bool {
         self.any.load(Acquire)
@@ -226,6 +233,14 @@ fn clear_record(slot: u64, holds: Option<&Holds>) {
 /// layer has been told: the record reads as no view from here on, and the
 /// slot goes back to the title's pool when no list in flight can name it
 /// (module comment). The slots that can go back now do.
+/// Whether `slot` waits to be pushed (its host slot's record is held in
+/// [`WAITING`]): the diagnostics' table of the free slots names such a
+/// record WAITING (crate::tableslots).
+#[cfg(any(feature = "diagnostics", test))]
+pub fn waits(slot: u64) -> bool {
+    track_holds() && WAITING.waits(slot)
+}
+
 pub fn defer(slot: u64) {
     clear_record(slot, track_holds().then(|| &*WAITING));
     FRAME[DEFERRED].fetch_add(1, Relaxed);

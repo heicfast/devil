@@ -7795,9 +7795,12 @@ impl State {
             }
         }
         #[cfg(feature = "diagnostics")]
-        for u in used {
-            if !self.past_host(u, compute) {
-                self.table_entry(list, u, compute);
+        {
+            let _ = table;
+            for u in used {
+                if !self.past_host(u, compute) {
+                    self.table_entry(list, u, compute);
+                }
             }
         }
     }
