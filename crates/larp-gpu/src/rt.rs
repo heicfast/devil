@@ -773,7 +773,10 @@ const C_UPDATE_RESIZED: usize = 52;
 const C_COMPACT_WHOLE: usize = 53;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 54;
+/// Updates given no compacted size: their structure is not compacted again
+/// and the title asks none ([`takes_size`]; larpcity/larp #6364, adapted).
+const C_UPDATE_UNSIZED: usize = 54;
+const C_REFUSED: usize = 55;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -4966,7 +4969,35 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let mut writes: Vec<(usize, Arc<Range>)> = Vec::new();
     // An incompatible refit can revert to a full build, so count the original
     // flags for capacity but allocate only after resolving the effective flags.
-    let max_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
+    // A qword of the call's post-build buffer for each structure given its
+    // compacted size ([`takes_size`]; larpcity/larp #6364, adapted: updates
+    // of a structure that may not be compacted again ask for none). Counted
+    // from the same pre-batch snapshot the loop's `previous` comes from: a
+    // count below the takers would overflow the buffer's slots. A repeated
+    // destination re-reads after the earlier job publishes; its standing
+    // structure is then the fresh one — count repeats conservatively (the
+    // job before it may have made the structure compactable again).
+    let standing_snapshot: Vec<Option<bool>> = {
+        let guard = map_read();
+        jobs.iter()
+            .map(|j| guard.as_ref().and_then(|m| m.get(&j.dest)).map(|v| v.latest().is_some_and(|s| s.compactable)))
+            .collect()
+    };
+    let repeats: Vec<bool> = jobs
+        .iter()
+        .enumerate()
+        .map(|(i, j)| j.flags & PERFORM_UPDATE != 0 && jobs[..i].iter().any(|earlier| earlier.dest == j.dest))
+        .collect();
+    let max_slots = jobs
+        .iter()
+        .enumerate()
+        .zip(&standing_snapshot)
+        .zip(&repeats)
+        .filter(|&(((_, j), standing), repeat)| {
+            let standing = if *repeat { Some(true) } else { *standing };
+            takes_size(j.flags, standing, !j.posts.is_empty())
+        })
+        .count() as u64;
     let post = std::cell::OnceCell::new();
     let mut slots = 0u32;
     let mut recording = Recordings::default();
@@ -5051,7 +5082,17 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // the title asks for its size, answer on the CPU without restoring
             // the flag on the GPU or allocating a query for every refit.
             let post_flags = if keep_whole && !job.posts.is_empty() { job.flags } else { flags };
-            let post_for_job = if updating && !was_compactable {
+            // An update of a structure that may not be compacted again
+            // writes no size, unless the title asks for one
+            // ([`takes_size`]; larp #6364). `previous` is the standing
+            // structure an in-place update takes; `was_compactable` its
+            // `compactable`.
+            let standing = if updating { Some(was_compactable) } else { None };
+            let takes = takes_size(post_flags, standing, !job.posts.is_empty());
+            let post_for_job = if !takes {
+                if updating && post_flags & ALLOW_COMPACTION != 0 {
+                    C[C_UPDATE_UNSIZED].fetch_add(1, Ordering::Relaxed);
+                }
                 None
             } else {
                 compaction_buffer(&post, post_flags, || post_build(max_slots))
@@ -7403,6 +7444,19 @@ pub(crate) fn report(frames: f64) {
 /// Checks whether an existing structure `(top, updatable, build_flags, geom_sig)` can legally be
 /// updated in place with `PERFORM_UPDATE` (`flags` and `geom_sig`; larp #5464).
 #[inline]
+/// Whether a build with `flags` writes its compacted size (D3D12 post-build
+/// information) into a qword of the call's [`PostBuild`]: built with
+/// `ALLOW_COMPACTION`, and, for an update (`standing`: whether the structure
+/// it updates may still be compacted), only while that structure may still
+/// be compacted, whose compaction copy reads its newest size
+/// (`Structure::compacted_size`), or where the title asks for one. A
+/// compacted structure the title updates every frame asks for nothing: each
+/// size it wrote was a query write and a query copy on the card for no
+/// reader (larpcity/larp #6364, adapted).
+fn takes_size(flags: u32, standing: Option<bool>, asked: bool) -> bool {
+    flags & ALLOW_COMPACTION != 0 && (standing.unwrap_or(true) || asked)
+}
+
 fn update_compatible(existing: (bool, bool, u32, u64), top: bool, flags: u32, geom_sig: u64) -> bool {
     // The host-specific compaction rule is applied in `resolved_build_flags`.
     let mask = !(PERFORM_UPDATE | ALLOW_COMPACTION);
@@ -7859,6 +7913,20 @@ mod triangles_shader_tests {
         let blob = code.expect("compiled DXBC blob");
         // SAFETY: valid COM blob returned by D3DCompile.
         assert!(unsafe { blob.GetBufferSize() } > 0);
+    }
+
+    #[test]
+    fn updates_of_compacted_structures_write_no_compacted_size() {
+        use super::{ALLOW_COMPACTION, ALLOW_UPDATE, PERFORM_UPDATE, takes_size};
+        let flags = ALLOW_UPDATE | ALLOW_COMPACTION;
+        // A full build, and an update of a structure that may still be compacted: sized.
+        assert!(takes_size(flags, None, false));
+        assert!(takes_size(flags | PERFORM_UPDATE, Some(true), false));
+        // An update of a compacted structure: no size, unless the title asks for one.
+        assert!(!takes_size(flags | PERFORM_UPDATE, Some(false), false));
+        assert!(takes_size(flags | PERFORM_UPDATE, Some(false), true));
+        // Never without ALLOW_COMPACTION.
+        assert!(!takes_size(ALLOW_UPDATE, None, true));
     }
 
     #[test]
