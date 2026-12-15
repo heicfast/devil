@@ -1313,6 +1313,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
     }
     let waited = started.elapsed();
     crate::host::note_hitch_us(crate::host::HITCH_PSO_WAIT, waited.as_micros() as u64);
+    crate::hitch::note(crate::hitch::What::Pipeline, waited.as_micros() as u64);
     if waited >= Duration::from_millis(50) {
         let kind = if p.computes() {
             "compute"

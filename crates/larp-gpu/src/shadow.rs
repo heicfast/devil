@@ -5457,7 +5457,13 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
             (key, Seen::of(entry), plan)
         };
         let bytes = seen.end - key.0;
-        // Made with no lock held.
+        // Made with no lock held; the kind it was noted as, for the hitch
+        // line (a buffer object's upload or another buffer's copy).
+        let making = std::time::Instant::now();
+        let kind = match &plan {
+            Plan::Uploaded(_) => crate::hitch::What::Uploaded,
+            _ => crate::hitch::What::Copied,
+        };
         let needs_card = matches!(plan, Plan::Uploaded(_) | Plan::Owned);
         let candidate = match plan {
             Plan::Uploaded(object) => Shadow::uploaded_copy(object).map(Arc::new),
@@ -5466,6 +5472,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
                 .or_else(|| mirrored(key.0, bytes, false).map(Arc::new)),
             Plan::Mirrored => mirrored(key.0, bytes, false).map(Arc::new),
         };
+        crate::hitch::since(kind, making);
         if candidate.is_none() && !needs_card {
             return Ok(None);
         }

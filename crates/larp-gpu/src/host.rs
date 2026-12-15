@@ -7099,6 +7099,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
     note_hitch_us(HITCH_GPU_WAIT, us);
+    crate::hitch::note(crate::hitch::What::Card, us);
 }
 
 /// What the thread that lands flights fetches card copies' pieces with
@@ -8634,9 +8635,13 @@ impl Host {
     /// left the registry.
     fn texture_send(&self, number: u64, mut coalesce: Option<&mut PreludeSends>) {
         let _zone = larp_tracy::zone!("texture_send");
+        // The texture thread's sends counted as one kind (the stage line
+        // says where of the submission they went).
+        let textures = std::time::Instant::now();
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
         self.mips_send(number, coalesce.as_deref_mut());
+        crate::hitch::since(crate::hitch::What::Texture, textures);
         if let Some(drained) = crate::texevents::take() {
             self.texture_drain(number, drained, coalesce);
         }
@@ -11780,6 +11785,8 @@ impl Host {
             let prep_us = (prepared - started).saturating_sub(settled).as_micros() as u64;
             SUBMISSION_US[0].fetch_add(prep_us, Ordering::Relaxed);
             note_hitch_us(HITCH_PREP, prep_us);
+        crate::hitch::note(crate::hitch::What::Prepared, prep_us);
+            crate::hitch::note(crate::hitch::What::Prepared, prep_us);
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock, before);
@@ -15563,8 +15570,10 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
         let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
-        // What the frame's submissions stood in, per stage (`crate::hitch`).
+        // What the frame's submissions stood in, per stage (`crate::hitch`),
+        // and what the threads' time went into, per kind.
         let stages = crate::hitch::take();
+        let spent = crate::hitch::take_spent();
         #[cfg(feature = "diagnostics")]
         let fence_waits = crate::fence::waits::drain();
         let drawn_now = crate::draw::drawn();
@@ -15606,6 +15615,7 @@ impl Meter {
                     draws = frame_draws,
                     making = crate::pipeline::making(),
                     submissions = tracing::field::display(crate::hitch::stage_text(&stages)),
+                    stood_for = tracing::field::display(crate::hitch::kinds_text(&spent)),
                     "hitch: frame interval exceeded threshold"
                 );
                 #[cfg(feature = "diagnostics")]
@@ -16305,6 +16315,7 @@ impl Host {
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                crate::hitch::since(crate::hitch::What::Present, called);
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }

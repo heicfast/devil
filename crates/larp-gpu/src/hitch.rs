@@ -4,14 +4,89 @@
 //! this adds which stage of the submit path held the frame, said with the
 //! fork's long-frame line (`host.rs` `Meter::frame`).
 //!
-//! Ported from larp-amd `hitch.rs` (GPL-3.0-or-later) in part: the
-//! per-`What` accounting is not carried (this fork's `HITCH_US` set in
-//! `host.rs` is finer and DLSS/Reflex-aware); only the stage tracking and
-//! its text are, wired to this fork's `submitzones::Place` (the first 17
-//! variants, in order, are the submission stages).
+//! Ported from larp-amd `hitch.rs` (GPL-3.0-or-later): the stage tracking
+//! and its text, wired to this fork's `submitzones::Place` (the first 17
+//! variants, in order, are the submission stages), and the per-`What`
+//! accounting — the threads' summed times (counts, total, longest) beside
+//! the frame line's per-wait breakdown, which says how long each wait was
+//! while this says how often and how long in all the threads did the
+//! things that can hold a frame up.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
+
+/// What a thread of the title's spent time with in the layer. The frame
+/// line's `HITCH_US` slots say how long one wait was; these say how many
+/// and how much in all, summed over the threads since the last present.
+#[derive(Clone, Copy)]
+#[repr(usize)]
+pub(crate) enum What {
+    /// A draw or dispatch waited for its pipeline.
+    Pipeline,
+    /// A buffer object's host copy made at its first use (its bytes go up).
+    Uploaded,
+    /// Another title buffer's host copy made at its first use.
+    Copied,
+    /// The texture thread's sends (copies made at their first use).
+    Texture,
+    /// A submission waited for earlier ones to land.
+    Card,
+    /// A submission was prepared.
+    Prepared,
+    /// The swap chain's `Present`.
+    Present,
+}
+
+const KINDS: usize = 7;
+const NAMES: [&str; KINDS] = [
+    "waiting for pipelines",
+    "making copies of buffer objects",
+    "making copies of other buffers",
+    "making textures",
+    "waiting for earlier submissions",
+    "preparing submissions",
+    "in Present",
+];
+
+/// Per kind: times, microseconds summed, the longest; since the last present.
+static SPENT: [[AtomicU64; 3]; KINDS] = [const { [const { AtomicU64::new(0) }; 3] }; KINDS];
+
+/// `us` microseconds went into `what`, once.
+pub(crate) fn note(what: What, us: u64) {
+    let s = &SPENT[what as usize];
+    s[0].fetch_add(1, Relaxed);
+    s[1].fetch_add(us, Relaxed);
+    s[2].fetch_max(us, Relaxed);
+}
+
+/// [`note`] of the time since `started`.
+pub(crate) fn since(what: What, started: Instant) {
+    note(what, started.elapsed().as_micros() as u64);
+}
+
+/// The kinds' sums since the last call, cleared by it.
+pub(crate) fn take_spent() -> [[u64; 3]; KINDS] {
+    SPENT.each_ref().map(|s| s.each_ref().map(|n| n.swap(0, Relaxed)))
+}
+
+/// The kinds of a long frame as text: what the threads' time went into,
+/// summed (counts and longest), largest first; empty when nothing of the
+/// layer's took a millisecond.
+pub(crate) fn kinds_text(spent: &[[u64; 3]; KINDS]) -> String {
+    use std::fmt::Write;
+    let mut kinds: Vec<usize> = (0..KINDS).filter(|&i| spent[i][1] >= 1000).collect();
+    if kinds.is_empty() {
+        return String::new();
+    }
+    kinds.sort_by_key(|&i| std::cmp::Reverse(spent[i][1]));
+    let mut text = String::from("; summed over the threads:");
+    for (n, &i) in kinds.iter().enumerate() {
+        let [times, all, longest] = spent[i];
+        let comma = if n == 0 { "" } else { "," };
+        let _ = write!(text, "{comma} {} {:.0} ms ({times} times, longest {:.0})", NAMES[i], all as f64 / 1000.0, longest as f64 / 1000.0);
+    }
+    text
+}
 
 /// The stages of a submission (`crate::submitzones::Place`, `Host::submit`'s), by their number.
 pub(crate) const STAGES: usize = 17;
@@ -111,5 +186,28 @@ mod tests {
         let read = take();
         assert_eq!(read[0][0], 1_500);
         assert_eq!(STAGE_SPENT[0][0].load(Relaxed), 0);
+    }
+
+    #[test]
+    fn the_kinds_are_said_largest_first_and_only_over_a_millisecond() {
+        assert_eq!(kinds_text(&take_spent()), "");
+        let mut spent = [[0; 3]; KINDS];
+        spent[What::Pipeline as usize] = [2, 40_000, 30_000];
+        spent[What::Texture as usize] = [5, 70_000, 20_000];
+        spent[What::Present as usize] = [1, 300, 300];
+        let text = kinds_text(&spent);
+        assert!(text.starts_with("; summed over the threads: making textures 70 ms (5 times, longest 20)"));
+        assert!(text.contains("waiting for pipelines 40 ms (2 times, longest 30)"));
+        assert!(!text.contains("in Present"));
+    }
+
+    #[test]
+    fn note_counts_times_and_the_longest_of_a_kind() {
+        let before = take_spent();
+        note(What::Card, 100);
+        note(What::Card, 300);
+        let after = take_spent();
+        let [times, all, longest] = after[What::Card as usize];
+        assert_eq!((times, all, longest), (before[What::Card as usize][0] + 2, before[What::Card as usize][1] + 400, before[What::Card as usize][2].max(300)));
     }
 }
