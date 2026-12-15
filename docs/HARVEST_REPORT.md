@@ -173,3 +173,23 @@ Environment note for next session: llvm-mingw extracted at
 bundled d3d12.h must be replaced with mingw-w64 master's d3d12.h
 (D3D12_HEAP_FLAG_HARDWARE_PROTECTED era), and `rustup target add
 x86_64-pc-windows-gnu --toolchain 1.98.1`.
+
+## 10. Session 10 (optimization lane): the deferred diagnostics batch + larp's memory/streaming fixes
+
+The session-8 deferred item landed (the careful wiring it asked for), plus
+three of larp's newest memory/streaming grafts. Two commits:
+
+| Commit | Item | Validation |
+|---|---|---|
+| `fee1813` | **diagnostics batch** (larp-amd, adapted): `sysreport.rs` (startup system report — Windows/RAM+pagefile/TDR/drives/NVIDIA DXCache+GLCache + advisor lines; once-a-minute health line with pipelines alive now and the graphics-charged-commit clarification), `frametimes.rs` (RUST_FRAME_TIMES CSV for 1% lows), `vramtrace.rs` (LARP_VRAM_TRACE — per-site VRAM attribution across 15 creation sites, paired with hostmem's account), `hitch.rs` (the 17 submit-path stages said with the fork's own long-frame line — the fork's finer HITCH_US attribution untouched) | Windows-target check + clippy clean; excluded-token gate clean |
+| `fa438d1` | **memory/streaming** (larp, adapted): #6849 by-need alias-pool sharing (a placement whose host copies would take over a fifth of a <16 GiB NVIDIA budget shares — measured 2,774 MiB of 11,229 at 1440p DLSS), #6885 staging-slot reclamation when a recording thread exits (weak mine registry + Mine::drop returns unused slots), #6865's pressure part (a full streamed pool that takes what it asks is a calm cache — load bursts no longer lock thinning for the run) | Windows-target check + clippy clean; unit tests for all three |
+
+Evaluated-not-taken this session (with reasons in the commit): larp #6845
+(our worker-gate commit guard has no per-creation admission to stall and
+already reads GlobalMemoryStatusEx), #6863 MVFG (the fork's FG is the
+NGX/Streamline rewrite — no shared interface), #6894 DLSS guards (both
+already in this fork), #6887 RT revalidation (large cross-lineage port,
+deferred), 8f9c7e9's 8 GB stream budget (the fork lowers categories, not
+the pool — insulated from #3080 by design), and catalog mmap (session 8
+landed it as 5b96cb3 — the better outcome over this lane's
+streaming-verdict).
