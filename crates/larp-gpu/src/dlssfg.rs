@@ -1443,6 +1443,10 @@ fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(S
 /// deadlines already passed, and 4x keeps the title's own picture within a
 /// quarter of its own deadline.
 fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
+    // The queue's last deadline (the kept picture's) is the anchor the shift
+    // may not move anything past: a shift that reaches it moves every
+    // deadline onto it (`saturating_duration_since` keeps the span positive).
+    let anchor = waiting.back().map_or(start, |&(at, _)| at);
     if waiting.len() == 3 {
         let first = start + shift;
         let last = waiting.back().expect("len checked").0;
@@ -1452,7 +1456,7 @@ fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, sh
         }
     } else {
         for (at, _) in waiting {
-            *at += shift;
+            *at = (*at + shift).min(anchor);
         }
     }
 }
