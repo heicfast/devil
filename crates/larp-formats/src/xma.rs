@@ -514,6 +514,46 @@ fn log2(v: usize) -> u32 {
     usize::BITS - 1 - v.max(1).leading_zeros()
 }
 
+/// Decodes a subframe's base quantisation step (16-bit baseline 90 dB): a
+/// signed 6-bit delta, extended by 5-bit unsigned chunks while saturated at
+/// `-32` or `31` until a chunk `< 31` terminates the run — a run that ends
+/// with the stream first (no terminator) is an error, not a step made up of
+/// whatever came before it (`larpcity/larp #6906`, GPL-3.0-or-later, same
+/// license family as this crate; adapted to this port's `Bits`).
+fn decode_quant_step(b: &mut Bits<'_>) -> Result<i32, Error> {
+    // Quantisation step (16-bit samples: 90 * 16 >> 4).
+    let step = b.signed(6);
+    if b.overread() {
+        return Err(Error("quant step"));
+    }
+    let mut quant_step = 90 + step;
+    if step == -32 || step == 31 {
+        let negative = step == -32;
+        let mut quant = 0i32;
+        let mut terminated = false;
+        // `b.pos <= b.end` holds from the overread check above, so
+        // `b.end - b.pos` cannot underflow.
+        while b.end - b.pos >= 5 {
+            let ext = b.read(5) as i32;
+            quant = quant.checked_add(ext).ok_or(Error("quant step"))?;
+            if ext < 31 {
+                terminated = true;
+                break;
+            }
+        }
+        if !terminated {
+            return Err(Error("quant step"));
+        }
+        quant_step = if negative {
+            quant_step.checked_sub(quant)
+        } else {
+            quant_step.checked_add(quant)
+        }
+        .ok_or(Error("quant step"))?;
+    }
+    Ok(quant_step)
+}
+
 // The inverse transform.
 
 /// Half-length inverse MDCT as FFmpeg defines it (`av_tx` MDCT, inverse):
@@ -1507,22 +1547,11 @@ impl Decoder {
                     self.ch[self.channel_indexes[i]].num_vec_coeffs = subframe_len;
                 }
             }
-            // Quantisation step (16-bit samples: 90 * 16 >> 4).
-            let mut quant_step = 90;
-            let step = b.signed(6);
-            quant_step += step;
-            if step == -32 || step == 31 {
-                let negative = step == -32;
-                let mut quant = 0;
-                while b.pos + 5 <= b.end {
-                    let ext = b.read(5) as i32;
-                    quant += ext;
-                    if ext != 31 {
-                        break;
-                    }
-                }
-                quant_step += if negative { -quant } else { quant };
-            }
+            // Quantisation step (16-bit samples: 90 * 16 >> 4):
+            // `decode_quant_step` — an extension run that the stream ends
+            // before terminating is an error, and the checked arithmetic
+            // keeps malformed streams from overflowing.
+            let quant_step = decode_quant_step(b)?;
             if self.channels_for_cur_subframe == 1 {
                 self.ch[self.channel_indexes[0]].quant_step = quant_step;
             } else {
@@ -1531,11 +1560,15 @@ impl Decoder {
                     let c = self.channel_indexes[i];
                     self.ch[c].quant_step = quant_step;
                     if b.bit() {
-                        self.ch[c].quant_step += if modifier_len > 0 {
+                        let delta = if modifier_len > 0 {
                             b.read(modifier_len) as i32 + 1
                         } else {
                             1
                         };
+                        self.ch[c].quant_step = self.ch[c]
+                            .quant_step
+                            .checked_add(delta)
+                            .ok_or(Error("quant step"))?;
                     }
                 }
             }
@@ -1565,7 +1598,11 @@ impl Decoder {
                 let sf = ch.saved_scale_factors[ch.scale_factors];
                 for band in 0..self.num_bands {
                     let end = sfb[band + 1].min(subframe_len);
-                    let exp = ch.quant_step - (ch.max_scale_factor - sf[band]) * ch.scale_factor_step;
+                    let exp = ch.quant_step.saturating_sub(
+                        ch.max_scale_factor
+                            .saturating_sub(sf[band])
+                            .saturating_mul(ch.scale_factor_step),
+                    );
                     let qi = exp - QUANT_MIN;
                     let quant = if qi >= 0 && (qi as usize) < QUANT_LEN {
                         quants[qi as usize]
@@ -2313,10 +2350,12 @@ mod tests {
         (out, total)
     }
 
-    fn subframe_quant_step(quant_fields: &[(u32, u32)]) -> i32 {
+    fn subframe_quant_step(quant_fields: &[(u32, u32)]) -> (Result<(), Error>, i32) {
         let mut dec = Decoder::new(1, 48_000);
         dec.ch[0].num_subframes = 1;
         dec.ch[0].subframe_len[0] = FRAME_SAMPLES;
+        // Sentinel: an error must leave the channel's step exactly as it was.
+        dec.ch[0].quant_step = 77;
         // Subframe header for 1 channel: fill=0, reserved=0, transmit_coefs=1,
         // transmit_num_vec_coeffs=0, followed by the 6-bit step and any extensions.
         let mut fields = vec![(0, 1), (0, 1), (1, 1), (0, 1)];
@@ -2327,34 +2366,203 @@ mod tests {
             pos: 0,
             end,
         };
-        let _ = dec.subframe(&mut b);
-        dec.ch[0].quant_step
+        let result = dec.subframe(&mut b);
+        (result, dec.ch[0].quant_step)
     }
 
     #[test]
     fn quant_step_extension_handles_exact_and_short_bit_boundaries() {
+        // Terminated runs land the step (whatever the subframe does after it —
+        // the packet's tail is synthetic and fails later, without the step's
+        // involvement).
+        //
         // Exact 5-bit boundary (b.pos + 5 == b.end): step=-32 (0b100000), ext=1.
-        assert_eq!(subframe_quant_step(&[(0b10_0000, 6), (1, 5)]), 90 - 32 - 1);
-        // Zero bits remaining for extension: must not reuse initial 6-bit step.
-        assert_eq!(subframe_quant_step(&[(0b10_0000, 6)]), 90 - 32);
-        assert_eq!(subframe_quant_step(&[(0b01_1111, 6)]), 90 + 31);
-        // Loop terminates after reading 31 with < 5 bits left: must not double-count 31.
-        assert_eq!(
-            subframe_quant_step(&[(0b01_1111, 6), (31, 5)]),
-            90 + 31 + 31
-        );
-        assert_eq!(
-            subframe_quant_step(&[(0b10_0000, 6), (31, 5), (0, 4)]),
-            90 - 32 - 31
-        );
+        let (_, value) = subframe_quant_step(&[(0b10_0000, 6), (1, 5)]);
+        assert_eq!(value, 90 - 32 - 1);
         // Multi-chunk extension with extra bits remaining.
-        assert_eq!(
-            subframe_quant_step(&[(0b10_0000, 6), (31, 5), (5, 5), (0, 8)]),
-            90 - 32 - 31 - 5
-        );
-        assert_eq!(
-            subframe_quant_step(&[(0b01_1111, 6), (31, 5), (5, 5), (0, 8)]),
-            90 + 31 + 31 + 5
-        );
+        let (_, value) = subframe_quant_step(&[(0b10_0000, 6), (31, 5), (5, 5), (0, 8)]);
+        assert_eq!(value, 90 - 32 - 31 - 5);
+        let (_, value) = subframe_quant_step(&[(0b01_1111, 6), (31, 5), (5, 5), (0, 8)]);
+        assert_eq!(value, 90 + 31 + 31 + 5);
+        // A run the stream ends before terminating is an error, not a step
+        // made up of whatever came before it (larpcity/larp #6906, GPL-3.0):
+        // zero bits remaining for the extension; a saturated step with no
+        // extension at all; a 31-chunk at the stream's end; a 31-chunk with
+        // fewer than 5 bits left. Each leaves the channel's step alone (the
+        // 77 sentinel above).
+        for fields in [
+            &[(0b10_0000, 6)][..],
+            &[(0b01_1111, 6)][..],
+            &[(0b01_1111, 6), (31, 5)][..],
+            &[(0b10_0000, 6), (31, 5), (0, 4)][..],
+        ] {
+            let (result, value) = subframe_quant_step(fields);
+            assert_eq!(result.unwrap_err(), Error("quant step"), "fields: {fields:?}");
+            assert_eq!(value, 77, "fields: {fields:?}");
+        }
+    }
+
+    /// Writes `n` bits of `value` (MSB first) at `pos` in a zeroed buffer —
+    /// the packet-building primitive the quant-step tests below use
+    /// (larpcity/larp #6906, GPL-3.0-or-later, same family as this crate).
+    fn put_bits(data: &mut [u8], pos: usize, n: u32, value: u32) {
+        for i in 0..n as usize {
+            if value >> (n as usize - 1 - i) & 1 == 1 {
+                data[(pos + i) / 8] |= 1 << (7 - (pos + i) % 8);
+            }
+        }
+    }
+
+    /// Overwrites `n` bits at `pos` (MSB first) with `value`, clearing the
+    /// bits it writes — unlike [`put_bits`], usable over already-set bits.
+    fn set_bits(data: &mut [u8], pos: usize, n: u32, value: u32) {
+        for i in 0..n as usize {
+            let (p, bit) = (pos + i, (value >> (n as usize - 1 - i)) & 1);
+            data[p / 8] = (data[p / 8] & !(0x80 >> (p % 8))) | ((bit as u8) << (7 - p % 8));
+        }
+    }
+
+    /// A mono packet's bits up to and including the quant-step extension
+    /// chunks: one frame at payload bit 0, transmit_coefs on, no vector
+    /// coefficient count, then the 6-bit step and the 5-bit chunks
+    /// (larpcity/larp #6906, GPL-3.0-or-later, same family as this crate).
+    fn start_mono_quant_packet(transmit_num_vec_coeffs: bool, step: i32, chunks: &[u32]) -> (Vec<u8>, usize) {
+        let mut pkt = vec![0u8; PACKET_BYTES];
+        put_bits(&mut pkt, 0, 32, 1 << 26); // 1 frame starting at payload bit 0
+        let mut bw = HEADER_BITS;
+        let mut put = |bits: u32, len: u32| {
+            set_bits(&mut pkt, bw, len, bits);
+            bw += len as usize;
+        };
+        put(0, LENGTH_BITS);
+        put(1, 1); // fixed
+        put(0, 1); // 512 samples
+        put(0, 8); // drc
+        put(0, 1); // trim
+        put(0, 1); // ext fill
+        put(0, 1); // reserved
+        put(1, 1); // transmit_coefs = true
+        put(u32::from(transmit_num_vec_coeffs), 1);
+        if transmit_num_vec_coeffs {
+            put(0, 8); // num_vec_coeffs = 0
+        }
+        put(step as u32 & 0x3f, 6);
+        for &chunk in chunks {
+            put(chunk & 0x1f, 5);
+        }
+        (pkt, bw)
+    }
+
+    /// A mono packet whose frame holds exactly the quant step and its
+    /// extension chunks, then `trailing_bits` ones: the frame declares its
+    /// own length, and decoy 1-bits sit right after its end to catch
+    /// overreads past it.
+    fn build_truncated_mono_quant_packet(step: i32, chunks: &[u32], trailing_bits: usize) -> Vec<u8> {
+        let (mut pkt, mut bw) = start_mono_quant_packet(false, step, chunks);
+        for _ in 0..trailing_bits {
+            set_bits(&mut pkt, bw, 1, 1);
+            bw += 1;
+        }
+        let frame_bits = bw - HEADER_BITS;
+        set_bits(&mut pkt, HEADER_BITS, LENGTH_BITS, frame_bits as u32);
+        // Decoy 1-bits right after the declared frame end to catch overreads past `b.end`.
+        let decoy_bits = (PACKET_BITS - bw).min(16);
+        for i in 0..decoy_bits {
+            set_bits(&mut pkt, bw + i, 1, 1);
+        }
+        pkt
+    }
+
+    #[test]
+    fn xma_packet_hitting_five_bit_quant_step_boundary_decodes_expected_step() {
+        // (larpcity/larp #6906, GPL-3.0-or-later, same family as this crate;
+        // adapted to this port's `Bits`/`Frame`.) The truncated tail fails
+        // the subframe after the step lands, at the end-of-subframe overread
+        // check — never before the step's own boundary case is exercised.
+        // (The source's third section — a fully valid packet with a
+        // coefficient stream — does not transfer: this port's `coefficients`
+        // reads vec4 codes first, where larp's reads a coef0 escape; this
+        // port's noise-stream tests carry the normal-decoding coverage.)
+        for (step, chunks, want) in [
+            (-32, &[1][..], 57),
+            (-32, &[0][..], 58),
+            (31, &[5][..], 126),
+            (31, &[30][..], 151),
+            (-32, &[31, 31, 7][..], -11),
+            (31, &[31, 31, 7][..], 190),
+        ] {
+            let pkt = build_truncated_mono_quant_packet(step, chunks, 0);
+            let p = packet(&pkt, 0).unwrap();
+            assert_eq!(p.frames, 1);
+            let frame = read_frame(&pkt, HEADER_BITS + p.first_frame_bit as usize).unwrap();
+            let mut dec = Decoder::new(1, 48_000);
+            let mut pcm = Vec::new();
+            let err = dec.decode(&frame.data, frame.bits, &mut pcm).unwrap_err();
+            assert_eq!(err, Error("subframe overread"), "step={step} chunks={chunks:?}");
+            assert_eq!(dec.ch[0].quant_step, want, "step={step} chunks={chunks:?}");
+            assert_eq!(pcm.len(), FRAME_SAMPLES);
+            assert!(pcm.iter().all(|&s| s == 0));
+        }
+
+        // Also the direct `subframe` call at `b.pos + 5 == b.end`, on a
+        // two-channel header whose channels both join the subframe.
+        for (step, chunks, want) in [(-32, &[1][..], 57), (31, &[5][..], 126)] {
+            let mut buf = vec![0u8; 16];
+            let mut bw = 0usize;
+            let mut put = |bits: u32, len: u32| {
+                set_bits(&mut buf, bw, len, bits);
+                bw += len as usize;
+            };
+            put(0, 1); // ext fill
+            put(0, 1); // reserved
+            put(0, 1); // chan_xform outer
+            put(1, 1); // no m/s transform
+            put(0, 1); // channel transform type 0
+            put(1, 1); // ch0 transmit_coefs
+            put(1, 1); // ch1 transmit_coefs
+            put(0, 1); // transmit_num_vec_coeffs = false
+            put(step as u32 & 0x3f, 6);
+            for &chunk in chunks {
+                put(chunk & 0x1f, 5);
+            }
+            let mut dec = Decoder::new(2, 48_000);
+            dec.ch[0].num_subframes = 1;
+            dec.ch[0].subframe_len[0] = FRAME_SAMPLES;
+            dec.ch[1].num_subframes = 1;
+            dec.ch[1].subframe_len[0] = FRAME_SAMPLES;
+            let mut b = Bits { data: &buf, pos: 0, end: bw };
+            let err = dec.subframe(&mut b).unwrap_err();
+            assert_eq!(err, Error("subframe overread"));
+            assert_eq!(dec.ch[0].quant_step, want);
+            assert_eq!(dec.ch[1].quant_step, want);
+        }
+    }
+
+    #[test]
+    fn subframe_premature_eof_quant_step_does_not_corrupt_channel_state() {
+        // (larpcity/larp #6906, GPL-3.0-or-later, same family as this crate;
+        // adapted.) A saturated step whose extension run the stream ends
+        // before terminating: an error, with the channel's step left at the
+        // value it had (the 77 sentinel set below), and the output all zero.
+        for (step, chunks, rem) in [
+            (-32, &[][..], 0),
+            (-32, &[][..], 4),
+            (31, &[][..], 0),
+            (31, &[][..], 4),
+            (-32, &[31][..], 0),
+            (-32, &[31][..], 3),
+            (31, &[31][..], 0),
+            (31, &[31][..], 3),
+        ] {
+            let pkt = build_truncated_mono_quant_packet(step, chunks, rem);
+            let frame = read_frame(&pkt, HEADER_BITS).unwrap();
+            let mut dec = Decoder::new(1, 48_000);
+            dec.ch[0].quant_step = 77;
+            let mut pcm = Vec::new();
+            let err = dec.decode(&frame.data, frame.bits, &mut pcm).unwrap_err();
+            assert_eq!(err, Error("quant step"), "step={step} chunks={chunks:?} rem={rem}");
+            assert_eq!(dec.ch[0].quant_step, 77, "step={step} chunks={chunks:?} rem={rem}");
+            assert!(pcm.iter().all(|&s| s == 0));
+        }
     }
 }
