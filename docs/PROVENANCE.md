@@ -425,3 +425,24 @@ path-independent win-check).
 |---|---|---|
 | 986db94 | `LARP_UNBOUNDED_TRACE`: the lowering's computed-offset scalar reads collected per table entry (a non-mutating `slots_read` walk of what `note_slot` notes), carried as `HostShader::unbounded_scalar_reads` (cache round-trip: optional tail, pre-tail entries decode as none), logged by `translate()` with the by-hash program hash — the candidates a `BOUNDED_SCALAR_READS` fix would bound. README rows for the switch and the `LARP_PROMOTE_BINDINGS=0` escape hatch | Original; the black-squares cluster's evidence (vodka #2171's ON/OFF confirmation, #2148/#2173/#2220/#2167 "since 0.7.2" = the promoted-bindings release) and the tree's own mechanism docs (`BOUNDED_SCALAR_READS`: the whole-heap form keeps the view's start but not its end) |
 | 52b56c9, 3f87d42, a0bb2f0 | The top-300 issue triage record, the #1870 git-merge verdict (verified: the fork's journal updater runs no git), the progress ledger's session F row | Issue API pulls; verdicts tied to landed commits verified in the tree |
+
+## Session F — 2026-12-15: the new reference repos + MVFG, the layer's own multi-frame generation
+
+Sources pinned this session: github.com/ByBogdy/victory-bogdy (5797df5,
+GPL-3, victory family), github.com/Praisser/DarlingLucia (a969fd3,
+GPL-3, same larp lineage), github.com/VictoryX-dev/Revive (1bc3772,
+GPL-3, launcher-web only). License-filtered from DarlingLucia's tree:
+fsr.rs/fsrfg.rs/ffx.rs/xefg.rs (AMD FSR / AMD FFX / Intel XeSS — excluded
+paths, not taken); mvfg (vendor-neutral, taken); hudless capture not
+needed (this title's interface is separate present planes).
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `be49165` | `crates/larp-gpu/src/mvfg.rs`, `mvfg.hlsl` | Praisser/DarlingLucia @ `a969fd3` | GPL-3.0-or-later (same lineage) | The eight-pass compute frame generator (port of the PS5-version title's own): clear/prep/keys/scatter/pyramid down-up/resolve, runtime D3DCompile cs_5_1, 96-table descriptor ring, per-context history. The interface pass dropped — our interface is present planes, blended by the presenting side |
+| `be49165` | `crates/larp-gpu/src/dlssfg.rs` | Praisser/DarlingLucia @ `a969fd3` (mechanism), re-done onto this fork's Streamline-era architecture | GPL-3.0-or-later (mechanism carried; code re-shaped) | Generator::{Dlss,Mvfg} plumbing by index; the own generator's presenting side (backbuffer whole-copy/stretched draw, interface planes, overlay panel); the pacer thread (anchor to the first generated picture, supersede-only skipping, LARP_FG_PACE_MADE); own_pictures_for/own_mvfg_for; anchor-deadline/limit helpers + tests; status/prepare/report lines |
+| `be49165` | `crates/larp-game/src/settings.rs`, `launcher/src/controls.ts`, `launcher/src/locales/*.ts` | own (setting surface for the ported generator) | — | Engine choice c("mvfg", 2.0) + neutral label; launcher third segmented choice; MVFG/Mvfg keys in all thirteen locale catalogs (identity — an acronym) |
+| `be49165` + `8274982` | `crates/larp-gpu/src/slotfree.rs` | own passing repair, parallel-duplicated with f707f05 (theirs kept) | — | The table slots' diagnostics calls slotfree::waits(); f707f05's version is the one on main now |
+
+Cold-skip, foldsends (coalesce), tdr, and hudless were audited first and
+found already covered by this fork (shadow's cold_skip module,
+LARP_COALESCE_SENDS, sysreport's TDR lines, Streamline's HUDLess path).
