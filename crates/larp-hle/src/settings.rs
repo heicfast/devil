@@ -1633,25 +1633,16 @@ mod tests {
     fn neural_rendering_scale_defaults_to_auto_with_the_percentage_choices() {
         let def = SETTINGS.iter().find(|setting| setting.target == Target::NeuralRenderingScale).unwrap();
         assert_eq!(def.key, "neural_rendering_scale");
-<<<<<<< HEAD
-        assert_eq!(def.target.layer_default(), Some("auto"));
-        assert_eq!(def.choices[0].text, "auto", "left at default, the tier follows the NGX core's route");
-        for (text, scale) in [("auto", 0.0), ("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
-            let pick = parse(def, text).unwrap().expect("one of the choices");
-            assert_eq!(def.choices[pick].value, scale);
-        }
-=======
         // The auto tier (dlss::nr `6aadd80`): the default ask, which sizes
         // the model's working set by the frame's render.
         assert_eq!(def.target.layer_default(), Some("auto"));
         assert_eq!(def.choices[0].text, "auto", "the auto tier sizes the model by the frame's render");
-        for (text, scale) in [("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
+        for (text, scale) in [("auto", 0.0), ("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
             let pick = parse(def, text).unwrap().expect("one of the choices");
             assert_eq!(def.choices[pick].value, scale);
         }
         // The choices are [auto, 100%, 75%, 50%, 25%]: a number names its
         // choice by value, one past the auto tier.
->>>>>>> e3377bc (test(settings): the neural-rendering scale's default is the auto tier)
         assert_eq!(parse(def, "0.75").unwrap(), Some(2), "a number names its choice too");
         assert_eq!(parse(def, "0.25"), Some(Some(4)));
     }
