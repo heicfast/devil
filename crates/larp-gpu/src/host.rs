@@ -2633,6 +2633,15 @@ pub(crate) struct HostList {
     /// recorded since the list opened. Empty / state-only lists are skipped
     /// at `ExecuteCommandLists` (`Host::submit`).
     gpu_work: std::sync::atomic::AtomicU8,
+    /// True when `deferred.open_uses` may be non-empty: most lists have
+    /// none, so `take_open_uses` skips locking `deferred` for them (set
+    /// with `deferred` locked in `note_open_use`, cleared at the take).
+    has_open_uses: std::sync::atomic::AtomicBool,
+    /// True when `deferred.ends_at_write` may be set: the list's submission
+    /// reads it per write, so the read skips locking `deferred` when it is
+    /// false (set with `deferred` locked in `end_at_write`, cleared at the
+    /// list's reset).
+    has_ends_at_write: std::sync::atomic::AtomicBool,
     /// What depth/twin copies made equal on this list when `gpu_work` is
     /// GPU_TWIN_SYNCED (tracks up to 8 concurrent pairs under `LARP_TWIN_VERSIONING`).
     synced_twin: Mutex<TwinSyncTracker>,
@@ -8054,6 +8063,8 @@ impl Host {
                 refresh_epoch: std::sync::atomic::AtomicU64::new(0),
                 indirect_epoch: std::sync::atomic::AtomicU64::new(0),
                 gpu_work: std::sync::atomic::AtomicU8::new(GPU_EMPTY),
+                has_open_uses: std::sync::atomic::AtomicBool::new(false),
+                has_ends_at_write: std::sync::atomic::AtomicBool::new(false),
                 synced_twin: Mutex::new(TwinSyncTracker::default()),
                 barrier_batches: Mutex::default(),
                 has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
@@ -12639,6 +12650,8 @@ impl HostList {
         self._alive.used();
         self.id.store(fresh_id(), Ordering::Relaxed);
         self.gpu_work.store(GPU_EMPTY, Ordering::Relaxed);
+        self.has_open_uses.store(false, Ordering::Relaxed);
+        self.has_ends_at_write.store(false, Ordering::Relaxed);
         let dirty = self.dirty.swap(0, Ordering::Relaxed);
         if dirty & DIRTY_SYNCED_TWIN != 0 {
             self.synced_twin.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -13752,11 +13765,14 @@ impl HostList {
     /// fence behind it, and the write counts from that signal.
     pub(crate) fn end_at_write(&self) {
         self.deferred().ends_at_write = true;
+        self.has_ends_at_write.store(true, Ordering::Release);
     }
 
     /// Whether [`HostList::end_at_write`] was said since the list's reset.
+    /// A lock-free read of the flag `end_at_write` keeps true: most lists
+    /// end no write, and every write's marking reads this.
     pub(crate) fn ends_at_write(&self) -> bool {
-        self.deferred().ends_at_write
+        self.has_ends_at_write.load(Ordering::Acquire)
     }
 
     /// A mapped upload buffer of `size` bytes, alive until the list is
@@ -14078,6 +14094,7 @@ impl HostList {
             return false;
         }
         d.open_uses.push(object.clone());
+        self.has_open_uses.store(true, Ordering::Release);
         drop(d);
         #[cfg(feature = "diagnostics")]
         crate::bufobj::used_open(object);
@@ -14095,7 +14112,12 @@ impl HostList {
     /// The buffer objects noted by [`HostList::note_open_use`] since the
     /// reset, taken (at the list's submission).
     pub(crate) fn take_open_uses(&self) -> Vec<std::sync::Arc<crate::bufobj::Object>> {
-        std::mem::take(&mut self.deferred().open_uses)
+        if !self.has_open_uses.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let mut d = self.deferred();
+        self.has_open_uses.store(false, Ordering::Relaxed);
+        std::mem::take(&mut d.open_uses)
     }
 
     /// What the list's refreshes are at: its number and how often
