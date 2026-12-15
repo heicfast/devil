@@ -2254,6 +2254,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // is made. The console DXGI shim always reports AMD and is not the
         // host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
+        // GTX 16-series cards (DXR 1.0 only) cannot run inline ray queries: turn the
+        // translator's ray-query stubs on for them (vodka #1407).
+        set_ray_query_stub_for(&device);
         // For the preload workers' placement (crate::affinity): whether the
         // host device is a discrete NVIDIA card.
         HOST_NVIDIA.store(nvidia, Ordering::Relaxed);
@@ -2379,6 +2382,49 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
 /// barriers (`crate::barriers`), and a title texture's host texture is
 /// made in the layout the title names, which `ID3D12Device10` takes. The
 /// error names the missing one; a device without it is no host device.
+/// Turns the translator's ray-query stubs on (`larp_shader::emit::set_ray_query_stub`) when
+/// `device` cannot run inline ray queries (ray-tracing tier below 1.1: GTX 16 cards, DXR in
+/// the driver's software path). Without them every program of the sites table would make a
+/// pipeline the driver refuses, and its dispatches would be dropped, leaving its outputs
+/// stale (see-through walls, light floods, colour speckles). `LARP_RT_STUB=off` keeps the
+/// old behaviour; `LARP_RT_STUB=on` forces the stubs on any device (for comparison).
+fn set_ray_query_stub_for(device: &ID3D12Device) {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS5,
+            (&raw mut options).cast(),
+            size_of_val(&options) as u32,
+        )
+    };
+    let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
+    let below = tier < D3D12_RAYTRACING_TIER_1_1.0;
+    let asked = std::env::var("LARP_RT_STUB").unwrap_or_default().trim().to_ascii_lowercase();
+    let on = match asked.as_str() {
+        "off" | "0" | "false" => false,
+        "on" | "1" | "true" => true,
+        _ => below,
+    };
+    larp_shader::emit::set_ray_query_stub(on);
+    if on {
+        let hits = larp_shader::emit::ray_query_stub_hit_list();
+        let hits = if hits.first() == Some(&u64::MAX) {
+            "all".to_owned()
+        } else if hits.is_empty() {
+            "none".to_owned()
+        } else {
+            hits.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",")
+        };
+        tracing::info!(
+            tier = format_args!("{}.{}", tier / 10, tier % 10),
+            hits = %hits,
+            "host ray tracing: inline ray queries stubbed (LARP_RT_STUB): the traced programs run, \
+             every query misses except in the programs LARP_RT_STUB_HIT lists"
+        );
+    }
+}
+
 fn enhanced_barriers(device: &ID3D12Device) -> Result<(), DeviceFailure> {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
     // SAFETY: writes `options` of the given size.

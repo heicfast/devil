@@ -304,6 +304,15 @@ fn build() -> &'static [u8; 32] {
         // And whether the host is NVIDIA's, whose graphics stages read user
         // data at rows the driver cannot know (`larp_shader::emit::USER_ZERO`).
         hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
+        // The ray-query stubs (`host.rs`, `set_ray_query_stub_for`) and the programs whose
+        // stubs hit change what the listed programs translate to.
+        if larp_shader::emit::ray_query_stub() {
+            hash.update(b"rq-stub");
+            for h in larp_shader::emit::ray_query_stub_hit_list() {
+                hash.update(&h.to_le_bytes());
+            }
+            hash.update(&[0]);
+        }
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.

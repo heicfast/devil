@@ -137,6 +137,7 @@ pub use lower::{
     host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia,
     set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
 };
+pub use lower::{ray_query_stub, ray_query_stub_hit_list, ray_query_stub_hits, set_ray_query_stub};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,

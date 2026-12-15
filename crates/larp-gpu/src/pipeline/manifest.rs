@@ -1292,6 +1292,15 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     hash.update(&larp_shader::emit::host_max_wave().to_le_bytes());
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
+    // The ray-query stubs (`crate::shader_cache`'s key mixes them the same way): the
+    // listed programs translate to fixed-answer stubs on hosts below tier 1.1.
+    if larp_shader::emit::ray_query_stub() {
+        hash.update(b"rq-stub");
+        for h in larp_shader::emit::ray_query_stub_hit_list() {
+            hash.update(&h.to_le_bytes());
+        }
+        hash.update(&[0]);
+    }
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in larp_shader::SWITCHES {
