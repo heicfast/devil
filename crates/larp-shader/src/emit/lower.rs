@@ -18610,7 +18610,8 @@ mod class_check_tests {
     fn pure_infinity_class_check_does_not_gate_legacy_mul() {
         // `lit(0x204)` = the pure `±Inf` check of `safe_rcp_inf`: exempt.
         assert!(!is_nan_or_finite_class_check(&class_inst(0x204)));
-        assert!(!is_nan_or_finite_class_check(&class_inst(0x205)));
+        // `0x205` also tests bit 0 (signaling NaN): stays a class check.
+        assert!(is_nan_or_finite_class_check(&class_inst(0x205)));
         // `0x307` tests ±Inf plus NaN (bit 7): stays a class check.
         assert!(is_nan_or_finite_class_check(&class_inst(0x307)));
         // Any other mask (NaN only, 0x7): stays a class check.
