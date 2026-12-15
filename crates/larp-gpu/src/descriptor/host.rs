@@ -1569,12 +1569,24 @@ impl HostHeap {
     /// nor has any memory before the card buffer is made, when the heap is
     /// not fed, or when the slot is not the one shaders know.
     pub(crate) fn heap_view(&self, address: u64, size: u32) -> Option<u32> {
+        let at = self.heap_offset(address, size)?;
+        at.is_multiple_of(16).then(|| (at / 16) as u32)
+    }
+
+    /// [`Self::heap_view`] of a buffer view's bytes on any 4 bytes: the bits
+    /// of a list's dword under `larp_shader::emit::BYTES_IN_HEAP`, its
+    /// units and its place (`BYTES_PLACE`).
+    pub(crate) fn heap_bytes(&self, address: u64, size: u32) -> Option<u32> {
+        placed_units(self.heap_offset(address, size)?)
+    }
+
+    /// The byte at which the `size` bytes at title address `address` begin
+    /// in the heap view, if they lie in it.
+    fn heap_offset(&self, address: u64, size: u32) -> Option<u64> {
         use std::sync::atomic::Ordering::{Acquire, Release};
         let (range, tried) = &self.heap_view;
-        let within = |start: u64, end: u64| {
-            (address >= start && address + u64::from(size) <= end && (address - start).is_multiple_of(16))
-                .then(|| ((address - start) / 16) as u32)
-        };
+        let within =
+            |start: u64, end: u64| (address >= start && address + u64::from(size) <= end).then(|| address - start);
         // (The end is stored last: with it, the start is there.)
         let end = range[1].load(Acquire);
         let start = range[0].load(Acquire);
@@ -5691,4 +5703,13 @@ mod tests {
         assert!(changed.is_empty());
         assert!(drain_buffer_changes(&changed).is_empty());
     }
+}
+
+/// The bits under `larp_shader::emit::BYTES_IN_HEAP` of a list's dword for
+/// bytes `at` bytes into the heap view, if `at` is on 4 bytes: its units of
+/// 16 bytes, and in `BYTES_PLACE` its steps of 4 bytes into the first.
+fn placed_units(at: u64) -> Option<u32> {
+    let place = larp_shader::emit::BYTES_PLACE;
+    at.is_multiple_of(4)
+        .then(|| (at / 16) as u32 | ((at % 16 / 4) as u32) << place.trailing_zeros())
 }
