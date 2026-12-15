@@ -1726,6 +1726,7 @@ fn commit_ranges_with(
 
 /// [`commit_ranges_with`] over the real host calls, as the walk uses
 /// (vodka #6901's shape).
+#[cfg(test)]
 fn commit_ranges(
     physical: &mut Physical,
     gaps: &[Range<usize>],
@@ -1733,7 +1734,7 @@ fn commit_ranges(
     views: &[(Range<usize>, Slice)],
     protect: u32,
 ) -> Result<(), u32> {
-    commit_ranges_with(physical, gaps, private, views, protect, commit_private, |p, at, len, slice| {
+    commit_ranges_with(physical, gaps, private, views, protect, commit_private, |_p, at, len, slice| {
         commit(at, len, slice)
     })
 }
@@ -2749,7 +2750,7 @@ mod default_allocator_tests {
 #[cfg(test)]
 mod late_commit_tests {
     use super::*;
-    use super::placeholder_tests::{placeholders_cut, PAGES};
+    use super::placeholder_tests::placeholders_cut;
 
     // The Physical map is process-global and these tests touch host pages:
     // serialize them against each other.
