@@ -486,6 +486,16 @@ impl Shader {
                         }
                     }
                 }
+                // Taken once, called unconditionally so a program that did not reach the tail
+                // clears any note left by an earlier one on this thread (as `live_quads_fell_back`).
+                if let Some(hash) = larp_shader::emit::wave64_tail() {
+                    tracing::warn!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        program = %hash,
+                        "wave64 audit: this program reached the wave64 tail, every mask and lane read per host wave"
+                    );
+                }
                 #[cfg(feature = "diagnostics")]
                 if done.is_ok() && self.stage == "pixel" {
                     let kills = larp_shader::emit::live_quad_kills(&self.container);
