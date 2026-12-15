@@ -605,3 +605,10 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   when the GPU is the bound) — a real FPS feature whose integration with
   the fork's DLSS scale (`dlss::ask_scale`) and a GPU-timestamp source
   needs its own design pass before landing.
+- `crates/larp-gpu/src/host/sendprep.rs` (+6) and
+  `crates/larp-gpu/src/host.rs` (+4) — the line's in-flight writes
+  borrowed under the line Mutex instead of cloned out of it (sendprep's
+  plan and ReadSettle::begin), from Krighz/DarlingLucia @ 25e83af
+  (GPL-3.0-or-later, same license as this tree); the same commit's
+  quick_weight and collection rewrites were already this tree's. Commit:
+  260fc1d.
