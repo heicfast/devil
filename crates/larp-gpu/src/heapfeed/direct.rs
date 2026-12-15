@@ -69,13 +69,14 @@ pub(crate) fn wanted() -> bool {
 }
 
 fn requested(value: Option<&str>) -> bool {
-    value.is_some_and(|v| {
-        let v = v.trim();
-        v == "1"
-            || v.eq_ignore_ascii_case("auto")
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-    })
+    // Auto-on where the host supports GPU_UPLOAD heaps (the real gate is
+    // [`mapped_heap_allowed`], read at heap creation: a host without the
+    // feature falls back to the copy queue): `LARP_HEAP_DIRECT=0` is the
+    // opt-out. VGLALALA/vodka-rdna#79, first as LarpCity #5707.
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
 }
 
 /// Whether the fed heap may be made in CPU-mapped card memory: requires
@@ -518,14 +519,17 @@ mod tests {
     }
 
     #[test]
-    fn direct_is_opt_in_by_default() {
-        assert!(!super::requested(None));
-        for value in ["auto", "1", "on", " TRUE "] {
+    fn direct_is_on_unless_asked_off_and_the_feature_gates_it() {
+        assert!(super::requested(None), "auto-on where the host has the feature");
+        for value in ["auto", "1", "on", " TRUE ", "unknown"] {
             assert!(super::requested(Some(value)), "{value}");
         }
-        for value in ["0", "off", " false ", "OFF", "unknown"] {
+        for value in ["0", "off", " false ", "OFF", "NO"] {
             assert!(!super::requested(Some(value)), "{value}");
         }
+        // The feature gate stays the real one: no GPU upload heap, no direct heap.
+        assert!(!mapped_heap_allowed(false));
+        assert!(mapped_heap_allowed(true));
     }
 
     #[test]

@@ -100,8 +100,9 @@ dropped as the duplicate), and the launcher test suite's sandbox gap
   decide whether `1` should ship default-on (the counts are the answer).
 - The staging knob's 60 s default wants a frametimes comparison on a
   streaming-heavy scene (5 s vs 60 s) before it is called settled.
-- vodka-rdna's `GPU_UPLOAD direct fed heap` auto-enable (LARP_HEAP_DIRECT)
-  was not verified absent this session — the first check next time.
+- ~~vodka-rdna's `GPU_UPLOAD direct fed heap` auto-enable~~ — landed as the
+  session's eighth commit (`LARP_HEAP_DIRECT` auto-on where the host has
+  the feature, `=0` the opt-out; the feature check stays the gate).
 - The `LARP_FG_PACE_MADE`/anchor-deadline line the MVFG port added now
   has this session's clamp: a hardware A/B (`=0` vs on) would close its
   loop the same way even pacing's did.
