@@ -150,3 +150,26 @@ pipeline working end to end.
   validation, as designed.
 - larp's shader-variant build matrix and `pipeline/catalog.rs` mmap
   (medium-effort items from §2) not yet landed; next session's candidates.
+
+
+## 9. Session 8 (this session): catalog mmap + wide-heap shader variants
+
+Sandbox was recycled (fresh clone; toolchain rebuilt: rustup 1.98.1 +
+windows-gnu target, llvm-mingw 20230614 Linux-hosted with modern mingw-w64
+d3d12.h to satisfy D3D12MemAlloc). Two designed medium-effort items landed:
+
+| Commit | Item | Validation |
+|---|---|---|
+| `5b96cb3` | **pipeline/catalog.rs**: the listed-pipelines, shader-store and warm-manifest files are now read through a read-only file mapping (`Catalog`) instead of whole-file private Vec copies; torn tails are cut by allocation-free valid-length walks (list_whole/shader_whole/records_whole/decode_whole) and copied only when a kill left a torn record (the writer truncates next append; Windows won't truncate a mapped file). `LARP_CATALOG_MMAP=0` copies instead. Warm-cache starts keep tens of MiB out of private commit; pages stay file-cache-backed and reclaimable. Listed log line gains `catalog_bytes`/`catalog_mmap`. | Windows-target check+clippy clean; 4 catalog unit tests pass standalone on Linux (switch parsing, missing file, torn-tail cut, mapped-vs-copied parity) |
+| `e5fa806` | **wide-heap shader variant build matrix**: every replacement source including view_heap_layout.hlsli (4 of them + the shadow -Od sidecar) is now compiled twice by build.rs — portable 1M and `-DLARP_VIEW_HEAP_SIZE=2097152u` into `heap-2097152/` (+ `nvidia-od/heap-2097152/`); staging copies the subfolders. `shader_replace` loads each as `File.wide` (inheriting declarations; broken = refused-not-fatal) and picks it whenever `view_heap_limit() == (1<<21)-1`; the -Od pick and warm-manifest identity fold in the same selection. Fixes a real correctness bug: on `LARP_UNCAPPED_VIEWS=1` hosts the replacements silently used 1M slot math on a 2M heap. | Windows-target check+clippy clean; 2 new unit tests (pick_for_heap, attach_wide_variants refusal) |
+
+Deferred with cause: the larp-amd diagnostics batch (hitch.rs/sysreport.rs/
+vramtrace.rs/frametimes.rs) — our tree already carries the HITCH_* slot
+machinery from the v0.7.5 absorption; the deeper module needs careful wiring
+to our submitzones/host shapes and was not rushed (correctness over speed).
+
+Environment note for next session: llvm-mingw extracted at
+/home/z/my-project/mingw/root (bin symlinks for gcc/g++ names), the old
+bundled d3d12.h must be replaced with mingw-w64 master's d3d12.h
+(D3D12_HEAP_FLAG_HARDWARE_PROTECTED era), and `rustup target add
+x86_64-pc-windows-gnu --toolchain 1.98.1`.

@@ -161,3 +161,19 @@ references it) — Windows-target lib+tests are the gate and are green.
 | `f54932a` | `crates/larp-gpu/src/frame/sleep.rs`, `frame.rs` | hrydgard/ppsspp @ `06efa71f29d1cc02da0dd1fabe781a8a627fe2e4` | GPL-2.0-or-later (GPL-3 tree: mechanism-only re-implementation, no code copied — hand-written Rust from the published mechanism) | `sleep_precise` high-resolution waitable-timer frame pacing: per-thread `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` timer, slices under the scheduler quantum, 1 ms spin tail; replaces `thread::sleep`+1.5 ms spin. ppsspp is GPL-2.0-or-later; per the no-GPL2-copy rule the mechanism was re-implemented in original Rust, not copied |
 
 Research corpus cloned under `/home/z/research/` (13 repos: xenia, xenia-canary, xemu, cxbx-reloaded, dolphin, pcsx2, rpcs3, ppsspp, mupen64plus-core, pcsx-redux, darner, xenia-manager, vodka-upstream). Gap analysis verdict: fence epochs/allocator pooling/staging arenas/VRAM budget/mips trim/deferred retire already exist in this fork; the highest-value genuine gaps found and landed: precision frame pacing (f54932a). Deferred candidates (documented, not yet landed): xenia-canary readback-buffer age eviction tiers (command_processor.h:215), pcsx2 host-texture recycle pool (GSDevice.cpp:686), xenia arena retention policy (arena.cc:39).
+
+## Session 8 (2026-12-15, later)
+
+- `crates/larp-gpu/src/pipeline/catalog.rs` — adapted from larpcity/larp
+  (GPL-3.0-or-later, same license). Torn-record copy semantics, mmap switch
+  (`LARP_CATALOG_MMAP`) and test set kept; unused-by-this-tree accessors
+  dropped.
+- `pipeline/created.rs`, `pipeline/manifest.rs`, `pipeline/make.rs` —
+  integration points written for this tree's shapes (our created.rs keeps
+  streaming batch hashing; manifest decode_whole wraps our `decode`).
+- `shader_replace.rs` wide variants + `apps/larp/build.rs` variant matrix —
+  design adapted from larpcity/larp's build matrix and picker; this tree's
+  File/staging/identity shapes kept; the -Od wide fallback path is new here.
+- Deferred: larp-amd hitch.rs/sysreport.rs/vramtrace.rs/frametimes.rs (our
+  HITCH_* slots already cover the v0.7.5-era surface; full module needs
+  careful submitzones wiring).
