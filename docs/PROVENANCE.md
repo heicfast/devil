@@ -426,7 +426,7 @@ path-independent win-check).
 | 986db94 | `LARP_UNBOUNDED_TRACE`: the lowering's computed-offset scalar reads collected per table entry (a non-mutating `slots_read` walk of what `note_slot` notes), carried as `HostShader::unbounded_scalar_reads` (cache round-trip: optional tail, pre-tail entries decode as none), logged by `translate()` with the by-hash program hash — the candidates a `BOUNDED_SCALAR_READS` fix would bound. README rows for the switch and the `LARP_PROMOTE_BINDINGS=0` escape hatch | Original; the black-squares cluster's evidence (vodka #2171's ON/OFF confirmation, #2148/#2173/#2220/#2167 "since 0.7.2" = the promoted-bindings release) and the tree's own mechanism docs (`BOUNDED_SCALAR_READS`: the whole-heap form keeps the view's start but not its end) |
 | 52b56c9, 3f87d42, a0bb2f0 | The top-300 issue triage record, the #1870 git-merge verdict (verified: the fork's journal updater runs no git), the progress ledger's session F row | Issue API pulls; verdicts tied to landed commits verified in the tree |
 
-## Session F — 2026-12-15: the new reference repos + MVFG, the layer's own multi-frame generation
+## Session G — 2026-12-15: the new reference repos + MVFG, the layer's own multi-frame generation
 
 Sources pinned this session: github.com/ByBogdy/victory-bogdy (5797df5,
 GPL-3, victory family), github.com/Praisser/DarlingLucia (a969fd3,
