@@ -24,8 +24,12 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
-    let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
-    let mut prepared = larp_loader::prepare(&original)?;
+    // The loader takes ownership of the file's bytes: no second full copy
+    // of the image is made at startup. (larp #6868, adapted from
+    // larpcity/larp d420e192, GPL-3.0-or-later, same lineage.)
+    let mut prepared = larp_loader::prepare_owned(
+        std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?,
+    )?;
     let hash = prepared.original_hash.to_hex();
     match larp_game::identify(&hash) {
         Some(build) => println!("build          {} ({hash})", build.label),
@@ -64,9 +68,9 @@ pub fn run(
     // The program is mapped from the copy `load` wrote: the file's bytes
     // and their patched copy are not read again, and were held for the
     // whole run (two blocks of 114.7 MB each for the title, in
-    // physical memory: one run's memory map).
+    // physical memory: one run's memory map). The owned preparation kept
+    // only one of the two in the first place. (larp #6868, adapted.)
     drop(prepared);
-    drop(original);
     larp_hle::runtime::set_main_image(image.base());
     larp_hle::runtime::set_image_path(image.base(), exe);
     larp_hle::modules::kernel::set_title_args(exe, title_args);
