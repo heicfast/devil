@@ -167,7 +167,7 @@ const NONE: u32 = u32::MAX;
 /// the empty top level and the counters' buffer.
 struct Ready {
     device: ID3D12Device5,
-    rt_host: RtHost,
+    rt_host: &'static crate::vendor::HostPolicy,
     decode: Pass,
     positions: Pass,
     /// The empty top level (built and run before anything could bind it),
@@ -333,7 +333,7 @@ fn make_ready() -> Option<Ready> {
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
     Some(Ready {
         device,
-        rt_host: RtHost { nvidia: larp_shader::emit::host_nvidia() },
+        rt_host: crate::vendor::policy(),
         decode,
         positions,
         empty,
@@ -1204,28 +1204,6 @@ struct CopyPlan {
     compact: Option<u64>,
     size: u64,
     keep_query: bool,
-}
-
-/// Adapted from @lysergia25's larpcity/larp #6204 and @dekrom's #4021.
-/// On NVIDIA under vkd3d-proton, refitting a compacted structure can fault
-/// the GPU (Xid 13/109). The size answer and the copy must agree.
-#[derive(Clone, Copy)]
-struct RtHost {
-    nvidia: bool,
-}
-
-impl RtHost {
-    /// NVIDIA under Proton kept whole structure storage on an updatable
-    /// build; on the native host this never applies.
-    fn keep_whole(self, updatable: bool) -> bool {
-        self.nvidia && updatable
-    }
-
-    /// NVIDIA under Proton ordered position copies before builds; on the
-    /// native host this never applies.
-    fn order_position_copies(self, copied: bool) -> bool {
-        self.nvidia && copied
-    }
 }
 
 /// Both kinds are copied to the title, but only a GPU slot gets a post-build query.
@@ -4009,7 +3987,7 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
 /// In place of the DLL's `CopyRaytracingAccelerationStructure(list, dest, source, mode)`: a
 /// copy in the compacting mode (D3D12's, 1) of a source built with `ALLOW_COMPACTION` whose
 /// compacted size is final after the producer has retired compacts to that size unless
-/// [`RtHost::keep_whole`] applies. Any other copy is a clone, counted by why.
+/// [`crate::vendor::HostPolicy::keep_whole`] applies. Any other copy is a clone, counted by why.
 /// The copy is made at its destination, in its block, when
 /// its size fits the range the title gave it ([`placed`]).
 pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
@@ -4575,19 +4553,26 @@ mod compaction_tests {
         needs_blas_slab, resolved_build_flags,
     };
 
+    fn rt_policy(wine: bool, nvidia: bool) -> crate::vendor::HostPolicy {
+        use crate::vendor::{HostPolicy, Vendor};
+        HostPolicy::defaults(if nvidia { Vendor::Nvidia } else { Vendor::Amd }, 0, "", wine, || None)
+    }
+
     #[test]
     fn only_updatable_structures_on_nvidia_wine_refuse_a_stable_compaction() {
-        use super::{RtHost, SizeSlot, Versions, copy_plan};
+        use super::{SizeSlot, Versions, copy_plan};
         let mut versions = Versions::<u64>::new();
         let source = versions.record(256);
         versions.submit(&source, false).unwrap();
-        for (nvidia, updatable, whole) in [
-            (true, true, true),
-            (true, false, false),
-            (false, true, false),
-            (false, false, false),
+        // The keep-whole answer comes from the vendor policy: NVIDIA under
+        // Wine keeps whole updatable storage; native does not.
+        for (wine, nvidia, updatable, whole) in [
+            (true, true, true, true),
+            (true, true, false, false),
+            (false, true, true, false),
+            (true, false, true, false),
         ] {
-            let host = RtHost { nvidia };
+            let host = rt_policy(wine, nvidia);
             let keep_whole = host.keep_whole(updatable);
             let mut reported = 0;
             let slot = SizeSlot::new(3, keep_whole, || reported = 4096);
@@ -4604,11 +4589,13 @@ mod compaction_tests {
     }
 
     #[test]
-    fn nvidia_orders_position_copies_before_builds() {
-        for nvidia in [true, false] {
-            let host = super::RtHost { nvidia };
+    fn nvidia_wine_orders_position_copies_before_builds() {
+        // Through the vendor policy: only NVIDIA under Wine orders the
+        // position copies before builds; native does not.
+        for (wine, nvidia, orders) in [(true, true, true), (false, true, false), (true, false, false)] {
+            let host = rt_policy(wine, nvidia);
             assert!(!host.order_position_copies(false));
-            assert_eq!(host.order_position_copies(true), nvidia);
+            assert_eq!(host.order_position_copies(true), orders);
         }
     }
 
@@ -8209,7 +8196,7 @@ mod meshlet_bounds_tests {
             for &idx in indices {
                 buf.extend_from_slice(&idx.to_le_bytes());
             }
-            while buf.len() % 4 != 0 {
+            while !buf.len().is_multiple_of(4) {
                 buf.push(0);
             }
             let ib_bytes = (buf.len() - bias) as u32;

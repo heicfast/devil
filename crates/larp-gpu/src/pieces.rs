@@ -1191,7 +1191,7 @@ mod upload_tests {
         // for 1.5 s instead of 5 s. Figures cannot be injected into settle's
         // global read, so the threshold itself carries the branch.)
         let loose = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 4 << 30 };
-        let tight = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 8 << 30 - 1 };
+        let tight = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: (8 << 30) - 1 };
         assert_eq!(empty_retires_after(None), EMPTY_US);
         assert_eq!(empty_retires_after(Some(loose)), EMPTY_US);
         assert_eq!(empty_retires_after(Some(tight)), EMPTY_TIGHT_US);

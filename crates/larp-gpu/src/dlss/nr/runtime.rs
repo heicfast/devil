@@ -5,6 +5,7 @@ mod direct;
 
 use super::{Host, Map, OnceLock, succeeded};
 use crate::dlss::{CreateFeature, DestroyParams, EvaluateFeature, Ngx, ReleaseFeature};
+use crate::vendor::Vendor;
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::os::windows::ffi::OsStringExt;
@@ -34,12 +35,72 @@ enum Card {
     Blackwell,
 }
 
-fn card(vendor: u32, name: &str) -> Option<Card> {
-    if vendor != 0x10de {
+// Keep in sync with neuralRenderingGpu in launcher/src/render.ts. Workstation
+// numbers overlap across architectures, so require the full family branding.
+fn workstation_card(model: &[&str]) -> Option<Card> {
+    match model {
+        ["PRO", "6000", "BLACKWELL", "WORKSTATION", "EDITION"]
+        | [
+            "PRO",
+            "6000",
+            "BLACKWELL",
+            "MAX-Q",
+            "WORKSTATION",
+            "EDITION",
+        ]
+        | ["PRO", "4000", "BLACKWELL", "SFF", "EDITION"] => return Some(Card::Blackwell),
+        _ => {}
+    }
+    let model = match model {
+        [base @ .., "LAPTOP" | "MOBILE", "GPU"] | [base @ .., "LAPTOP" | "MOBILE"] => base,
+        _ => model,
+    };
+    match model {
+        [
+            "A400" | "A500" | "A1000" | "A2000" | "A3000" | "A4000" | "A4500" | "A5000" | "A5500"
+            | "A6000",
+        ]
+        | ["A1000", "6GB"]
+        | ["A2000", "8GB" | "12GB"]
+        | ["A3000", "12GB"] => Some(Card::Legacy),
+        [
+            "2000" | "3000" | "3500" | "4000" | "5000" | "6000",
+            "ADA",
+            tail @ ..,
+        ]
+        | ["4000", "SFF", "ADA", tail @ ..]
+            if matches!(tail, [] | ["GENERATION"]) =>
+        {
+            Some(Card::Legacy)
+        }
+        [
+            "PRO",
+            "500" | "1000" | "2000" | "3000" | "4000" | "4500" | "5000" | "6000",
+            "BLACKWELL",
+        ]
+        | [
+            "500" | "1000" | "2000" | "3000" | "4000" | "4500" | "5000" | "6000",
+            "BLACKWELL",
+            "GENERATION",
+        ] => Some(Card::Blackwell),
+        _ => None,
+    }
+}
+
+fn card(vendor: Vendor, wine: bool, name: &str) -> Option<Card> {
+    if vendor != Vendor::Nvidia || wine {
         return None;
     }
     let name = name.to_ascii_uppercase();
     let mut parts = name.trim_end_matches('\0').split_ascii_whitespace();
+    // Workstation cards first: their numbers overlap GeForce's across
+    // architectures, so the full family branding is required.
+    let mut workstation = parts.clone();
+    if let Some(first) = workstation.next()
+        && (first == "RTX" || (first == "NVIDIA" && workstation.next() == Some("RTX")))
+    {
+        return workstation_card(&workstation.collect::<Vec<_>>());
+    }
     if !parts.any(|word| word == "GEFORCE") || parts.next() != Some("RTX") {
         return None;
     }
@@ -447,8 +508,12 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
     let desc = host
         .nr_adapter()
         .ok_or("Cannot identify the selected GPU")?;
-    let card = card(desc.VendorId, &String::from_utf16_lossy(&desc.Description))
-    .ok_or("Requires GeForce RTX 20/30/40/50 on native Windows")?;
+    let card = card(
+        Vendor::from(desc.VendorId),
+        crate::host::on_wine(),
+        &String::from_utf16_lossy(&desc.Description),
+    )
+    .ok_or("Requires an eligible NVIDIA RTX GPU on native Windows")?;
     let ngx = crate::dlss::ngx().ok_or(NO_NGX)?;
     let exe = std::env::current_exe().map_err(|_| "Cannot locate the program folder")?;
     let program = exe.parent().ok_or("Cannot locate the program folder")?;
@@ -732,9 +797,10 @@ mod tests {
             "GeForce RTX 5070 Ti",
             "NVIDIA GeForce RTX 5080\0",
         ] {
-            assert!(card(0x10de, name).is_some());
-            assert!(card(0x1002, name).is_none());
-            assert!(card(0x8086, name).is_none());
+            assert!(card(Vendor::Nvidia, false, name).is_some());
+            assert!(card(Vendor::Nvidia, true, name).is_none());
+            assert!(card(Vendor::Amd, false, name).is_none());
+            assert!(card(Vendor::Intel, false, name).is_none());
         }
         for name in [
             "NVIDIA GeForce GTX 1080 Ti",
@@ -750,7 +816,55 @@ mod tests {
             "GeForce RTX 50900",
             "",
         ] {
-            assert!(card(0x10de, name).is_none());
+            assert_eq!(card(Vendor::Nvidia, false, name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn workstation_models_require_native_nvidia_and_identify_the_architecture() {
+        let legacy = [
+            "RTX A400",
+            "RTX A500 Laptop GPU",
+            "RTX A1000 6GB Laptop GPU",
+            "RTX A2000",
+            "RTX A2000 8GB Laptop GPU",
+            "RTX A2000 12GB",
+            "RTX A3000 12GB Laptop GPU",
+            "RTX A4000 Mobile",
+            "NVIDIA RTX A4500",
+            "  nViDia  rTx\ta4500 Laptop GPU\0\0",
+            "RTX A5000",
+            "RTX A5500 Mobile GPU",
+            "RTX A6000",
+            "RTX 2000 Ada Generation",
+            "RTX 3000 Ada Generation Laptop GPU",
+            "RTX 3500 Ada Laptop GPU",
+            "NVIDIA RTX 4000 Ada Generation",
+            "RTX 4000 SFF Ada Generation",
+            "RTX 5000 Ada",
+            "RTX 6000 ADA GENERATION",
+        ];
+        let blackwell = [
+            "RTX PRO 500 Blackwell Generation Laptop GPU",
+            "RTX PRO 1000 Blackwell Mobile",
+            "RTX PRO 2000 Blackwell",
+            "RTX PRO 3000 Blackwell Laptop GPU",
+            "RTX PRO 4000 Blackwell SFF Edition",
+            "RTX PRO 4500 Blackwell",
+            " nvidia RTX pro  5000 Blackwell Generation Laptop GPU ",
+            "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+            "RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        ];
+        for (names, expected) in [
+            (&legacy[..], Card::Legacy),
+            (&blackwell[..], Card::Blackwell),
+        ] {
+            for name in names {
+                assert_eq!(card(Vendor::Nvidia, false, name), Some(expected), "{name}");
+                assert_eq!(card(Vendor::Nvidia, true, name), None, "{name}");
+                assert_eq!(card(Vendor::Amd, false, name), None, "{name}");
+                assert_eq!(card(Vendor::Intel, false, name), None, "{name}");
+            }
         }
     }
 
@@ -817,13 +931,33 @@ mod tests {
             available: Some(1),
             ..Default::default()
         };
-        for name in [
-            "GeForce RTX 2080",
-            "GeForce RTX 3070",
-            "GeForce RTX 4090",
-            "GeForce RTX 5090",
+        for (name, expected) in [
+            ("GeForce RTX 2080", Card::Legacy),
+            ("GeForce RTX 3070", Card::Legacy),
+            ("GeForce RTX 4090", Card::Legacy),
+            ("GeForce RTX 5090", Card::Blackwell),
+            ("NVIDIA RTX A4500", Card::Legacy),
+            ("RTX 5000 Ada Generation", Card::Legacy),
+            (
+                "RTX PRO 6000 Blackwell Workstation Edition",
+                Card::Blackwell,
+            ),
+            (
+                "RTX PRO 5000 Blackwell Generation Laptop GPU",
+                Card::Blackwell,
+            ),
         ] {
-            let adapter = card(0x10de, name).unwrap();
+            let adapter = card(Vendor::Nvidia, false, name).unwrap();
+            assert_eq!(adapter, expected, "{name}");
+            assert_eq!(
+                select(adapter, false, Some(MIN_DRIVER), ready),
+                match expected {
+                    Card::Blackwell => Err(MISSING),
+                    Card::Legacy => Ok(Route::OpenNrDirect),
+                },
+                "{name}"
+            );
+            assert!(select(adapter, false, None, ready).is_err(), "{name}");
             assert_eq!(
                 select(adapter, true, Some(61664), ready),
                 Ok(Route::SignedNgx)

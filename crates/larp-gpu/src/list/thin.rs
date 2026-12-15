@@ -1553,6 +1553,37 @@ impl Recording {
 
 /// At the last recording reference the title has reset or released its front
 /// and translation has finished. Detached work keeps its own host leases.
+impl Drop for Recording {
+    fn drop(&mut self) {
+        let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
+        if inner.back != 0 {
+            if !inner.closed {
+                // Left in the middle.
+                super::close(inner.back as This);
+            }
+            // The fork's DLSS-FG recording tracking goes first: it is keyed
+            // by the raw back pointer before vodka's release drains it.
+            crate::dlssfg::discard_recording(inner.back as This);
+            super::release_back(inner.back as This);
+            let pool = usize::from(compute_for(self.kind));
+            let keep = {
+                let mut backs = held(&BACKS[pool]);
+                (backs.len() < BACKS_MOST).then(|| backs.push(inner.back)).is_some()
+            };
+            if !keep {
+                // SAFETY: `back_list` made it with `Box::into_raw`; nobody uses it.
+                unsafe { drop(Box::from_raw(inner.back as *mut List)) };
+            }
+        }
+        // A partial recording can still refer to its words while close flushes it.
+        give_back(inner.take_all());
+        let refs = std::mem::take(&mut inner.refs);
+        if !refs.is_empty() {
+            release_refs(refs);
+        }
+    }
+}
+
 /// A list of ours, closed (opened by its stream's first call, a reset).
 /// [`release_back`] frees an untaken recording's payload; the pool's
 /// [`compute_for`] selects the matching pool for this queue.

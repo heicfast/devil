@@ -365,6 +365,70 @@ fn keep_copy(number: u64, (lease, list): Small) {
     COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
 }
 
+/// Copy-queue work still needs a fence signal ([`Host::signal_copies`]).
+static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Since the last frame line: host submissions whose queue was to go behind
+/// copies of the copy queue it was not behind yet ([`Host::behind_copies`]),
+/// and of them those for which the copy queue had not reached them (a wait
+/// was put on the queue).
+static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Since the last frame line: per [`CopyClass`], the copies the copy queue
+/// was sent and their bytes; then its lists (each an `ExecuteCommandLists`
+/// call of its own) and its fence signals.
+static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
+const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
+const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
+
+/// What a copy on the copy queue carries (for the counts only).
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub(crate) enum CopyClass {
+    /// The fed graphics heap (`crate::heapfeed`).
+    Heap = 0,
+    /// A buffer object's bytes (`crate::bufobj`, `crate::shadow::owned_sends`).
+    Object = 1,
+    /// A taken buffer's bytes (`crate::wcheap`, `crate::shadow::owned_sends`).
+    Taken = 2,
+    /// Pieces' bytes (`crate::pieces`, [`Host::pieces_send`]).
+    Pieces = 3,
+}
+
+/// How many [`CopyClass`]es there are.
+const COPY_CLASSES: usize = 4;
+
+/// A copy the copy queue makes ([`Host::copy_send`]): `len` bytes from
+/// `offset` of upload buffer `from` to offset `at` of buffer `to` in the
+/// card's memory.
+pub(crate) struct CopyUp<R = ID3D12Resource> {
+    pub(crate) class: CopyClass,
+    pub(crate) to: R,
+    pub(crate) from: R,
+    pub(crate) offset: u64,
+    pub(crate) at: u64,
+    pub(crate) len: u64,
+}
+
+impl<R: std::borrow::Borrow<ID3D12Resource>> CopyUp<R> {
+    fn upload(&self) -> copy_stream::Upload {
+        copy_stream::Upload {
+            to: self.to.borrow().as_raw() as usize,
+            from: self.from.borrow().as_raw() as usize,
+            at: self.at,
+            offset: self.offset,
+            len: self.len,
+            class: self.class as usize,
+        }
+    }
+}
+
+mod copy_stream;
+
+/// One copy-list recording per preparation phase. Each drain resolves its
+/// own overlaps. Heap, pieces and owned buffers have disjoint destinations,
+/// so no decay boundary is needed between those drains in the same phase.
 /// Copy-queue uploads of one submission phase, coalesced into a single
 /// open list (vodka 3f1f5ef W3): opened lazily by the first non-empty
 /// record, flushed before the phase's first ordering constraint (an
@@ -460,92 +524,8 @@ impl CopyBatch {
 }
 
 
-/// Copy-queue work still needs a fence signal ([`Host::signal_copies`]).
-static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether new tile mappings are ordered behind outstanding copies. The
-/// ordering is opt-in through `LARP_TILES_AFTER_COPIES=1`; adapters other
-/// than the AMD ones it was needed on have measured fine without it
-/// (larpcity/larp#5693).
-fn new_tiles_after_copies(setting: Option<&str>) -> bool {
-    matches!(setting.map(str::trim), Some("1"))
-}
 
-#[cfg(test)]
-mod tile_copy_tests {
-    use super::new_tiles_after_copies;
-
-    #[test]
-    fn new_mappings_order_only_when_explicitly_enabled() {
-        for setting in [None, Some(""), Some("unknown")] {
-            assert!(!new_tiles_after_copies(setting));
-        }
-    }
-
-    #[test]
-    fn new_mappings_allow_explicit_copy_ordering_overrides() {
-        assert!(!new_tiles_after_copies(Some(" 0 ")));
-        assert!(new_tiles_after_copies(Some(" 1 ")));
-    }
-}
-
-/// Since the last frame line: host submissions whose queue was to go behind
-/// copies of the copy queue it was not behind yet ([`Host::behind_copies`]),
-/// and of them those for which the copy queue had not reached them (a wait
-/// was put on the queue).
-static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
-
-/// Since the last frame line: per [`CopyClass`], the copies the copy queue
-/// was sent and their bytes; then its lists (each an `ExecuteCommandLists`
-/// call of its own) and its fence signals.
-static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
-const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
-const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
-
-/// What a copy on the copy queue carries (for the counts only).
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(usize)]
-pub(crate) enum CopyClass {
-    /// The fed graphics heap (`crate::heapfeed`).
-    Heap = 0,
-    /// A buffer object's bytes (`crate::bufobj`, `crate::shadow::owned_sends`).
-    Object = 1,
-    /// A taken buffer's bytes (`crate::wcheap`, `crate::shadow::owned_sends`).
-    Taken = 2,
-    /// Pieces' bytes (`crate::pieces`, [`Host::pieces_send`]).
-    Pieces = 3,
-}
-
-/// How many [`CopyClass`]es there are.
-const COPY_CLASSES: usize = 4;
-
-/// A copy the copy queue makes ([`Host::copy_send`]): `len` bytes from
-/// `offset` of upload buffer `from` to offset `at` of buffer `to` in the
-/// card's memory.
-pub(crate) struct CopyUp<R = ID3D12Resource> {
-    pub(crate) class: CopyClass,
-    pub(crate) to: R,
-    pub(crate) from: R,
-    pub(crate) offset: u64,
-    pub(crate) at: u64,
-    pub(crate) len: u64,
-}
-
-impl<R: std::borrow::Borrow<ID3D12Resource>> CopyUp<R> {
-    fn upload(&self) -> copy_stream::Upload {
-        copy_stream::Upload {
-            to: self.to.borrow().as_raw() as usize,
-            from: self.from.borrow().as_raw() as usize,
-            at: self.at,
-            offset: self.offset,
-            len: self.len,
-            class: self.class as usize,
-        }
-    }
-}
-
-mod copy_stream;
 
 /// One upload's surviving destination bytes, `[from, to)`.
 #[derive(Clone, Copy)]
@@ -2221,6 +2201,21 @@ fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
 }
 
 type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+/// Whether the process runs under Wine (the ntdll `wine_get_version` export
+/// is looked up; plain Windows has none). One answer for the whole run: it
+/// only feeds the host policy's Wine-scoped rules.
+pub(crate) fn on_wine() -> bool {
+    static WINE: OnceLock<bool> = OnceLock::new();
+    *WINE.get_or_init(|| {
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+        // SAFETY: plain lookups in ntdll, always loaded.
+        unsafe {
+            let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+            !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+        }
+    })
+}
+
 
 /// Use the launcher's high-performance ordering. Older DXGI and some
 /// Wine versions only provide EnumAdapters1, in display order. Prefer
@@ -2282,13 +2277,13 @@ fn prefer_discrete<T>(usable: impl IntoIterator<Item = (T, bool)>) -> Option<T> 
 
 #[test]
 fn hybrid_adapter_selection_prefers_discrete_and_preserves_dxgi_order() {
-    let amd_igpu = (0x1002, true);
-    let nvidia = (0x10de, false);
-    let radeon = (0x1002, false);
-    assert_eq!(prefer_discrete([amd_igpu, nvidia]), Some(0x10de));
-    assert_eq!(prefer_discrete([radeon, nvidia]), Some(0x1002));
-    assert_eq!(prefer_discrete([nvidia, radeon]), Some(0x10de));
-    assert_eq!(prefer_discrete([amd_igpu]), Some(0x1002));
+    let amd_igpu = (crate::vendor::AMD, true);
+    let nvidia = (crate::vendor::NVIDIA, false);
+    let radeon = (crate::vendor::AMD, false);
+    assert_eq!(prefer_discrete([amd_igpu, nvidia]), Some(crate::vendor::NVIDIA));
+    assert_eq!(prefer_discrete([radeon, nvidia]), Some(crate::vendor::AMD));
+    assert_eq!(prefer_discrete([nvidia, radeon]), Some(crate::vendor::NVIDIA));
+    assert_eq!(prefer_discrete([amd_igpu]), Some(crate::vendor::AMD));
     assert_eq!(prefer_discrete::<u32>([]), None);
 }
 
@@ -2297,7 +2292,7 @@ fn checked_device(
     vendor: u32,
     usage: HostUse,
 ) -> Result<(ID3D12Device, bool), DeviceFailure> {
-    if vendor == 0x10de {
+    if crate::vendor::Vendor::from(vendor) == crate::vendor::Vendor::Nvidia {
         // NVIDIA's interposers and profile must be ready before its device.
         static PREPARE: std::sync::Once = std::sync::Once::new();
         PREPARE.call_once(|| {
@@ -2472,9 +2467,9 @@ fn indirect_budget_only_maps_counters_for_diagnostics() {
 
 #[test]
 fn adapter_filter_rejects_software_and_accepts_both_hardware_vendors() {
-    let mut desc = DXGI_ADAPTER_DESC1 { VendorId: 0x1002, ..Default::default() };
+    let mut desc = DXGI_ADAPTER_DESC1 { VendorId: crate::vendor::AMD, ..Default::default() };
     assert!(hardware_adapter(&desc));
-    desc.VendorId = 0x10de;
+    desc.VendorId = crate::vendor::NVIDIA;
     assert!(hardware_adapter(&desc));
     desc.Flags = DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32;
     assert!(!hardware_adapter(&desc));
@@ -2564,9 +2559,18 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         HOST_INTEL_VENDOR.store(desc.VendorId == INTEL_VENDOR, Ordering::Relaxed);
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
-        let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, name, || {
-            selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64)
-        });
+        // The host's vendor policy, set before any worker, heap probe or
+        // cache key (vodka bf5d8e6's HostPolicy, this fork's NVIDIA scope):
+        // one structured log of what the host answers, and the policy the
+        // translated paths read. The fork's shadow_od answer routes through
+        // it (shader_replace's own detection feeds the policy's defaults).
+        let policy = crate::vendor::init(
+            desc.VendorId,
+            desc.DeviceId,
+            name,
+            None,
+            || selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64),
+        );
         tracing::info!(
             name,
             vendor = format_args!("{:#06x}", desc.VendorId),
@@ -2596,16 +2600,6 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // same shot took 1,000-1,200 ms a frame, and 830-950 ms from the
         // moment they stopped (one run), but whether
         // the card is slower with the shaders it then keeps is not known.
-        // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
-        // cross-lane code stays in 32-lane halves translated for waves of 32
-        let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
-        if device
-            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
-            .is_ok()
-        {
-            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            larp_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
-        }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -2643,7 +2637,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         }
         tracing::info!("host device: D3D12 device made");
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
-        crate::pipeline::samplers::prime(&device);
+        if policy.static_sampler_order_nvidia {
+            crate::pipeline::samplers::prime(&device);
+        }
         Ok(Host {
             device,
             queues: [queue, compute],
@@ -2668,7 +2664,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             presenter: Mutex::new(None),
             adapter,
             adapter_ids: (desc.VendorId, desc.DeviceId),
-            shadow_od,
+            shadow_od: policy.shadow_od,
         })
     }
 }
@@ -11156,11 +11152,7 @@ impl Host {
     }
 
     pub(crate) fn tiles_after_copies(&self) -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| {
-            let setting = std::env::var("LARP_TILES_AFTER_COPIES").ok();
-            new_tiles_after_copies(setting.as_deref())
-        })
+        crate::vendor::policy().tiles_after_copies
     }
 
     /// Tile mappings of reserved resources (`crate::sparse`, `crate::poolheap`)

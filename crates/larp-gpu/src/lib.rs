@@ -152,6 +152,7 @@ pub mod sysreport;
 mod vramtrace;
 pub mod streamed;
 pub mod tablefill;
+mod vendor;
 mod vmcalls;
 mod watch;
 pub mod wcheap;

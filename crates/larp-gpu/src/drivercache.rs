@@ -153,8 +153,8 @@ impl Schedule {
         })
     }
 
-    fn adaptive(self, nvidia: bool) -> bool {
-        nvidia && matches!(self, Self::Automatic | Self::Pressure)
+    fn adaptive(self, allowed: bool) -> bool {
+        allowed && matches!(self, Self::Automatic | Self::Pressure)
     }
 
     fn keep_waiting(self, look: u32, accelerated: bool) -> bool {
@@ -205,7 +205,7 @@ pub(crate) fn start() {
         let Some(schedule) = Schedule::parse(value.as_deref()) else {
             return;
         };
-        let adaptive = schedule.adaptive(larp_shader::emit::host_nvidia());
+        let adaptive = schedule.adaptive(crate::vendor::policy().adaptive_driver_cache);
         PRESSURE_CHECK.store(adaptive, Ordering::Relaxed);
         match std::thread::Builder::new()
             .name("larp-driver-cache".into())
