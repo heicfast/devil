@@ -13025,10 +13025,6 @@ mod picks_tests {
         assert!(picks.large_watches.is_empty());
     }
 
-    
-
-    
-
     #[test]
     fn picks_cached_spans_skip_rebuild_on_unchanged_and_interior_updates() {
         let mut picks = Picks::<u32>::default();
