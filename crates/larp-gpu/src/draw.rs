@@ -2242,7 +2242,7 @@ fn reuse_built_vec<T>(v: &mut Vec<T>) {
 
 #[derive(Default)]
 struct BuiltPool {
-    items: Vec<Built>,
+    items: Vec<Box<Built>>,
     bytes: usize,
 }
 
@@ -2252,9 +2252,7 @@ impl BuiltPool {
         let bytes = b.retained_bytes();
         if self.items.len() < BUILT_POOL_MOST && self.bytes.saturating_add(bytes) <= BUILT_POOL_BUDGET_BYTES {
             self.bytes += bytes;
-            // The pool stores the built draws by value; the box the caller
-            // held is returned to the allocator here.
-            self.items.push(*b);
+            self.items.push(b);
         }
     }
 
@@ -2262,7 +2260,7 @@ impl BuiltPool {
         match self.items.pop() {
             Some(b) => {
                 self.bytes = self.bytes.saturating_sub(b.retained_bytes());
-                Box::new(b)
+                b
             }
             None => Box::default(),
         }
@@ -3306,39 +3304,6 @@ struct Span<T = crate::shadow::Shadow> {
     max_to: u64,
 }
 
-/// The gate of [`State::heap_buffers`]' pass, once a frame: 0 before the
-/// first pass and `frame + 1` for `frame`, so that lists arriving out of
-/// order (11, 10, 11) never take the gate back and let a frame in again.
-///
-/// The list that wins claims the frame before it takes `WHOLE_PASS`: the
-/// other lists of the frame go on at once, where they stood at the lock
-/// while the pass looked at the views and queued its refreshes on the
-/// winning list. `WHOLE_PASS` still orders passes of different frames that
-/// overlap, and `completed` lets a late earlier frame go by when a newer one
-/// finished while it waited.
-/// (LarpCity PR #5664.)
-struct HeapPass<'a> {
-    completed: &'a AtomicU64,
-    stamp: u64,
-    _lock: std::sync::MutexGuard<'a, ()>,
-}
-
-impl<'a> HeapPass<'a> {
-    fn begin(claimed: &AtomicU64, completed: &'a AtomicU64, lock: &'a std::sync::Mutex<()>, frame: u64) -> Option<Self> {
-        let stamp = frame.saturating_add(1);
-        if claimed.load(Ordering::Acquire) >= stamp || claimed.fetch_max(stamp, Ordering::AcqRel) >= stamp {
-            return None;
-        }
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        // A newer frame may have claimed and finished while this one waited.
-        (completed.load(Ordering::Relaxed) < stamp).then_some(Self { completed, stamp, _lock: guard })
-    }
-
-    fn finish(self) {
-        self.completed.fetch_max(self.stamp, Ordering::Release);
-    }
-}
-
 /// Per host view heap: what each slot's buffer view reads, kept from pass to
 /// pass ([`Picks`]). A heap's entry is dropped with the heap
 /// ([`forget_heap`]). Without that, entries for destroyed heaps outlive them
@@ -3557,9 +3522,10 @@ impl<T> Picks<T> {
         mirrored: Mirrored,
         inspect: impl FnOnce(&Self, Option<View>) -> Option<Picked<T>>,
     ) {
-        let Mirrored::Resolved(view) = mirrored;
-        let now = inspect(self, view);
-        self.update(slot, now);
+        if let Mirrored::Resolved(view) = mirrored {
+            let now = inspect(self, view);
+            self.update(slot, now);
+        }
     }
 
     /// Updates `slot` to `now`, skipping all index/span mutations when nothing
@@ -3609,14 +3575,25 @@ impl<T> Picks<T> {
 /// `ranges` in order, those that meet joined.
 fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
-    let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
-    for (start, end) in ranges {
-        match out.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => out.push((start, end)),
+    // Reuse the change snapshot under the heap lock. Write each span
+    // only when complete, always behind the next unread range.
+    let Some(&(mut start, mut end)) = ranges.first() else {
+        return ranges;
+    };
+    let mut kept = 0;
+    for i in 1..ranges.len() {
+        let (from, to) = ranges[i];
+        if from <= end {
+            end = end.max(to);
+        } else {
+            ranges[kept] = (start, end);
+            kept += 1;
+            (start, end) = (from, to);
         }
     }
-    out
+    ranges[kept] = (start, end);
+    ranges.truncate(kept + 1);
+    ranges
 }
 
 /// Whether one of the ranges of [`joined`] meets `[start, end)`.
@@ -3664,7 +3641,7 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Looku
     let gpu = shadow.gpu(address);
     // Who asks: with the engine's size, it is what the reader may read.
     let ask = if size != 0 { Ask::sized(Who::RootCbv, size) } else { Ask::sizeless(Who::RootCbv) };
-    if gpu.is_multiple_of(256) {
+    if gpu % 256 == 0 {
         shadow.refresh(list, address, len, ask);
         return Ok(Some(gpu));
     }
@@ -5880,7 +5857,7 @@ impl State {
                         .then(|| self.upload_view(list, address))
                         .flatten()
                         .map(|(_, gpu)| gpu)
-                        .filter(|gpu| gpu.is_multiple_of(256));
+                        .filter(|gpu| gpu % 256 == 0);
                     let gpu = match block {
                         Some(gpu) => gpu,
                         None => match root_view(list, &mut self.memo, address, size) {
@@ -6190,12 +6167,31 @@ impl State {
         // frame.
         // shortcut: what the title writes into such buffers between lists
         // of one frame is seen a frame late.
-        // The frame's other lists do not wait for the pass ([`HeapPass`]).
-        static CLAIMED: AtomicU64 = AtomicU64::new(0);
-        static COMPLETED: AtomicU64 = AtomicU64::new(0);
+        // Publish the frame stamp only after all descriptor updates and refresh
+        // requests are recorded so concurrent list recorders on the same frame
+        // never skip the pass before refreshes are queued (larp #5504).
+        struct HeapPass<'a> {
+            completed: &'a AtomicU64,
+            stamp: u64,
+            _lock: std::sync::MutexGuard<'a, ()>,
+        }
+        impl<'a> HeapPass<'a> {
+            fn begin(completed: &'a AtomicU64, lock: &'a std::sync::Mutex<()>, frame: u64) -> Option<Self> {
+                let stamp = frame.saturating_add(1);
+                if completed.load(Ordering::Acquire) >= stamp {
+                    return None;
+                }
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                (completed.load(Ordering::Relaxed) < stamp).then_some(Self { completed, stamp, _lock: guard })
+            }
+            fn finish(self) {
+                self.completed.store(self.stamp, Ordering::Release);
+            }
+        }
+        static FRAME: AtomicU64 = AtomicU64::new(0);
         static WHOLE_PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let frame = crate::frame::current();
-        let Some(pass) = HeapPass::begin(&CLAIMED, &COMPLETED, &WHOLE_PASS, frame) else {
+        let Some(pass) = HeapPass::begin(&FRAME, &WHOLE_PASS, frame) else {
             return Some(gpu);
         };
         let started = std::time::Instant::now();
@@ -6856,7 +6852,7 @@ impl State {
                     // A view inside a block the list handed out: the
                     // block's bytes in the list's upload memory.
                     Some(UploadBlock { start, len, copy: Some((buffer, offset, gpu)) })
-                        if what != "uav" && (what == "srv" || (gpu + address - start).is_multiple_of(256)) =>
+                        if what != "uav" && (what == "srv" || (gpu + address - start) % 256 == 0) =>
                     {
                         let into = address - start;
                         Ok((buffer.clone(), offset + into, "list upload block".to_owned(), len - into))
@@ -6868,7 +6864,7 @@ impl State {
                         None => Err("no host copy".to_owned()),
                         // A root constant view not on 256 bytes of a copy
                         // the GPU does not own: filled in scratch (`root_view`).
-                        Some(s) if what == "cbv" && !s.gpu(address).is_multiple_of(256) && !s.owned() => Err(
+                        Some(s) if what == "cbv" && s.gpu(address) % 256 != 0 && !s.owned() => Err(
                             "constants not on 256 bytes of their copy: filled from title memory into list scratch at \
                              submission"
                                 .to_owned(),
@@ -7672,6 +7668,7 @@ impl State {
                 }
             }
             let _ = list;
+            return;
         }
         #[cfg(feature = "diagnostics")]
         for u in used {
@@ -7719,6 +7716,7 @@ impl State {
                 }
             }
             let _ = list;
+            return;
         }
         // (The plan's entries read through tables.)
         #[cfg(feature = "diagnostics")]
@@ -7828,7 +7826,7 @@ impl State {
             hold_fed_once(&mut self.fed_held, list, shadow, address, u64::from(size), Who::TableCbv);
             let gpu = shadow.gpu(address);
             let need = u64::from(size).next_multiple_of(256);
-            if gpu.is_multiple_of(256) && shadow.room(address) >= need {
+            if gpu % 256 == 0 && shadow.room(address) >= need {
                 return Ok(gpu);
             }
             if crate::heapfeed::touches_cards_own(address, u64::from(size)) {
@@ -7856,14 +7854,14 @@ impl State {
         // Upload block handed out by this list (if 256-byte aligned).
         if !self.upload_blocks.is_empty()
             && let Some((_, gpu)) = self.upload_view(list, address)
-            && gpu.is_multiple_of(256)
+            && gpu % 256 == 0
         {
             self.cbv_gpu_cache.insert((address, size), gpu);
             return Ok(gpu);
         }
         if let Some(shadow) = self.promoted_constant_shadow(list, address, u64::from(size))? {
             let gpu = shadow.gpu(address);
-            if gpu.is_multiple_of(256) && shadow.room(address) >= u64::from(size).next_multiple_of(256) {
+            if gpu % 256 == 0 && shadow.room(address) >= u64::from(size).next_multiple_of(256) {
                 self.cbv_gpu_cache.insert((address, size), gpu);
                 return Ok(gpu);
             }
@@ -8054,7 +8052,7 @@ impl State {
             && self.in_upload_block(address)
             && let Some((offset, gpu, block_left)) = self.upload_view_left(list, address)
         {
-            let view_len = len;
+            let view_len = u64::from(len);
             let bias = (offset & 15) as u32;
             if view_len >= need && block_left >= need && offset >= u64::from(bias) && gpu >= u64::from(bias) {
                 let ans = (gpu - u64::from(bias), bias);
@@ -8340,11 +8338,12 @@ impl State {
                     inc_promoted_more(BUNDLE_HIT, 1);
                     Some(first)
                 }
-                None => self.bundle_run(heap_key, host, count as u32).inspect(|&first| {
+                None => self.bundle_run(heap_key, host, count as u32).map(|first| {
                     host.copy_bundle(first, &slots[..count]);
                     inc_promoted_more(BUNDLE_MADE, 1);
                     inc_promoted_more(BUNDLE_VIEWS, count as u64);
                     self.bundle_cache.insert(slots.clone(), first);
+                    first
                 }),
             }
         } else {
@@ -8529,7 +8528,9 @@ impl State {
                 inc_promoted_table_srv(if is_raw_srv { 2 } else { 4 });
                 return Some((q.index, bias));
             }
-            if !adapt(actual) && !(is_raw_uav && actual == (crate::descriptor::host::UAV_SHAPE | 10)) {
+            let raw_reinterpreted = (is_raw_uav && actual == (crate::descriptor::host::UAV_SHAPE | 10))
+                || (is_raw_srv && actual == 10);
+            if !adapt(actual) && !raw_reinterpreted {
                 inc_promoted_table_srv(8);
                 note_shape_mismatch(uav, base_shape, actual);
                 let slot = self.null_view_of_shape(heap_key, host, encoded_shape, kind)?;
@@ -8539,6 +8540,7 @@ impl State {
 
         // Fast path 3: `stage::take` + `readable` (first use of this view on this list).
         let mut already_readable = false;
+        let mut raw_reinterpreted_srv = false;
         let fallback_view = if staged_here {
             match stage::take(&r, &self.live) {
                 stage::Got::Staged(taken) => {
@@ -8570,13 +8572,25 @@ impl State {
                         inc_promoted_table_srv(if is_raw_srv { 2 } else { 5 });
                         return Some((index, bias));
                     }
-                    // Xbox raw buffer stores/atomics execute natively on typed buffer UAVs
-                    // (e.g. `R32_UINT`, shape `UAV_SHAPE | 10`). Re-create a cached raw UAV
-                    // (`R32_TYPELESS | FLAG_RAW`, `UAV_SHAPE | 11`) over the same shadow copy.
+                    // Xbox raw buffer loads, stores and atomics execute natively on typed
+                    // buffers (e.g. `R32_UINT`, shape `10` / `UAV_SHAPE | 10`). Re-create
+                    // a cached raw view (`R32_TYPELESS | FLAG_RAW`, shape `11` /
+                    // `UAV_SHAPE | 11`) over the same shadow copy.
                     if is_raw_uav && actual == (crate::descriptor::host::UAV_SHAPE | 10) {
+                        *steady_out = false;
                         already_readable = true;
                         Some(taken.view().clone())
+                    } else if is_raw_srv && actual == 10 {
+                        if !view_steady {
+                            *steady_out = false;
+                        }
+                        already_readable = true;
+                        raw_reinterpreted_srv = true;
+                        Some(taken.view().clone())
                     } else if adapt(actual) {
+                        if !view_steady {
+                            *steady_out = false;
+                        }
                         already_readable = true;
                         array_view(taken.view(), base_shape)
                     } else {
@@ -8625,14 +8639,14 @@ impl State {
         if is_raw_srv {
             if !self.upload_blocks.is_empty()
                 && let Some((address, len)) = crate::descriptor::host::buffer_range(&view)
-                && len > 0
+                && len >= 4
                 && address.is_multiple_of(4)
                 && self.in_upload_block(address)
                 && let Some((buf, offset, block_left)) = self.upload_view_resource(list, address)
             {
                 let bias = (offset & 15) as u32;
-                let avail = len.min(block_left);
-                if offset >= u64::from(bias) && avail > 0 {
+                let avail = u64::from(len).min(block_left);
+                if offset >= u64::from(bias) && avail >= 4 {
                     let slot = self.single(heap_key, host)?;
                     host.raw_at(slot, &buf, offset - u64::from(bias), avail + u64::from(bias));
                     self.table_srv_slot_cache.insert(slot_key, PromotedTableSlot::buffer(slot, bias));
@@ -8641,12 +8655,14 @@ impl State {
                 }
             }
             if let Some((shadow, address, len)) = crate::descriptor::host::try_buffer_copy(&view).ok()?
-                && len > 0
+                && len >= 4
                 && address.is_multiple_of(4)
                 && !crate::shadow::in_null_page(address)
             {
                 let refresh_len = len.min(shadow.left(address));
-                if refresh_len > 0 {
+                if refresh_len >= 4 {
+                    // Always hold/refresh the shadow resolved here (even when `already_readable`
+                    // was set for a staged view) in case a concurrent remap switched copies.
                     if shadow.only_held() {
                         shadow.owned_use(list, address, refresh_len, Ask::sized(Who::TableSrv, refresh_len));
                     } else {
@@ -8667,6 +8683,12 @@ impl State {
                         return Some((slot, bias));
                     }
                 }
+            }
+            if raw_reinterpreted_srv {
+                inc_promoted_table_srv(8);
+                note_shape_mismatch(uav, base_shape, 10);
+                let slot = self.null_view_of_shape(heap_key, host, encoded_shape, kind)?;
+                return Some((slot, 0));
             }
         }
         let slot = self.single(heap_key, host)?;
@@ -12811,115 +12833,9 @@ mod tests {
 
 #[cfg(test)]
 mod picks_tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    use super::{HeapPass, Mirrored, Picked, Picks, View};
-
-    // LarpCity PR #5664: the heap pass's gate.
-    #[test]
-    fn a_burst_of_one_frames_lists_lets_one_in_and_holds_none_at_the_lock() {
-        use std::sync::Barrier;
-        use std::sync::atomic::AtomicUsize;
-
-        const THREADS: usize = 8;
-        let claimed = Arc::new(AtomicU64::new(0));
-        let completed = Arc::new(AtomicU64::new(0));
-        let lock = Arc::new(Mutex::new(()));
-        let start = Arc::new(Barrier::new(THREADS));
-        let winners = Arc::new(AtomicUsize::new(0));
-        let skipped = Arc::new(AtomicUsize::new(0));
-        let threads: Vec<_> = (0..THREADS)
-            .map(|_| {
-                let (claimed, completed, lock) = (claimed.clone(), completed.clone(), lock.clone());
-                let (start, winners, skipped) = (start.clone(), winners.clone(), skipped.clone());
-                std::thread::spawn(move || {
-                    start.wait();
-                    let Some(pass) = HeapPass::begin(&claimed, &completed, &lock, 42) else {
-                        skipped.fetch_add(1, Ordering::Release);
-                        return;
-                    };
-                    winners.fetch_add(1, Ordering::Relaxed);
-                    // The lock is held until every other list of the frame
-                    // has gone on: one standing at it never would.
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                    while skipped.load(Ordering::Acquire) < THREADS - 1 {
-                        assert!(std::time::Instant::now() < deadline, "a list of the frame stood at the pass's lock");
-                        std::thread::yield_now();
-                    }
-                    assert_eq!(claimed.load(Ordering::Acquire), 43);
-                    assert_eq!(completed.load(Ordering::Acquire), 0);
-                    pass.finish();
-                })
-            })
-            .collect();
-        for thread in threads {
-            thread.join().unwrap();
-        }
-        assert_eq!(winners.load(Ordering::Relaxed), 1);
-        assert_eq!(skipped.load(Ordering::Relaxed), THREADS - 1);
-        assert_eq!(claimed.load(Ordering::Acquire), 43);
-        assert_eq!(completed.load(Ordering::Acquire), 43);
-    }
-
-    #[test]
-    fn passes_of_two_frames_take_turns_and_a_late_earlier_one_goes_by() {
-        use std::sync::atomic::AtomicBool;
-
-        let claimed = Arc::new(AtomicU64::new(0));
-        let completed = Arc::new(AtomicU64::new(0));
-        let lock = Arc::new(Mutex::new(()));
-        let pass10 = HeapPass::begin(&claimed, &completed, &lock, 10).unwrap();
-        assert_eq!(claimed.load(Ordering::Acquire), 11);
-        assert_eq!(completed.load(Ordering::Acquire), 0);
-
-        // The next frame's first list claims frame 11 and waits for frame 10's pass.
-        let entered = Arc::new(AtomicBool::new(false));
-        let next = {
-            let (claimed, completed, lock, entered) = (claimed.clone(), completed.clone(), lock.clone(), entered.clone());
-            std::thread::spawn(move || {
-                let pass11 = HeapPass::begin(&claimed, &completed, &lock, 11).unwrap();
-                assert_eq!(completed.load(Ordering::Acquire), 11);
-                entered.store(true, Ordering::Release);
-                pass11.finish();
-            })
-        };
-        while claimed.load(Ordering::Acquire) < 12 {
-            std::thread::yield_now();
-        }
-        // Meanwhile the other lists of both frames go on at once.
-        assert!(HeapPass::begin(&claimed, &completed, &lock, 10).is_none());
-        assert!(HeapPass::begin(&claimed, &completed, &lock, 11).is_none());
-        assert!(!entered.load(Ordering::Acquire));
-        pass10.finish();
-        next.join().unwrap();
-        assert!(entered.load(Ordering::Acquire));
-        assert_eq!(completed.load(Ordering::Acquire), 12);
-
-        // An earlier frame that reaches the lock after a newer one finished
-        // is passed over, and `completed` does not go back.
-        let (claimed, completed, lock) = (AtomicU64::new(10), AtomicU64::new(12), Mutex::new(()));
-        assert!(HeapPass::begin(&claimed, &completed, &lock, 10).is_none());
-        assert_eq!(completed.load(Ordering::Acquire), 12);
-    }
-
-    #[test]
-    fn frames_out_of_order_or_twice_are_not_let_in_again() {
-        let (claimed, completed, lock) = (AtomicU64::new(0), AtomicU64::new(0), Mutex::new(()));
-        let run = |frame: u64| HeapPass::begin(&claimed, &completed, &lock, frame).map(HeapPass::finish).is_some();
-        let admitted: Vec<bool> = [0u64, 0, 11, 10, 11, 12].into_iter().map(run).collect();
-        assert_eq!(admitted, [true, false, true, false, false, true]);
-        assert_eq!(claimed.load(Ordering::Relaxed), 13);
-        assert_eq!(completed.load(Ordering::Relaxed), 13);
-
-        // The last two frame numbers share a stamp: it is let in once.
-        assert!(run(u64::MAX - 2));
-        assert!(run(u64::MAX - 1));
-        assert_eq!(claimed.load(Ordering::Acquire), u64::MAX);
-        assert_eq!(completed.load(Ordering::Acquire), u64::MAX);
-        assert!(!run(u64::MAX));
-        assert!(!run(0));
-    }
+    use super::{Mirrored, Picked, Picks, View};
 
     fn snap_sorted(picks: &mut Picks<u32>) -> Vec<(u32, u64, u64)> {
         let mut out: Vec<(u32, u64, u64)> =
@@ -12942,6 +12858,23 @@ mod picks_tests {
             }
         }
         by_id.into_iter().map(|(id, (f, t))| (id, f, t)).collect()
+    }
+
+    #[test]
+    fn joined_reuses_change_storage_and_keeps_gaps() {
+        let changes = vec![
+            (20, u64::MAX),
+            (8, 10),
+            (0, 4),
+            (1, 2),
+            (4, 8),
+            (0, 4),
+            (19, 21),
+        ];
+        let storage = changes.as_ptr();
+        let joined = super::joined(changes);
+        assert_eq!(joined, [(0, 10), (19, u64::MAX)]);
+        assert_eq!(joined.as_ptr(), storage);
     }
 
     #[test]
@@ -13099,16 +13032,19 @@ mod picks_tests {
     }
 
     #[test]
-    fn a_pick_swept_away_when_the_slot_reads_nothing_again() {
+    fn held_pick_keeps_its_span_and_skips_the_sweep_until_drain() {
         let mut picks = Picks::<u32>::default();
         picks.update(7, Some(Picked { copy: Some((Arc::new(1), 100, 200)), watch: (80, 256), entry: Some(3) }));
         let spans = picks.published_spans();
-        assert_eq!(picks.views, 1);
-        assert!(picks.by_entry.contains(&(3, 7)));
-        let mut matching = Vec::new();
-        picks.slots_meeting(&[(80, 81)], &mut matching);
-        assert_eq!(matching, [7]);
-        assert!(Arc::ptr_eq(&spans, &picks.published_spans()));
+        for _ in 0..3 {
+            picks.refresh(7, Mirrored::Held, |_, _| panic!("a held slot must skip inspection"));
+            assert!(Arc::ptr_eq(&spans, &picks.published_spans()));
+            assert_eq!(picks.views, 1);
+            assert!(picks.by_entry.contains(&(3, 7)));
+            let mut matching = Vec::new();
+            picks.slots_meeting(&[(80, 81)], &mut matching);
+            assert_eq!(matching, [7]);
+        }
 
         picks.refresh(7, Mirrored::Resolved(None), |_, view| {
             assert!(view.is_none());
@@ -13123,9 +13059,10 @@ mod picks_tests {
     }
 
     #[test]
-    fn pick_replaced_when_slot_reused_before_next_pass() {
+    fn held_pick_replaced_when_slot_reused_before_next_pass() {
         let mut picks = Picks::<u32>::default();
         picks.update(7, Some(Picked { copy: Some((Arc::new(1), 100, 200)), watch: (80, 256), entry: Some(3) }));
+        picks.refresh(7, Mirrored::Held, |_, _| panic!("a held slot must skip inspection"));
         // The drain and the following write can name the same slot in a single batch.
         picks.refresh(7, Mirrored::Resolved(Some(View::Constant(512, 64))), |_, view| {
             assert!(view.is_some());
