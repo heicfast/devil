@@ -307,3 +307,36 @@ PR ports). One red run (8677659) was diagnosed and closed within minutes:
 
 Runs since: all cancelled-by-newer-push (the lanes push faster than a
 Windows build completes) — no failure among the completed ones.
+
+
+## Session 17 (2026-12-15, evening): three DarlingLucia perf grafts
+
+Continuing the optimization lane. The xmem CI-red from the previous
+session was closed (the parallel lane's 504405a+3932aa8 landed the same
+three-test repair I was preparing — convergent diagnosis: the refusal
+branch's forget_range clips reservations past the released page; my
+025f84d was redundant and dropped).
+
+Three perf/memory grafts landed, each surveyed against the reference
+repos (DarlingLucia cloned alongside victory-bogdy, Revive, vodka-rdna):
+- 7a74a3e: lock-free fast-skip for take_open_uses and ends_at_write
+  reads (two AtomicBool may-have flags, this file's gpu_work idiom) —
+  every submitted list locked `deferred` for an empty open-uses Vec
+  before; now the common case skips the Mutex entirely. The upstream
+  commit's rt::put half was assessed as already this tree's shape.
+- 260fc1d: the sendprep plan and ReadSettle::begin borrow the line's
+  in-flight writes under the line Mutex instead of cloning two Vecs per
+  multi-list submission. The same commit's quick_weight was already ours
+  (Wave 5), as were the collection rewrites.
+- 56db654: per-State memory::ready_cached — State::bind of a repeated
+  root signature skips locking memory() entirely while (list, frame,
+  copies' generation, addresses, constants, writes) are unchanged.
+  Ported WITH the upstream's own revert's lessons (ddbc698: a stale
+  answer within a frame; 380a5ef: keyed on every hand-out/give-back and
+  on the write demand): MEMORY_GEN bumps at both handed-mutation sites,
+  the cache is keyed on writes, and State::clear resets it. Also carried
+  the clippy-gate repair of the lane's 3135323 in the same commit.
+
+All three validated (check --tests zero warnings, clippy --lib -D
+warnings, workspace win-check) and pushed with provenance
+(7a74a3e+61a6e7b, 260fc1d+6a3162a, 56db654+ed8071e).
