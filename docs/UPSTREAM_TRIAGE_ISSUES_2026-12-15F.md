@@ -189,9 +189,14 @@ needs the +0x offset from each reporter's crashes.log to name the assert site.
 - #495 (7c, 0.5.5) Game Assertion/Breakpoint Error (0x80000003)
 - #2824 (5c, n/a) 0x80000003 at larp-image+0x4da6315 after 3-40 min of gameplay (RTX 5070 Ti Laptop, 16 GB, Serie
 
-## MODS — 2 reports — in-diagnosis
+## MODS — 2 reports — already-fixed (baseline), verified
 
-the mods merge conflict path (1870) — mechanical, queued for source review.
+`#1870`'s "Entry ... not uptodate. Cannot merge." is the old updater's git
+merge failing over a locally-modified `shaders/replace/` file. This fork's
+update flow was rewritten around a journal (install.rs: retire_shaders,
+the promoted-sidecar preservation of 1795221, Ed25519-signed SHA256SUMS
+of f6a8321) and runs no git command anywhere in it — the error class
+cannot occur here. The remaining report is the mods-folder UX itself.
 
 - #1870 (14c, 0.7.0) error: Entry 'shaders/replace/d3c330847c597f3c.compute.hlsl' not uptodate. Cannot merge.
 - #1872 (4c, 0.7.0) error: Entry 'shaders/replace/d3c330847c597f3c.compute.hlsl' not uptodate. Cannot merge. fatal:
