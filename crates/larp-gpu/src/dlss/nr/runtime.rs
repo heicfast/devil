@@ -423,8 +423,21 @@ fn signed_copies<T>(
         .chain(model.map(Path::new))
         .chain(extra_dirs.iter().map(Path::new))
     {
-        if let Some(copy) = verify(dir)? {
-            copies.push(copy);
+        match verify(dir) {
+            Ok(Some(copy)) => copies.push(copy),
+            Ok(None) => {}
+            // Folders stay out of the F10 row (its no-paths rule); the local
+            // log names which one, so a report like "Invalid NVIDIA
+            // signature" (#3047) is a one-look diagnosis: a copy that is not
+            // NVIDIA-signed sits there, and NGX would load it.
+            Err(e) => {
+                tracing::warn!(
+                    folder = %dir.display(),
+                    error = e,
+                    "DLSS neural rendering: a runtime copy on this NGX search path is not NVIDIA-signed;                      remove or reinstall it there"
+                );
+                return Err(e);
+            }
         }
     }
     Ok(copies)
@@ -762,6 +775,17 @@ mod tests {
             select(Card::Blackwell, !copies.is_empty(), Some(MIN_DRIVER), ready),
             Ok(Route::SignedNgx)
         );
+
+        // A copy that fails verification stops the search with its error,
+        // after the earlier copies were taken (the failing folder is named
+        // in the local log by the same path).
+        let bad = signed_copies(program, Some(model), &extra, |dir| {
+            (dir == Path::new(&extra[0])).then_some(()).map_or_else(
+                || Ok(Some(dir.to_owned())),
+                |_| Err(INVALID),
+            )
+        });
+        assert_eq!(bad, Err(INVALID));
 
         let copies =
             signed_copies(program, Some(model), &extra, |dir| Ok(Some(dir.to_owned()))).unwrap();

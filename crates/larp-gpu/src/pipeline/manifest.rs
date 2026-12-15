@@ -217,6 +217,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // Texture streaming pressure at run time; no shader or blob changes (#2766).
+    "LARP_NEAR_THIN_OVER_BUDGET",
     // Skips draws while a new pipeline is made; never changes one.
     "LARP_PIPELINE_SKIP_NEW_MS",
     // The size of whole buffers for streamed geometry: memory, not descriptions.
@@ -1506,7 +1508,7 @@ mod tests {
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
             "LARP_FRAME_RATE", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
-            "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS",
+            "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS", "LARP_NEAR_THIN_OVER_BUDGET",
             "LARP_DISABLE_ECOQOS", "LARP_PROMOTED_STAGE_CACHE",
             "LARP_TEXEVENT_THREADS", "LARP_XMA_SIMD",
             "LARP_SUBRENDER_LPT", "LARP_SUBRENDER_FAST_POP", "LARP_SUBRENDER_A2_FIRST",
