@@ -1,9 +1,12 @@
 # Optimization Session Report — 2026-12-16 (Session 14, cross-family lane)
 
-**Fork:** heicfast/devil · **Landed:** seven commits on main
-(`9339154`, `03d50d5`, `11c330d`, `1238601`, `03d50d5`-lineage CI
-repair, `ba12e1c`, `7707ffb` — hashes moved at rebase over the parallel
-lanes' pushes; see PROVENANCE for the final placement)
+**Fork:** heicfast/devil · **Landed:** eight commits on main, final
+hashes: `554e62d` (even frame starts), `b4073f3` (worker cap + staging
+knobs), `11c330d` (cache size caps), `9339154` (join wake), `03d50d5`
+(MVFG pace repair), `ba12e1c` (window-cull ordering), `7707ffb`
+(upscaler deferral), `04b4057` (direct fed heap automatic) — plus the
+docs commit `bd2037a`; hashes moved at rebase over the parallel lanes'
+pushes, PROVENANCE carries the final placement
 **Mandate:** optimization / memory / FPS / advanced NVIDIA graphics /
 stability only — PR and issue triage belonged to the parallel agents
 (sessions 6–13, F).
