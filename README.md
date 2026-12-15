@@ -65,6 +65,8 @@ Run `.\vodka.exe config` to see the active data and cache paths. On Windows they
 
 Shader translations and pipeline blobs that no run has used for 30 days are removed from the cache in the background, a minute and a half after the game starts. Each update that changes the shader translator, and each driver update, otherwise leaves a full set of entries that no later run reads. Set `LARP_CACHE_MAX_AGE_DAYS` to another number of days, or to `0` to keep every entry. Saves, settings and the pipeline lists are never removed.
 
+Each cache root is also kept under a soft size cap — the shader translations at 4 GiB, every pipeline-blob folder at 8 GiB — by evicting the oldest-mtime entries down to three quarters of the cap (never an entry written in the last ten minutes; an evicted entry is simply made again when wanted). Set `LARP_SHADER_CACHE_MAX_GB` and `LARP_PIPELINE_CACHE_MAX_GB` to other sizes, `0` to leave a cache uncapped, or `LARP_CACHE_PRUNE=0` to stop every removal.
+
 ### DLSS 5 Neural Rendering
 
 Neural Rendering is experimental and off by default. It requires native Windows, an active upscaler and a current NVIDIA driver. Use **Get Runtimes** to install the model. GeForce RTX 50 and recognized RTX PRO Blackwell workstation and laptop GPUs require a signed NVIDIA model and confirmation from NGX. GeForce RTX 20/30/40 and recognized RTX A-series and RTX Ada workstation and laptop GPUs prefer the signed model and can use the SHA-256-verified openNR fallback with driver 610.88 or newer. A model number alone, such as RTX 5000, does not identify the architecture.
@@ -211,6 +213,10 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | Variable | Effect |
 | --- | --- |
 | `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+| `LARP_EVEN_PACING=1` | Frames begin one interval after the last one began, or at once when late — never sooner, to catch up. After a missed tick the grid starts a short catch-up frame (presents 14 ms apart after 45 ms ones at a 33 ms cap), which frame generation shows as a judder; this holds even starts at the same average rate. Off by default. |
+| `LARP_DSTORAGE_STAGING_MB=64` | An explicit DirectStorage staging budget (16..1024 MiB), ahead of the title's request and the RAM tiers (96 MiB at 20 GiB of RAM or more, 64 at 14, else the console's 32 MiB). |
+| `LARP_STAGING_IDLE_MS=60000` | How long spare upload arenas stay reusable before they are freed (1 s..10 min, 60 s by default). Shorter frees memory sooner; longer avoids re-allocating when streaming resumes after a brief pause. |
+| `LARP_SHADER_CACHE_MAX_GB=4` | Soft size cap of the shader translations, in GiB. Over it the oldest-mtime entries leave until the root holds three quarters of the cap. `0` leaves it uncapped; `LARP_PIPELINE_CACHE_MAX_GB=8` is the same for each pipeline-blob folder, and `LARP_CACHE_PRUNE=0` stops every removal. |
 | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
 | `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
 | `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |

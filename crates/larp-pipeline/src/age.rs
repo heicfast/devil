@@ -30,6 +30,26 @@ pub const DEFAULT_MAX_AGE_DAYS: u64 = 30;
 /// caches hardest.
 const START_AFTER: Duration = Duration::from_secs(90);
 
+/// Soft size cap of the shader translations (`LARP_SHADER_CACHE_MAX_GB`):
+/// over it, the oldest-mtime entries leave until the root holds three
+/// quarters of it. `0` leaves them uncapped.
+const DEFAULT_SHADER_MAX_GB: u64 = 4;
+/// Soft size cap of each pipeline-blob folder (`LARP_PIPELINE_CACHE_MAX_GB`),
+/// same rules as the shader cap. From Praisser/DarlingLucia `cacheprune.rs`
+/// (GPL-3.0-or-later, same family), which measured the two caches growing
+/// past any age bound on variant-heavy titles.
+const DEFAULT_PIPELINE_MAX_GB: u64 = 8;
+/// A size cap evicts down to this share of itself (three quarters), so the
+/// pass does not repeat on the next entry.
+const CAP_FLOOR_NUM: u64 = 3;
+/// Cap denominator ([`CAP_FLOOR_NUM`]).
+const CAP_FLOOR_DEN: u64 = 4;
+/// Entries at least this new are never evicted by a size cap, so a run
+/// populating its cache is never raced by the pass.
+const MIN_PRUNE_AGE: Duration = Duration::from_secs(10 * 60);
+/// How large a cap asked for in GiB may be.
+const MOST_GB: u64 = 128;
+
 /// The whole entry at `path`, refreshing its modification time first when
 /// it is older than [`MARK_AFTER`]. The refresh is best effort: a cache on
 /// read-only storage still reads.
@@ -58,6 +78,36 @@ fn mark_use(path: &Path, modified: Option<SystemTime>, now: SystemTime) {
 /// `LARP_CACHE_MAX_AGE_DAYS`: `None` when unused entries are kept.
 pub fn max_age_from_env() -> Option<Duration> {
     max_age(std::env::var("LARP_CACHE_MAX_AGE_DAYS").ok().as_deref())
+}
+
+/// `LARP_CACHE_PRUNE=0` keeps every entry: neither the age pass nor the size
+/// caps remove anything (a diagnostic's caches survive the run).
+pub fn pruning_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_CACHE_PRUNE").ok().as_deref() != Some("0")
+    })
+}
+
+/// `LARP_SHADER_CACHE_MAX_GB` / `LARP_PIPELINE_CACHE_MAX_GB`:
+/// the soft size cap in GiB, `None` when uncapped. Junk parses as the
+/// default; `0` asks for no cap; anything above [`MOST_GB`] clamps to it.
+fn cap_from_env(name: &str, default_gb: u64) -> Option<u64> {
+    cap_from(name, std::env::var(name).ok().as_deref(), default_gb)
+}
+
+fn cap_from(name: &str, value: Option<&str>, default_gb: u64) -> Option<u64> {
+    match value.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Some(default_gb << 30),
+        Some(v) => match v.parse::<u64>() {
+            Ok(0) => None,
+            Ok(gb) => Some(gb.min(MOST_GB) << 30),
+            Err(_) => {
+                tracing::warn!(value = v, "{name}: not a number of GiB, using {default_gb}");
+                Some(default_gb << 30)
+            }
+        },
+    }
 }
 
 fn max_age(value: Option<&str>) -> Option<Duration> {
@@ -138,6 +188,92 @@ pub fn prune_unused(root: &Path, max_age: Duration, now: SystemTime) -> Pruned {
     pruned
 }
 
+/// One content-addressed entry a size cap may evict: its path, its bytes,
+/// and when it was last modified (the scan's time; the removal re-checks
+/// on its own handle).
+struct Candidate {
+    path: PathBuf,
+    modified: SystemTime,
+}
+
+/// Enforces `cap` on `root`: when the content-addressed entries hold more
+/// than it, the oldest-modified ones leave (never one modified within
+/// [`MIN_PRUNE_AGE`] of `now`) until the root holds three quarters of it —
+/// adapted from Praisser/DarlingLucia `cacheprune.rs` (GPL-3.0-or-later,
+/// same family), this tree's shard layout and removal checks. `None` is a
+/// root without a cap. An evicted entry wanted again is a miss: it is made
+/// again, as after an update.
+pub fn enforce_size_cap(root: &Path, cap: Option<u64>, now: SystemTime) -> Pruned {
+    let mut pruned = Pruned::default();
+    let Some(cap) = cap else { return pruned };
+    let Ok(shards) = std::fs::read_dir(root) else {
+        return pruned;
+    };
+    let fresh = now
+        .checked_sub(MIN_PRUNE_AGE)
+        .expect("the clock is past 1970 plus ten minutes");
+    let mut held = 0u64;
+    let mut candidates = Vec::new();
+    for shard in shards.flatten() {
+        let name = shard.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.len() != 2 || !hex(name) || !shard.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(shard.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            if !(hex(file_name) || file_name.starts_with(".tmp-")) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let bytes = meta.len();
+            held += bytes;
+            match meta.modified() {
+                Ok(modified) if modified < fresh => candidates.push(Candidate {
+                    path: entry.path(),
+                    modified,
+                }),
+                _ => pruned.kept += 1,
+            }
+        }
+    }
+    if held <= cap {
+        return pruned;
+    }
+    // Evict oldest-first until three quarters of the cap: the pass does not
+    // repeat on the entry after. Fresh entries never leave, whatever it takes.
+    let floor = cap * CAP_FLOOR_NUM / CAP_FLOOR_DEN;
+    candidates.sort_by_key(|c| c.modified);
+    for c in candidates {
+        if held <= floor {
+            break;
+        }
+        // The removal re-checks the file's time on its own handle: an entry
+        // a writer re-made fresh since the scan stays.
+        match remove_if_older(&c.path, fresh) {
+            Ok(Some(bytes)) => {
+                held -= bytes;
+                pruned.removed += 1;
+                pruned.removed_bytes += bytes;
+            }
+            Ok(None) => pruned.kept += 1,
+            Err(_) => pruned.failed += 1,
+        }
+    }
+    pruned
+}
+
 /// Removes the file at `path` if it was last modified before `cutoff`;
 /// `Some(its length)` when it was removed. The time is checked on the same
 /// handle the file is removed through, so an entry that a writer published
@@ -188,10 +324,20 @@ fn remove_if_older(path: &Path, cutoff: SystemTime) -> io::Result<Option<u64>> {
     Ok(Some(meta.len()))
 }
 
-/// Starts a background thread that, after the run's startup, removes the
-/// unused entries of `roots` (see the module documentation). Does nothing
-/// when `LARP_CACHE_MAX_AGE_DAYS=0`.
-pub fn prune_in_background(roots: Vec<PathBuf>) {
+/// Starts a background thread that, after the run's startup, keeps the
+/// caches bounded: first the entries no run has used for
+/// `LARP_CACHE_MAX_AGE_DAYS` days go, then each root over its soft size cap
+/// (`LARP_SHADER_CACHE_MAX_GB` for the translations, one
+/// `LARP_PIPELINE_CACHE_MAX_GB` for every blob folder) evicts its
+/// oldest-mtime entries. Does nothing when `LARP_CACHE_MAX_AGE_DAYS=0`,
+/// when a cap is `0`, or when `LARP_CACHE_PRUNE=0`.
+pub fn prune_in_background(shaders: PathBuf, pipelines: Vec<PathBuf>) {
+    if !pruning_enabled() {
+        tracing::info!("cache: no entry is removed (LARP_CACHE_PRUNE=0)");
+        return;
+    }
+    let shader_cap = cap_from_env("LARP_SHADER_CACHE_MAX_GB", DEFAULT_SHADER_MAX_GB);
+    let pipeline_cap = cap_from_env("LARP_PIPELINE_CACHE_MAX_GB", DEFAULT_PIPELINE_MAX_GB);
     let Some(max_age) = max_age_from_env() else {
         tracing::info!("cache: unused entries are kept (LARP_CACHE_MAX_AGE_DAYS=0)");
         return;
@@ -199,20 +345,24 @@ pub fn prune_in_background(roots: Vec<PathBuf>) {
     let spawned = std::thread::Builder::new().name("larp-cache-prune".into()).spawn(move || {
         std::thread::sleep(START_AFTER);
         background_io();
-        for root in roots {
-            let p = prune_unused(&root, max_age, SystemTime::now());
+        for root in std::iter::once(shaders).chain(pipelines) {
+            let age_pass = prune_unused(&root, max_age, SystemTime::now());
+            let cap = if root.ends_with("shaders") { shader_cap } else { pipeline_cap };
+            let cap_pass = enforce_size_cap(&root, cap, SystemTime::now());
             let days = max_age.as_secs() / (24 * 3600);
-            if p.removed > 0 || p.failed > 0 {
+            let removed = age_pass.removed + cap_pass.removed;
+            let bytes = age_pass.removed_bytes + cap_pass.removed_bytes;
+            if removed > 0 || age_pass.failed > 0 || cap_pass.failed > 0 {
                 tracing::info!(
                     root = %root.display(),
-                    removed = p.removed,
-                    mb = p.removed_bytes >> 20,
-                    kept = p.kept,
-                    failed = p.failed,
-                    "cache: removed the entries no run has used for {days} days (LARP_CACHE_MAX_AGE_DAYS)"
+                    removed,
+                    mb = bytes >> 20,
+                    kept = age_pass.kept + cap_pass.kept,
+                    failed = age_pass.failed + cap_pass.failed,
+                    "cache: removed unused ({days} days) and over-cap entries"
                 );
             } else {
-                tracing::debug!(root = %root.display(), kept = p.kept, "cache: no entry unused for {days} days");
+                tracing::debug!(root = %root.display(), kept = age_pass.kept + cap_pass.kept, "cache: nothing unused or over cap");
             }
         }
     });
@@ -426,5 +576,108 @@ mod tests {
             SystemTime::now(),
         );
         assert_eq!(p, Pruned::default());
+    }
+
+    #[test]
+    fn a_size_cap_evicts_the_oldest_down_to_three_quarters_keeping_the_fresh() {
+        let scratch = Scratch::new("cap");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let now = SystemTime::now();
+        // Four entries of 1 KiB (4096 held) under a 2048-byte cap evict down
+        // to the floor of 1536: the three old ones go, the fresh one stays
+        // whatever the total.
+        let oldest = entry(&cache, b"oldest", &[7u8; 1024]);
+        let old = entry(&cache, b"old", &[7u8; 1024]);
+        let young = entry(&cache, b"young", &[7u8; 1024]);
+        let fresh = entry(&cache, b"fresh", &[7u8; 1024]);
+        set_age(&oldest, now, 20 * DAY);
+        set_age(&old, now, 10 * DAY);
+        set_age(&young, now, 2 * DAY);
+        set_age(&fresh, now, Duration::from_secs(5)); // inside MIN_PRUNE_AGE
+
+        let p = enforce_size_cap(&scratch.0, Some(2048), now);
+        assert_eq!(
+            p,
+            Pruned {
+                removed: 3,
+                removed_bytes: 3072,
+                kept: 1, // the fresh entry, never evictable
+                failed: 0
+            }
+        );
+        assert!(!oldest.exists() && !old.exists() && !young.exists());
+        assert!(fresh.exists());
+    }
+
+    #[test]
+    fn a_size_cap_without_fresh_wins_what_it_must_and_none_keeps_everything() {
+        let scratch = Scratch::new("cap-none");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let now = SystemTime::now();
+        // Four evictable entries of 1 KiB (4096 held) under a 3072-byte cap:
+        // the floor is 2304, so the two oldest go and the pass stops there.
+        let a = entry(&cache, b"a", &[1u8; 1024]);
+        let b = entry(&cache, b"b", &[1u8; 1024]);
+        let c = entry(&cache, b"c", &[1u8; 1024]);
+        let d = entry(&cache, b"d", &[1u8; 1024]);
+        set_age(&a, now, 40 * DAY);
+        set_age(&b, now, 30 * DAY);
+        set_age(&c, now, 20 * DAY);
+        set_age(&d, now, 10 * DAY);
+
+        // No cap: everything stays.
+        assert_eq!(enforce_size_cap(&scratch.0, None, now), Pruned::default());
+        let p = enforce_size_cap(&scratch.0, Some(3072), now);
+        assert_eq!(
+            p,
+            Pruned {
+                removed: 2,
+                removed_bytes: 2048,
+                kept: 0,
+                failed: 0
+            }
+        );
+        assert!(!a.exists() && !b.exists());
+        assert!(c.exists() && d.exists());
+    }
+
+    #[test]
+    fn an_under_cap_root_and_a_missing_root_evict_nothing() {
+        let scratch = Scratch::new("cap-under");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let path = entry(&cache, b"under", &[1u8; 16]);
+        set_age(&path, SystemTime::now(), 400 * DAY);
+        // Old enough to evict, but the root is far under the cap: nothing
+        // leaves, and an unvisited candidate is not counted as kept.
+        assert_eq!(
+            enforce_size_cap(&scratch.0, Some(1 << 30), SystemTime::now()),
+            Pruned::default()
+        );
+        assert!(path.exists());
+        assert_eq!(
+            enforce_size_cap(Path::new("Z:\\larp-no-such-cache-root"), Some(1), SystemTime::now()),
+            Pruned::default()
+        );
+    }
+
+    #[test]
+    fn caps_come_from_the_environment_with_zero_uncapped_and_a_clamp() {
+        assert_eq!(
+            cap_from("LARP_SHADER_CACHE_MAX_GB", None, DEFAULT_SHADER_MAX_GB),
+            Some(DEFAULT_SHADER_MAX_GB << 30)
+        );
+        assert_eq!(
+            cap_from("LARP_PIPELINE_CACHE_MAX_GB", Some(" 16 "), DEFAULT_PIPELINE_MAX_GB),
+            Some(16 << 30)
+        );
+        assert_eq!(cap_from("LARP_SHADER_CACHE_MAX_GB", Some("0"), 4), None);
+        assert_eq!(
+            cap_from("LARP_PIPELINE_CACHE_MAX_GB", Some("junk"), DEFAULT_PIPELINE_MAX_GB),
+            Some(DEFAULT_PIPELINE_MAX_GB << 30)
+        );
+        assert_eq!(
+            cap_from("LARP_SHADER_CACHE_MAX_GB", Some("99999"), 4),
+            Some(MOST_GB << 30)
+        );
     }
 }
