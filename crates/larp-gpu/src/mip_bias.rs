@@ -128,13 +128,13 @@ enum Push {
     Full,
 }
 
-/// `handle` into `pending`, to [`PENDING_MAX`]; past the bound nothing is
-/// held and the one time to say so is the last push that is.
+/// `handle` into `pending`, to [`PENDING_MAX`] exactly; past the bound
+/// nothing is held, and the one time to say so is the last push that is.
 fn push_bounded(pending: &mut Vec<u64>, handle: u64) -> Push {
-    if pending.len() < PENDING_MAX {
+    if pending.len() < PENDING_MAX - 1 {
         pending.push(handle);
         Push::Kept
-    } else if pending.len() == PENDING_MAX {
+    } else if pending.len() == PENDING_MAX - 1 {
         pending.push(handle);
         Push::Said
     } else {
