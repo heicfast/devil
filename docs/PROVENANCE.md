@@ -384,3 +384,21 @@ device-removed and crash families need DRED/debug-layer data;
 PGO (needs a Windows PGO repro); #2956's LLVM OOM is OBS's own stack
 (this layer emits DXIL in-process, no LLVM); #2958's artifacts need a
 hardware visual repro + diagnostics capture.
+
+## Session 13 — 2026-12-16: six vodka PR ports (PR & issue lane)
+
+All from skuza-oss/vodka (GPL-3.0-or-later, same license family as this
+fork), each ported with the exclusion gate and validated per the session
+record (docs/UPSTREAM_SESSION_2026-12-16.md).
+
+| PR | Commit(s) | File(s) here | Upstream source | License | What was adapted |
+|---|---|---|---|---|---|
+| #312 | `6fefbd5` | `shaders/replace/sun_leaf_alpha.hlsli` + 21 `.compute.hlsl`, `crates/larp-shader/src/emit/by_hash/whole.rs`, `crates/larp-game/src/settings.rs`, 3 new test files | vodka PR #312 (Helmeng's port of zeldapkmn/larp-RT `60d5d4a1`) | GPL-3.0-or-later | Rust-side LDS-cache hunks dropped as already-carried via the v0.7.0 absorption (marker-count verified); the fork's ballot fixes kept on the 4 shared sites; all 21 shader fixes, the 3 tile rules, bvh_quality ultra+ and the tests taken |
+| #411 | `3038d9e` | `launcher/src-tauri/src/{config,process}.rs`, `launcher/src/{controls,types,main}.ts`, 13 locales, `launcher/tests/localization.test.mjs` | vodka PR #411 | GPL-3.0-or-later | Engine half already in baseline; launcher tri-state re-implemented with a serde migration for this fork's earlier bool field (upstream never had the bool); Japanese locale by this lane |
+| #415 | `2c99abb` | `launcher/src-tauri/src/{pcsetup,Cargo.toml}.rs`, `launcher/src/backend-text.ts`, 13 locales | vodka PR #415 | GPL-3.0-or-later | The unsupported-GPU hint lists a GeForce RTX only (NVIDIA-only fork); zh translations' GPU-list tails cut to match |
+| #426 | `302e321` | `launcher/src-tauri/src/pcsetup.rs`, `launcher/src/{main,types}.ts` | vodka PR #426 | GPL-3.0-or-later | Full Defender-exclusion state machine; -EncodedCommand hardening merged into the fork's declined-UAC 1223 semantics |
+| #1347 | `ee9a9b5` | `launcher/src-tauri/src/updater/{updater.rs,signature.rs}`, `launcher/src-tauri/Cargo.toml`, `scripts/sign-release.mjs`, `scripts/tests/sign-release.test.mjs`, `scripts/build-release.ps1`, `SECURITY.md`, `.github/workflows/check.yml` | vodka PR #1347 | GPL-3.0-or-later | Verifier + signer verbatim (vector-agreement tests both sides); RELEASE_PUBLIC_KEY stays empty until the owner generates a key; the PR's forge-mirror CI hunks not carried (GitHub-only release flow) |
+| #2610 | `d768190` | `launcher/src/main.ts`, 13 locales | vodka PR #2610 | GPL-3.0-or-later | Re-implemented onto this fork's facts-bar summary + package-row scroll; NR packages never enter the install queue |
+
+Fork-infrastructure (not PR count): `d0dc4d7` (launcher compile repairs +
+path-independent win-check).
