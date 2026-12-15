@@ -190,6 +190,7 @@ export default {
   "Check your PC for common problems.": "檢查電腦是否有常見問題。",
   "Check your mod folders.": "請檢查模組資料夾。",
   "Checking runtimes…": "正在檢查執行環境…",
+  "Check DLSS 5 runtime": "檢查 DLSS 5 執行階段",
   "Checking your PC…": "正在檢查電腦…",
   "Checking…": "正在檢查…",
   "Checks complete": "檢查完成",

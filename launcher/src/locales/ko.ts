@@ -184,6 +184,7 @@ export default {
   "Check your PC for common problems.": "PC에 흔히 발생하는 문제가 있는지 확인하세요.",
   "Check your mod folders.": "모드 폴더를 확인하세요.",
   "Checking runtimes…": "런타임 확인 중…",
+  "Check DLSS 5 runtime": "DLSS 5 런타임 확인",
   "Checking your PC…": "PC 점검 중…",
   "Checking…": "확인 중…",
   "Checks complete": "점검 완료",

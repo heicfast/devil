@@ -185,6 +185,7 @@ export default {
   "Check your PC for common problems.": "Проверьте компьютер на наличие распространённых проблем.",
   "Check your mod folders.": "Проверьте папки с модами.",
   "Checking runtimes…": "Проверка компонентов…",
+  "Check DLSS 5 runtime": "Проверить компонент DLSS 5",
   "Checking your PC…": "Проверка ПК…",
   "Checking…": "Проверка…",
   "Checks complete": "Проверка завершена",

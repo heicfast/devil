@@ -168,6 +168,7 @@ export default {
   "Check your PC for common problems.": "افحص جهازك بحثًا عن المشاكل الشائعة.",
   "Check your mod folders.": "تحقّق من مجلدات التعديلات.",
   "Checking runtimes…": "جارٍ فحص مكونات التشغيل…",
+  "Check DLSS 5 runtime": "تحقق من ملف تشغيل DLSS 5",
   "Checking your PC…": "جارٍ فحص الكمبيوتر…",
   "Checking…": "جارٍ الفحص…",
   "Checks complete": "اكتمل الفحص",

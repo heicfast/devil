@@ -261,11 +261,25 @@ function isNvidiaGpu(): boolean {
 }
 
 function selectedRuntimes() {
-  return runtimePlan(packages, hardware, {
+  const plan = runtimePlan(packages, hardware, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
     int8: config.launch.dlssInt8 !== 'off', unlocker: config.launch.useMfgUnlocker,
   })
+  // NR packages are explicit-install only. Never add them to plan.pending.
+  return { ...plan, reviewNr: neuralRuntimeToReview() }
+}
+
+// The game can use a signed NGX model on older cards as well. Only flag
+// local packages for review. The actual adapter and NGX caps are known at launch.
+function neuralRuntimeToReview(): string | undefined {
+  if (!runtimesChecked || hardwarePending || runtimeLoading ||
+      settingValue('neural_rendering') !== 'on' || getFieldDimState('neural_rendering_scale').disabled) return
+  const signed = packages.find(pkg => pkg.id === 'dlss-nr')
+  if (signed?.status === 'Verified') return
+  const blackwell = /\bBlackwell\b|\bGeForce\s+RTX\s+50/i.test(hardware?.gpu ?? '')
+  const model = blackwell ? signed : packages.find(pkg => pkg.id === 'dlss-nr-compat')
+  if (model && model.status !== 'Verified') return model.id
 }
 
 function frameGenerationOptions(): SegmentedOption[] {
@@ -1370,14 +1384,18 @@ function renderFactsBarInner(): string {
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
   const cpu = cpuLine()
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : t('Not set')
-  const { verified: verifiedCount, recommended, pending } = selectedRuntimes()
+  const { verified: verifiedCount, recommended, pending, reviewNr } = selectedRuntimes()
   const totalCount = recommended.length
   const rtOk = runtimesChecked && totalCount > 0 && verifiedCount === totalCount
+  // Pending recommended runtimes still take priority over the NR review hint.
+  const nr = runtimesChecked && !pending.length && reviewNr
   const rtLabel = !runtimesChecked
     ? t('Checking runtimes…')
-    : rtOk
-      ? t('{0}/{1} runtimes verified', verifiedCount, totalCount)
-      : pending.some(p => p.mismatched.length) ? t('Repair required') : t('Missing runtimes: {0}', totalCount - verifiedCount)
+    : nr
+      ? t('Check DLSS 5 runtime')
+      : rtOk
+        ? t('{0}/{1} runtimes verified', verifiedCount, totalCount)
+        : pending.some(p => p.mismatched.length) ? t('Repair required') : t('Missing runtimes: {0}', totalCount - verifiedCount)
 
   return `
     <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
@@ -1388,8 +1406,8 @@ function renderFactsBarInner(): string {
       ${icons.folder}
       <span>${esc(gameName)}</span>
     </button>
-    <button type="button" class="fact-item clickable" id="fact-runtimes" data-tab="Runtimes">
-      <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
+    <button type="button" class="fact-item clickable" id="fact-runtimes" data-tab="Runtimes"${nr ? ` data-review-runtime="${esc(reviewNr)}"` : ''}>
+      <span class="dot ${!runtimesChecked ? 'hollow' : rtOk && !nr ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
     </button>`
 }
@@ -4405,6 +4423,9 @@ function wireEvents(): void {
       } else if (button.dataset.tab) {
         capturingBind = null
         selectTab(button.dataset.tab as Tab, button.getAttribute('role') !== 'tab')
+        if (button.dataset.reviewRuntime) {
+          el('package-' + button.dataset.reviewRuntime)?.closest('.runtime-row')?.scrollIntoView({ block: 'center' })
+        }
       } else if (button.dataset.settingsTab) {
         capturingBind = null
         settingsTab = button.dataset.settingsTab as SettingsTab

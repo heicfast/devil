@@ -182,6 +182,7 @@ export default {
   "Check your PC for common problems.": "检查电脑是否存在常见问题。",
   "Check your mod folders.": "请检查模组文件夹。",
   "Checking runtimes…": "正在检查运行库…",
+  "Check DLSS 5 runtime": "检查 DLSS 5 运行库",
   "Checking your PC…": "正在检查电脑…",
   "Checking…": "正在检查…",
   "Checks complete": "检查完成",

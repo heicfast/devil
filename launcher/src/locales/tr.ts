@@ -168,6 +168,7 @@ export default {
   "Check your PC for common problems.": "Bilgisayarınızda sık karşılaşılan sorunları denetleyin.",
   "Check your mod folders.": "Mod klasörlerinizi kontrol edin.",
   "Checking runtimes…": "Bileşenler denetleniyor…",
+  "Check DLSS 5 runtime": "DLSS 5 çalışma zamanını kontrol et",
   "Checking your PC…": "Bilgisayarınız denetleniyor…",
   "Checking…": "Denetleniyor…",
   "Checks complete": "Denetimler tamamlandı",

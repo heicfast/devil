@@ -1382,6 +1382,7 @@ export default {
   "Check updates": "更新を確認",
   "Check your PC for common problems.": "PC によくある問題がないか確認します。",
   "Checking runtimes…": "ランタイムを確認しています…",
+  "Check DLSS 5 runtime": "DLSS 5 ランタイムを確認",
   "Checks complete": "確認完了",
   "Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.": "クラッシュや FPS 低下のよくある原因を PC で確認し、ワンクリックで修正します。",
   "Choose Classic in the game’s controller settings to match these keys.": "これらのキーに合わせるには、ゲームのコントローラー設定で「クラシック」を選んでください。",
