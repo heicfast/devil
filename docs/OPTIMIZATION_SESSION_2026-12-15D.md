@@ -67,6 +67,30 @@ and upload throughput. What remains:
 
 These are next-session candidates with a plan, not blind patches.
 
+## The flicker cluster (#2643, #2429, #2122, #2396, #1809) — triaged
+
+- **#2643** (v0.7.5, FG 2x + Frame Warp + HDR + RR): one-frame tile garbage
+  in the cutscene letterbox and intermittently missing cloud tiles. A
+  one-frame stale/garbage flash under Frame Warp points at the warp's
+  sample of a buffer being concurrently rewritten — but the obvious
+  suspect (`LARP_FG_WIRES`, from the fence-named PR #1250) is a false
+  trail: that switch is about wire-mesh *pixels* (two depths per pixel
+  through an in-world fence), not GPU sync. Needs a hardware repro of the
+  warp's texture lifetimes.
+- **#2429** (tree LOD transition: the tree disappears then the detailed
+  version pops; semi-transparent at the boundary; only Tree Quality
+  Ultra/High; re-setting the option in-game loads correctly): an
+  LOD-transition residency gap in the same family as the pop-in cluster —
+  the far LOD is released before the near one is resident. The "second
+  load works" detail says the data path is fine and the transition's
+  ordering is not.
+- **#2122** (blocky shadow flicker since 0.7.2): shadow-map tile behavior;
+  the 0.7.2-era shadow changes (sun-shadow tile packing, pass
+  restructure) are the diff window to audit.
+- All three need a live title or a scoped source diff; none is fixable
+  blind. #1601 (RT local shadows above "low") and #2448/#2471/#2586 are
+  the same family with different triggers.
+
 ## Validation
 
 Windows-target `cargo check --tests` and clippy on larp-gpu + larp-hle:
