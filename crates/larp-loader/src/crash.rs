@@ -669,7 +669,164 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         let said = title_output();
         text.push_str(&said);
         let _ = stderr.write_all(said.as_bytes());
+        // Loaded modules outside Windows' core DLLs, so a report shows DLL
+        // conflicts (overlays, hooks, runtimes). Adapted from
+        // VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage).
+        for l in loaded_modules_summary() {
+            text.push_str(&l);
+            text.push('\n');
+        }
+        // SAFETY: `info` is the live exception being dispatched.
+        if let Some(path) = unsafe { write_minidump(info) } {
+            let line = format!("  minidump written: {}\n", path.display());
+            text.push_str(&line);
+            let _ = stderr.write_all(line.as_bytes());
+        }
         append_to_log(&text);
+    }
+}
+
+/// Lists loaded modules outside `Windows\System32` (overlays, hooks, drivers,
+/// runtimes, game images) so diagnostic crash reports expose DLL conflicts.
+/// Adapted from VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage
+/// as this project; upstream: https://github.com/VGLALALA/vodka-rdna).
+fn loaded_modules_summary() -> Vec<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    let mut out = Vec::new();
+    // SAFETY: ToolHelp snapshot of the current process's loaded modules.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId()) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return out;
+    }
+    let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+    let mut modules = Vec::new();
+    // SAFETY: `entry.dwSize` is initialized; `snap` is a valid snapshot handle.
+    if unsafe { Module32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            let path_len = entry
+                .szExePath
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExePath.len());
+            let path = String::from_utf16_lossy(&entry.szExePath[..path_len]);
+            let lower = path.to_ascii_lowercase();
+            let is_windows_core = lower.contains("\\windows\\system32\\")
+                && !lower.contains("d3d12")
+                && !lower.contains("dxgi")
+                && !lower.contains("nv");
+            if !is_windows_core {
+                modules.push(format!(
+                    "{} ({:#x}, {} KB) [{}]",
+                    path.rsplit('\\').next().unwrap_or(&path),
+                    entry.modBaseAddr as usize,
+                    entry.modBaseSize / 1024,
+                    path
+                ));
+            }
+            // SAFETY: continues enumerating the valid snapshot.
+            if unsafe { Module32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    // SAFETY: closes the snapshot handle we opened.
+    unsafe { CloseHandle(snap) };
+    if !modules.is_empty() {
+        out.push(format!("  loaded modules (non-core/graphics, {}):", modules.len()));
+        for m in modules.into_iter().take(64) {
+            out.push(format!("    {m}"));
+        }
+    }
+    out
+}
+
+#[repr(C, packed(4))]
+struct MinidumpExceptionInformation {
+    thread_id: u32,
+    exception_pointers: *const EXCEPTION_POINTERS,
+    client_pointers: i32,
+}
+
+type MiniDumpWriteDumpFn = unsafe extern "system" fn(
+    windows_sys::Win32::Foundation::HANDLE,
+    u32,
+    windows_sys::Win32::Foundation::HANDLE,
+    u32,
+    *const MinidumpExceptionInformation,
+    *const core::ffi::c_void,
+    *const core::ffi::c_void,
+) -> i32;
+
+/// Writes a lightweight `.dmp` file next to the crash log (or in
+/// `LARP_CRASH_DUMP_DIR`) via `dbghelp.dll`'s `MiniDumpWriteDump`.
+/// Adapted from VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage
+/// as this project; upstream: https://github.com/VGLALALA/vodka-rdna).
+///
+/// # Safety
+/// `info` is the live `EXCEPTION_POINTERS` from an unhandled exception.
+unsafe fn write_minidump(info: *const EXCEPTION_POINTERS) -> Option<std::path::PathBuf> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
+
+    let dump_dir = std::env::var_os("LARP_CRASH_DUMP_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| LOG.get().and_then(|p| p.parent().map(std::path::Path::to_owned)))?;
+    let _ = std::fs::create_dir_all(&dump_dir);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let path = dump_dir.join(format!("crash-{now}-pid{}.dmp", std::process::id()));
+    let file = std::fs::File::create(&path).ok()?;
+
+    let dll: Vec<u16> = "dbghelp.dll\0".encode_utf16().collect();
+    // SAFETY: loads the standard Windows dbghelp library.
+    let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: looks up the exported `MiniDumpWriteDump` symbol.
+    let proc = unsafe { GetProcAddress(module, c"MiniDumpWriteDump".as_ptr().cast()) };
+    let ok = if let Some(func) = proc {
+        // SAFETY: symbol signature matches Windows `MiniDumpWriteDump`.
+        let write_dump: MiniDumpWriteDumpFn = unsafe { std::mem::transmute(func) };
+        let exc = MinidumpExceptionInformation {
+            // SAFETY: always valid on Windows.
+            thread_id: unsafe { GetCurrentThreadId() },
+            exception_pointers: info,
+            client_pointers: 0,
+        };
+        // MiniDumpWithIndirectlyReferencedMemory (0x40) | MiniDumpWithUnloadedModules (0x20) | MiniDumpWithThreadInfo (0x1000)
+        const DUMP_TYPE: u32 = 0x0000_0020 | 0x0000_0040 | 0x0000_1000;
+        // SAFETY: valid process/file handles and live exception pointers.
+        unsafe {
+            write_dump(
+                GetCurrentProcess(),
+                GetCurrentProcessId(),
+                file.as_raw_handle() as HANDLE,
+                DUMP_TYPE,
+                &exc,
+                std::ptr::null(),
+                std::ptr::null(),
+            ) != 0
+        }
+    } else {
+        false
+    };
+    // SAFETY: frees the library handle loaded above.
+    unsafe { FreeLibrary(module) };
+    if ok {
+        Some(path)
+    } else {
+        let _ = std::fs::remove_file(&path);
+        None
     }
 }
 
