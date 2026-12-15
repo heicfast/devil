@@ -317,3 +317,28 @@ Findings: the fork already implements the published optimization catalog
 (see the research doc's have/missing/blocked audit); the two blocked
 candidates carry design sketches there (§3.1 RT decode holding, §3.2 ReBAR
 upload heaps).
+## Session E (2026-12-15, late — grafts + absorption audit lane)
+
+The source landscape changed first: **github.com/larpcity/larp is gone**
+(404 authenticated; deleted or private to another account). The frozen
+clone under `sources/larp` (its last 65 commits, through #6906) is the
+graft source for everything below; deepening that remote now fails.
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `087a1a8` (as `2be3796`) | `crates/larp-formats/src/xma.rs` | larpcity/larp #6906 (`d48a918`) | GPL-3.0-or-later | `decode_quant_step`: a saturated step's 5-bit extension run that the stream ends before terminating is `Error("quant step")`, not a made-up step; checked/saturating arithmetic at the step, channel modifiers and scale-factor exponent; table test upgraded to the error semantics (77-sentinel state check) + boundary case end to end through `packet()`/`read_frame()`/`decode()` with decoy bits past the frame end + the direct 2-channel `subframe` call; the source's valid-coefficient-stream third section not portable (this port's `coefficients` reads vec4 codes first) |
+| `5227bbd` (as `c7b26e3`) | `apps/larp/src/subrender.rs`, `apps/larp/src/run.rs`, `crates/larp-game/src/subrender.rs` | larpcity/larp #6860 (`20145f4`) | GPL-3.0-or-later | `recording_threads` → `Result` propagated by `run.rs`; `MoveError::Protect` fatal (image partly patched); LIVE published only after every patch (`install`); `place_viewports` grows all allocations/sized frees before any copy hook; the two ported tests live in larp-game (`place_viewports`, generic `install`) where the CI lib-test gate actually runs them; this port's LPT path stays non-fatal |
+| `323e1bb` (as `db2a6b3`) | `crates/larp-gpu/src/nvprofile.rs`, `apps/larp/src/main.rs` | larpcity/larp #6808 (`9f27927`) | GPL-3.0-or-later | `NvAPI_DRS_GetProfileInfo` (0x61CD6FD6) names the profile the executable is in; a profile of another program is refused (`Outcome::Existing`, exit code 4) without the new `--allow-existing-profile` flag; the start never opts in; the refusal names the profile and the way out; ownership + clap tests; the source's ByPath lookup refinement and advisor/recommend/F10 UX surfaces not ported (absent here) |
+
+Verified-absorbed (no graft needed, with the evidence): `1867825`
+(`Drop for Mine` + weak registry + adapted test), `ed28be4`
+(`sanitize_pre_exposure` + the `maximum.min(output).max(render)` clamp),
+`a447411` (borxR lineage `read_payload`), `82638cd` (per-`Kept` `in_air`
+queues), `06d3fba` (`heap_view` /16 naming), `3bd1b4b` (KEPT_DROPPED
+family), `58f4edc` (sharded texture-reader pools — this fork's stronger
+equivalent), `4096bfc` (N/A: no MVFG generator; desc-equality validation).
+`3297eaf` N/A without the `hud_layout` base feature.
+
+Next-session candidates: `411f3c9` xmem late partial MEM_COMMIT (top
+memory candidate; this fork's own comment admits the gap), `e6a9561` RT
+revalidation, `940144f` staging arenas, `a6e488f` upload-arena recycling.
