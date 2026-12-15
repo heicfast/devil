@@ -309,6 +309,12 @@ fn parse_loop_limit(value: Option<&str>) -> u32 {
 /// The digest D3D12 checks in a DXBC container's header (bytes 4..20): the
 /// hash of the container's bytes from 20 on, as translations carry it
 /// (`container::hash`). For containers made elsewhere (shader replacement).
+/// The hash `by_hash`'s lists name a program by: what a trace line prints
+/// so a fix can name the program in one of them.
+pub fn program_hash(c: &Container) -> u64 {
+    by_hash::hash(c)
+}
+
 pub fn container_digest(container: &[u8]) -> [u8; 16] {
     container::hash(container.get(20..).unwrap_or_default())
 }
@@ -376,6 +382,13 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// Table entries (root parameter, entry) a scalar buffer load of this
+    /// program read at an offset the code computes: the entries the
+    /// whole-heap form serves without its end, the candidates
+    /// `by_hash::BOUNDED_SCALAR_READS` would bound (vodka #2148, #2171 —
+    /// black blocks with `LARP_PROMOTE_BINDINGS` on). Observation only;
+    /// the host reads it for its trace line, no binding changes on it.
+    pub unbounded_scalar_reads: Vec<(u8, u32)>,
     /// Static table-bound constant buffers promoted to native root CBVs
     /// (`b<b_reg>` in [`ROOT_CBV_SPACE`]): `(b_reg, table_root_slot, table_entry_index)`.
     pub promoted_cbvs: Vec<(u8, u8, u32)>,
@@ -625,6 +638,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         half_accesses: 0,
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        unbounded_scalar_reads: Vec::new(),
         promoted_cbvs: Vec::new(),
         promoted_srvs: Vec::new(),
         promoted_table_srvs: Vec::new(),
@@ -1745,6 +1759,7 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        unbounded_scalar_reads: l.unbounded_scalar_reads,
         promoted_cbvs: l.promoted_cbvs,
         promoted_srvs: l.promoted_srvs,
         promoted_table_srvs: l.promoted_table_srvs,
@@ -1984,6 +1999,7 @@ mod paired_retry_tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            unbounded_scalar_reads: Vec::new(),
             promoted_cbvs: Vec::new(),
             promoted_srvs: Vec::new(),
             promoted_table_srvs: Vec::new(),

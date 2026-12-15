@@ -860,6 +860,13 @@ fn encode(key: &CacheKey, s: &HostShader) -> Vec<u8> {
     }
     word(&mut out, u32::from(s.packed_shifts));
     word(&mut out, u32::from(s.raw_uav_shift_base));
+    // The trace's observation, appended last: an entry written before the
+    // field existed has no tail and decodes as none (its cache stays warm).
+    word(&mut out, s.unbounded_scalar_reads.len() as u32);
+    for &(slot, entry) in &s.unbounded_scalar_reads {
+        word(&mut out, u32::from(slot));
+        word(&mut out, entry);
+    }
     let digest = entry_digest(key, &out);
     out.extend_from_slice(digest.as_bytes());
     out
@@ -1001,6 +1008,18 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
     }
     let packed_shifts = r.word()? != 0;
     let raw_uav_shift_base = u8::try_from(r.word()?).ok()?;
+    // The trace's observation, appended last: an entry written before the
+    // field existed ends here, with no tail.
+    let unbounded_scalar_reads = if r.0.is_empty() {
+        Vec::new()
+    } else {
+        let n = r.word()? as usize;
+        let mut out = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            out.push((u8::try_from(r.word()?).ok()?, r.word()?));
+        }
+        out
+    };
     r.0.is_empty().then_some(HostShader {
         stage,
         dxil,
@@ -1016,6 +1035,7 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
         lds_meetings,
         constant_reads,
         slot_views,
+        unbounded_scalar_reads,
         promoted_cbvs,
         promoted_srvs,
         promoted_table_srvs,
@@ -1111,6 +1131,7 @@ mod tests {
             lds_meetings: [3, 1],
             constant_reads: vec![(1, 2, 3, 4)],
             slot_views: vec![(2, 1)],
+            unbounded_scalar_reads: vec![(2, 1), (3, u32::MAX)],
             promoted_cbvs: Vec::new(),
             promoted_srvs: Vec::new(),
             promoted_table_srvs: Vec::new(),
@@ -1120,6 +1141,23 @@ mod tests {
             raw_uav_shift_base: 0,
             packed_shifts: false,
         }
+    }
+
+    #[test]
+    fn an_entry_written_before_the_trace_tail_decodes_with_no_unbounded_reads() {
+        let fixture = Fixture::new("pre-tail");
+        let written = shader();
+        // What the last field's words take: its length and its pairs.
+        let tail_words = 1 + 2 * written.unbounded_scalar_reads.len();
+        let with_digest = encode(&Fixture::key(), &written);
+        let body = &with_digest[..with_digest.len() - blake3::OUT_LEN];
+        let old = &body[..body.len() - 4 * tail_words];
+        let mut entry = old.to_vec();
+        entry.extend(entry_digest(&Fixture::key(), old).as_bytes());
+        std::fs::write(&fixture.path, &entry).unwrap();
+        let loaded = fixture.load(|| Ok(shader())).unwrap();
+        assert!(loaded.unbounded_scalar_reads.is_empty());
+        assert_eq!(loaded.slot_views, written.slot_views);
     }
 
     #[test]

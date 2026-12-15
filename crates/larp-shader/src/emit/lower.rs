@@ -453,6 +453,8 @@ pub(crate) struct Lowered {
     pub constant_reads: Vec<(u8, u32, u32, u32)>,
     /// See [`super::HostShader::slot_views`].
     pub slot_views: Vec<(u8, u32)>,
+    /// See [`super::HostShader::unbounded_scalar_reads`].
+    pub unbounded_scalar_reads: Vec<(u8, u32)>,
     /// See [`super::HostShader::promoted_cbvs`].
     pub promoted_cbvs: Vec<(u8, u8, u32)>,
     /// See [`super::HostShader::promoted_srvs`].
@@ -1252,6 +1254,13 @@ struct Lower<'a> {
     /// entry of a table ([`super::EVERY_ENTRY`]) where one was made at a
     /// place the code does not fix. ([`super::HostShader::slot_views`].)
     slot_entries: std::collections::BTreeSet<(u8, u32)>,
+    /// Table entries (root parameter, entry) a scalar buffer load read at
+    /// an offset the code computes, as lowered so far: the entries the
+    /// whole-heap form would serve without its end (vodka #2148, #2171).
+    /// Observation only — no binding changes — so the candidates
+    /// `by_hash::BOUNDED_SCALAR_READS` would bound can be named in a log.
+    /// ([`super::HostShader::unbounded_scalar_reads`].)
+    computed_loads: std::collections::BTreeSet<(u8, u32)>,
     /// [`Self::places_read_as_halves`], found before the code is lowered.
     halves_only: std::collections::BTreeSet<(u8, u32)>,
     promoted_cbvs: BTreeMap<(u8, u32), u8>,
@@ -3941,6 +3950,7 @@ impl<'a> Lower<'a> {
             half_accesses: 0,
             constant_reads: BTreeMap::new(),
             slot_entries: Default::default(),
+            computed_loads: Default::default(),
             halves_only: Default::default(),
             promoted_cbvs: BTreeMap::new(),
             promoted_srvs: BTreeMap::new(),
@@ -5001,6 +5011,7 @@ impl<'a> Lower<'a> {
             lds_meetings: self.lds_counts,
             constant_reads: self.constant_reads.iter().map(|(&(slot, dword), &(end, computed))| (slot, dword, end, computed)).collect(),
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
+            unbounded_scalar_reads: std::mem::take(&mut self.computed_loads).into_iter().collect(),
             promoted_cbvs,
             promoted_srvs,
             promoted_table_srvs,
@@ -10000,8 +10011,13 @@ impl<'a> Lower<'a> {
             // for single dwords of a wider load across its end. A read at an
             // offset fixed in the code keeps the heap form. Every other
             // program keeps the heap form.
-            if super::by_hash::current_lowering().bounded_scalar_reads && !matches!(addr, V::Const(_)) {
-                self.note_slot(src);
+            if !matches!(addr, V::Const(_)) {
+                if super::by_hash::current_lowering().bounded_scalar_reads {
+                    self.note_slot(src);
+                }
+                // The whole-heap form serves this load without its end: say
+                // the entry a `by_hash::BOUNDED_SCALAR_READS` fix would bound.
+                self.computed_loads.extend(self.slots_read(src));
             }
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
@@ -11037,6 +11053,18 @@ impl<'a> Lower<'a> {
     /// from a fixed place; every entry of the table where the place is not
     /// fixed (an offset the code computes, a lane's own entry).
     fn note_slot(&mut self, src: &Source) {
+        for entry in self.slots_read(src) {
+            self.slot_entries.insert(entry);
+        }
+    }
+
+    /// The table entries (root parameter, entry) the descriptor `src`
+    /// picks from is loaded from: what [`Self::note_slot`] would note, as
+    /// a list, without noting it. A fixed place names its entry; a place
+    /// the code computes or a lane picks names every entry of the table
+    /// ([`super::EVERY_ENTRY`]).
+    fn slots_read(&self, src: &Source) -> Vec<(u8, u32)> {
+        let mut out = Vec::new();
         for leaf in src.leaves() {
             let (Source::Loaded { load, first } | Source::Fetched { load, first }) = leaf else {
                 continue;
@@ -11054,8 +11082,12 @@ impl<'a> Lower<'a> {
                 && a.dynamic.is_none()
                 && !self.x.res.waterfall.loads.contains(load);
             let entry = if fixed { (a.offset / 4 + u32::from(*first)) / 8 } else { super::EVERY_ENTRY };
-            self.slot_entries.insert((rp.slot, entry));
+            let entry = (rp.slot, entry);
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
         }
+        out
     }
 
     /// A table list's word `entry` read either way, in the current block:

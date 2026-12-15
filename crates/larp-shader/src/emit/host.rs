@@ -776,6 +776,7 @@ fn stub(pixel: bool, outputs: Vec<SigElement>) -> HostShader {
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        unbounded_scalar_reads: Vec::new(),
         promoted_cbvs: Vec::new(),
         promoted_srvs: Vec::new(),
         promoted_table_srvs: Vec::new(),

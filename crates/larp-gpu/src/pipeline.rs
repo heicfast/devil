@@ -843,6 +843,16 @@ fn untranslated(
 
 /// The translation of `container`, or with `quad_masked` its quad mask variant
 /// (`larp_shader::emit::translate_quad_masked`).
+/// `LARP_UNBOUNDED_TRACE` (default off): one INFO line per translated
+/// program names the table entries its scalar buffer loads read at offsets
+/// the code computes through the whole-heap form — the entries a
+/// `by_hash::BOUNDED_SCALAR_READS` fix would bound (vodka #2148, #2171:
+/// black blocks with promoted bindings on).
+fn unbounded_reads_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "LARP_UNBOUNDED_TRACE", "say the computed-offset scalar reads a whole-heap view serves")
+}
+
 fn translate(
     container: &[u8],
     quad_masked: bool,
@@ -869,6 +879,14 @@ fn translate(
     } else {
         crate::shader_cache::host_shader(container)?
     };
+    if !unpromoted && unbounded_reads_trace() && !host.unbounded_scalar_reads.is_empty() {
+        tracing::info!(
+            stage = ?host.stage,
+            hash = format_args!("{:016x}", larp_shader::emit::program_hash(&c)),
+            entries = ?host.unbounded_scalar_reads,
+            "promoted bindings: table entries read at computed offsets through the whole-heap form (the by_hash::BOUNDED_SCALAR_READS candidates; vodka #2148, #2171)"
+        );
+    }
     Ok(native_half(host, programs))
 }
 
@@ -1667,6 +1685,7 @@ mod shed_tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            unbounded_scalar_reads: Vec::new(),
             promoted_cbvs: Vec::new(),
             promoted_srvs: Vec::new(),
             promoted_table_srvs: Vec::new(),
