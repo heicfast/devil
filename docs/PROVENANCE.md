@@ -385,7 +385,7 @@ PGO (needs a Windows PGO repro); #2956's LLVM OOM is OBS's own stack
 (this layer emits DXIL in-process, no LLVM); #2958's artifacts need a
 hardware visual repro + diagnostics capture.
 
-## Session 13 — 2026-12-16: six vodka PR ports (PR & issue lane)
+## Session 13 — 2026-12-16: seven vodka PR ports (PR & issue lane)
 
 All from skuza-oss/vodka (GPL-3.0-or-later, same license family as this
 fork), each ported with the exclusion gate and validated per the session
@@ -399,6 +399,7 @@ record (docs/UPSTREAM_SESSION_2026-12-16.md).
 | #426 | `302e321` | `launcher/src-tauri/src/pcsetup.rs`, `launcher/src/{main,types}.ts` | vodka PR #426 | GPL-3.0-or-later | Full Defender-exclusion state machine; -EncodedCommand hardening merged into the fork's declined-UAC 1223 semantics |
 | #1347 | `ee9a9b5` | `launcher/src-tauri/src/updater/{updater.rs,signature.rs}`, `launcher/src-tauri/Cargo.toml`, `scripts/sign-release.mjs`, `scripts/tests/sign-release.test.mjs`, `scripts/build-release.ps1`, `SECURITY.md`, `.github/workflows/check.yml` | vodka PR #1347 | GPL-3.0-or-later | Verifier + signer verbatim (vector-agreement tests both sides); RELEASE_PUBLIC_KEY stays empty until the owner generates a key; the PR's forge-mirror CI hunks not carried (GitHub-only release flow) |
 | #2610 | `d768190` | `launcher/src/main.ts`, 13 locales | vodka PR #2610 | GPL-3.0-or-later | Re-implemented onto this fork's facts-bar summary + package-row scroll; NR packages never enter the install queue |
+| #2605 | `8d2ecbd`, `25434cd`, `aa0256c` | `crates/larp-shader/src/emit/{sampler,mod}.rs`, `crates/larp-gpu/src/pipeline{.rs,/manifest.rs}` | vodka PR #2605 (`551b867`, `f629729`, `c6cc776`) | GPL-3.0-or-later | Cherry-pick -x ×3; mod.rs conflict resolved onto the fork's flatten loop; the manifest test keeps the fork's LARP_STARTUP_PRETRANSLATE entry beside the new audit keys |
 
 Fork-infrastructure (not PR count): `d0dc4d7` (launcher compile repairs +
 path-independent win-check).

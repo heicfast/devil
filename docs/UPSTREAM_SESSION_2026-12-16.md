@@ -8,7 +8,7 @@ sandbox (rustup pinned toolchain 1.98.1 + x86_64-pc-windows-gnu, mingw
 toolchain from the debs with plain-name symlinks, Microsoft's Linux dxc
 via `DXC` so `apps/larp` type-checks locally, launcher `dist` stub).
 
-## Phase 2 — PRs merged (6)
+## Phase 2 — PRs merged (7)
 
 Every merge passed: manual diff review, the excluded-token gate (grep of
 added lines for radeon/rdna/amdgpu/fsr/xess/arc_/wayland/x11/drm_/mesa_/
@@ -24,6 +24,7 @@ crate (`--tests` where the crate is host-checkable).
 | #426 optional Defender exclusion for the shader cache | (see PR) | 302e321 | port | Kept: the whole Defender state machine (one unelevated PowerShell read), guarded exclusion target (canonicalized path, drive/share-root/profile/system-folder/wildcard refusals), Add/Remove via Add/Remove-MpPreference, base64-only script transport, the 5 test groups, action-id on Check. Merged the PR's -EncodedCommand hardening into the fork's declined-UAC 1223 semantics. Frontend: MANUAL_ONLY_FIXES + action pass-through |
 | #1347 Ed25519-signed SHA256SUMS verification | (see PR) | ee9a9b5 | port | Kept: updater/signature.rs (verifier + 7 test groups), verify_release_signature in the update path, sign-release.mjs + its 6-test suite (runs on this host), build-release.ps1 signing step, SECURITY.md, check.yml runs scripts/tests/*.test.mjs. Dropped: the PR's forge-mirror CI hunks (this fork releases from GitHub only). Key stays empty = verification off until the owner generates one |
 | #2610 flag missing DLSS 5 runtimes on Play (NR) | (see PR) | d768190 | re-implementation | Onto this fork's facts-bar summary: neuralRuntimeToReview() (Blackwell → signed dlss-nr; older → dlss-nr-compat), warn dot + "Check DLSS 5 runtime" only when no pending recommended runtimes, click scrolls to the package row. 13 locale translations from the PR |
+| #2605 translation-parity diagnostics (sampler + wave64 tail audits) | 551b867, f629729, c6cc776 | 8d2ecbd, 25434cd, aa0256c | cherry-pick ×3 (conflicts resolved) | Observation-only, off by default (LARP_SAMPLER_AUDIT / LARP_WAVE64_AUDIT): the sampler audit classifies static samplers the D3D12 form cannot carry exactly (custom border, half-border addressing, aniso >16x); the wave64 audit records programs reaching the least-exact compute form. Both kept out of the warm-manifest identity (c6cc776). Conflicts: the fork's flatten loop kept in mod.rs; the fork's LARP_STARTUP_PRETRANSLATE kept beside the new keys in the manifest test. Deferred: #1252 (monitorx/mwaitx in-place patching) — the PR itself is a draft whose author flags it for careful review (title-code rewriting on the exception path); the fork's emulation is correct today, so the perf win can wait for a dedicated review session |
 
 Fork-infrastructure repairs landed alongside (not PR count): d0dc4d7 — the
 launcher in main did not compile anywhere (same-file undeclared, Hybrid lacks
@@ -38,10 +39,12 @@ invisible); win-check.sh is path-independent now.
   strings need a per-key mapping session. Backlogged.
 - #381/#383 (GTX 10 / MVFG) — large multi-commit re-implementations, as
   before: deserve their own session.
-- #1252 (monitorx/mwaitx patching) — CPU-feature work, queued next.
+- #1252 (monitorx/mwaitx in-place patching) — DRAFT, self-flagged for
+  careful review (title-code rewriting on the exception path); the fork's
+  emulation is correct today. Deferred to a dedicated review session.
 - #1407 (RT without inline ray queries) — shader-infrastructure work, queued.
-- #1241/#2585/#2605/#2614 — queued (RT shadow regression, water flicker,
-  parity diagnostics, desktop layout).
+- #1241/#2585/#2614 — queued (RT shadow regression, water flicker,
+  desktop layout). #2605 landed (see table).
 - #432 — no longer in the open PR list upstream.
 
 ## Phase 3 — issues dispositioned (182)
@@ -154,7 +157,7 @@ closed to hit a number; every verdict above carries its evidence line.
 
 ## Running totals
 
-PRs: 29 (prior) + 6 (this session) = **35 / 200**.
+PRs: 29 (prior) + 7 (this session) = **36 / 200**.
 Issues dispositioned: 13 (prior) + 182 (this session) = **195 / 100**
 — resolved-class subset: 7 + 36 = **43**. See UPSTREAM_PROGRESS.md.
 
