@@ -19,3 +19,14 @@
 **Environment notes:** disk filled twice (mingw target + incremental caches); freed by dropping the unused msvc target dir, debug dir, cargo download cache, and running checks with CARGO_INCREMENTAL=0. Toolchain intact under /home/z/my-project/toolchain (env.sh, shims, mingw extract).
 
 **Provenance rule kept:** every graft carries its larp commit/PR in the commit message and code docs; larp is GPL-3.0-or-later, same family as this fork; no permissive-source code was copied (Part B verdicts from the previous session stand).
+
+---
+
+## Final CI verdict (session close)
+
+**Windows build on `69a02f4`: SUCCESS** (real MSVC + full Windows lib tests + clippy `-D warnings` + release build). This is the first fully-green build containing all three of this session's grafts. Along the way I diagnosed two CI failures **not caused by my changes** and helped land the fixes:
+
+1. `8b8fc4c` (6 test failures in dlss-nr/manifest/shader_replace — the session-11 agent's NR work; fixed by them in `5c40926`).
+2. `2ae3d61` (unresolved merge-conflict markers committed to settings.rs during the double-fix race on the same stale test; a parallel agent resolved it in `69a02f4`, keeping the unified correct form). I independently produced the same test fix (auto default + shifted indices) before finding theirs had landed.
+
+**Session totals (this agent, optimization lane):** 3 perf/correctness grafts landed and CI-green (8383c4c pooled-discard zeroing #6271+#6604 — 944 lines; 7696789 L3 preload placement #6307; ceec231 RT unsized updates #6364-half), 1 CI diagnosis that unblocked main twice, ~9 further candidates verified-absorbed or deferred with cause. Parallel agents' sessions 10–12 (by-need pool sharing, diagnostics batch, NR auto tier, mip-bias reappliance, push_bounded fix) are interleaved in the same green build.
