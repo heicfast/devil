@@ -1202,7 +1202,14 @@ pub(crate) fn make_waiting() {
 }
 
 fn record(handle: u64, view: View) {
+    // A sampler's slot is held for `LARP_MIP_BIAS=auto`: it may have been
+    // made before the upscaler's scale was known, and the scale's first
+    // arrival makes it again (`crate::mip_bias`).
+    let sampler = matches!(view, View::Sampler(_) | View::ConsoleSampler(_));
     if write_record(handle, view) {
+        if sampler {
+            crate::mip_bias::note_sampler(handle);
+        }
         mirror(handle, host::By::Write);
     }
 }

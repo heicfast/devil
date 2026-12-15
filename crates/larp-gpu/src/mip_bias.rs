@@ -20,11 +20,18 @@
 //!
 //! Timing: `auto` and `auto-soft` read the active render/display ratio at the
 //! moment `host::make` builds the sampler (`dlss::resetting` / `dlss::dispatch`
-//! populate the ratio). Samplers created before the first upscaler reset or
-//! dispatch receive offset `0.0` until recreated; static samplers in root
-//! signatures are not touched. One INFO line logs the mode; once, after 30 s
+//! populate the ratio). Samplers made before the first upscaler reset or
+//! dispatch used to keep offset `0.0` for the whole run — the title makes its
+//! samplers once, before the upscaler dispatches, so none were ever biased
+//! (vodka#256: the log showed `+0.000`). Their slots are now remembered and
+//! made again, record and all, whenever the offset the ratio names changes:
+//! at the first dispatch, and at a change of the upscaler's render scale. A
+//! slot the title has since freed or reused names no view of ours, and a
+//! re-make leaves it alone. Static samplers in root signatures are not
+//! touched. One INFO line logs the mode; once, after 30 s
 //! or 256 samplers, a second logs the histogram of incoming title biases and
-//! changed/kept counts, after which the enabled path is lock-free.
+//! changed/kept counts, after which the enabled path is lock-free; each
+//! re-appliance is logged with its count and time.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -79,10 +86,109 @@ fn mode() -> Mode {
 
 /// Updates the render-to-display width ratio used by `LARP_MIP_BIAS=auto`
 /// and `auto-soft`. Pass `Some(render_width / display_width)` while an
-/// upscaler is active, or `None` when off.
+/// upscaler is active, or `None` when off. A change of the offset the ratio
+/// names re-makes the sampler slots made with the old one ([`note_sampler`]).
 pub(crate) fn set_scale(ratio: Option<f32>) {
     let bits = ratio.filter(|r| r.is_finite() && *r > 0.0).map_or(0, f32::to_bits);
     RENDER_RATIO.store(bits, Relaxed);
+    reapply();
+}
+
+/// The sampler slots the title has made, to make again when the offset
+/// changes: only while `auto` or `auto-soft` is set (another mode's offset
+/// never changes). Bounded, because a title that makes samplers forever
+/// would grow it without end; at the bound the late slots are said once and
+/// left to the offset they were made with, which by then is known.
+static PENDING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// The most sampler slots [`PENDING`] holds.
+const PENDING_MAX: usize = 128 * 1024;
+
+/// The handle of a sampler slot the title made (`descriptor::record`).
+pub(crate) fn note_sampler(handle: u64) {
+    if !matches!(mode(), Mode::Auto | Mode::AutoSoft) {
+        return;
+    }
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if push_bounded(&mut pending, handle) == Push::Said {
+        tracing::warn!(
+            slots = PENDING_MAX,
+            "LARP_MIP_BIAS: no more sampler slots held for re-appliance; later samplers keep the offset they were made with"
+        );
+    }
+}
+
+/// What a bounded push came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Push {
+    /// The handle was held.
+    Kept,
+    /// The last handle the bound allows: the one to say the bound with.
+    Said,
+    /// The bound was reached before; the handle is not held.
+    Full,
+}
+
+/// `handle` into `pending`, to [`PENDING_MAX`]; past the bound nothing is
+/// held and the one time to say so is the last push that is.
+fn push_bounded(pending: &mut Vec<u64>, handle: u64) -> Push {
+    if pending.len() < PENDING_MAX {
+        pending.push(handle);
+        Push::Kept
+    } else if pending.len() == PENDING_MAX {
+        pending.push(handle);
+        Push::Said
+    } else {
+        Push::Full
+    }
+}
+
+/// Whether an offset of `bits` is one an `auto` mode has to re-apply.
+fn reapplies(mode: Mode) -> bool {
+    matches!(mode, Mode::Auto | Mode::AutoSoft)
+}
+
+/// Re-makes the remembered sampler slots when the offset the ratio now
+/// names differs from the one they were last made with: the first dispatch
+/// of an upscaler (before it, every sampler was made with offset `0.0`,
+/// vodka#256), and each change of its render scale. `remake` re-reads each
+/// slot's record, so a slot the title freed or reused since is left alone.
+fn reapply() {
+    let mode = mode();
+    if !reapplies(mode) {
+        return;
+    }
+    // `offset` is finite, so no real offset's bits are these.
+    const NONE: u32 = u32::MAX;
+    static APPLIED: AtomicU32 = AtomicU32::new(NONE);
+    let now = offset(mode, render_ratio()).to_bits();
+    if APPLIED.swap(now, Relaxed) == now {
+        return;
+    }
+    let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if pending.is_empty() {
+        return;
+    }
+    let began = Instant::now();
+    let mut again = 0;
+    for handle in &pending {
+        // A slot the title has freed or reused since names no view of ours
+        // or another kind; only a slot still holding one of its samplers
+        // is made again.
+        if matches!(
+            crate::descriptor::view(*handle),
+            Some(crate::descriptor::View::Sampler(_) | crate::descriptor::View::ConsoleSampler(_))
+        ) {
+            crate::descriptor::remake(*handle, crate::descriptor::host::By::Write);
+            again += 1;
+        }
+    }
+    tracing::info!(
+        slots = again,
+        of = pending.len(),
+        offset = format_args!("{:+.3}", f32::from_bits(now)),
+        took_ms = format_args!("{:.1}", began.elapsed().as_secs_f64() * 1e3),
+        "LARP_MIP_BIAS: sampler slots made again for the upscaler's scale"
+    );
 }
 
 fn render_ratio() -> Option<f32> {
@@ -377,5 +483,27 @@ mod tests {
         assert_eq!(render_ratio(), Some(0.5));
         set_scale(None);
         assert_eq!(render_ratio(), None);
+    }
+
+    #[test]
+    fn only_the_auto_modes_re_apply_their_samplers() {
+        assert!(reapplies(Mode::Auto));
+        assert!(reapplies(Mode::AutoSoft));
+        assert!(!reapplies(Mode::Off));
+        assert!(!reapplies(Mode::Offset(-2.0)));
+    }
+
+    #[test]
+    fn the_pending_slots_fill_to_their_bound_and_the_bound_is_said_once() {
+        let mut pending = Vec::new();
+        for handle in 1..PENDING_MAX as u64 {
+            assert_eq!(push_bounded(&mut pending, handle), Push::Kept);
+        }
+        assert_eq!(push_bounded(&mut pending, PENDING_MAX as u64), Push::Said);
+        assert_eq!(pending.len(), PENDING_MAX);
+        assert_eq!(pending[PENDING_MAX - 1], PENDING_MAX as u64);
+        assert_eq!(push_bounded(&mut pending, PENDING_MAX as u64 + 1), Push::Full);
+        assert_eq!(push_bounded(&mut pending, u64::MAX), Push::Full);
+        assert_eq!(pending.len(), PENDING_MAX);
     }
 }
