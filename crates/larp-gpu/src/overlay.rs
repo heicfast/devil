@@ -651,6 +651,18 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let stripe = px(2).max(1);
         fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
     }
+    // The fraction of a pixel the glyph covers, applied to the colour. Full
+    // coverage is a plain copy; nothing drawn leaves the pixel alone.
+    fn ink(pixel: &mut [u8; 3], colour: [u8; 3], cover: f32) {
+        if cover == 1.0 {
+            *pixel = colour;
+        } else if cover > 0.0 {
+            *pixel = std::array::from_fn(|n| {
+                let under = f32::from(pixel[n]);
+                (under + (f32::from(colour[n]) - under) * cover).round() as u8
+            });
+        }
+    }
     for (column, top, big, text, colour) in texts {
         for (i, c) in text.chars().enumerate() {
             let column = column + i as u32 * big;
@@ -669,26 +681,32 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             // edge separately can lose the final partial column or row.
             let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);
             let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
-            for y in y0..y1 {
-                let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
-                for x in x0..x1 {
+            // Every row of the glyph covers the same source columns, so their
+            // horizontal bounds are computed once per strip of output columns
+            // (a strip, so even a large heading needs no heap space) instead
+            // of once per pixel.
+            const STRIP: usize = 16;
+            for left in (x0..x1).step_by(STRIP) {
+                let mut columns = [(0.0f32, 0.0f32, 0usize, 0usize); STRIP];
+                for (x, bounds) in (left..x1).zip(&mut columns) {
                     let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
-                    let mut cover = 0.0f32;
-                    for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
-                        let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                        for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                            if glyph[gy][gx] {
-                                cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                    *bounds = (u0, u1, u0 as usize, glyph[0].len().min(u1.ceil() as usize));
+                }
+                for y in y0..y1 {
+                    let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
+                    let row = &mut pixels[(y * width + left) as usize..(y * width + x1) as usize];
+                    for (pixel, &(u0, u1, from, to)) in row.iter_mut().zip(&columns) {
+                        let mut cover = 0.0f32;
+                        for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
+                            let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
+                            for gx in from..to {
+                                if glyph[gy][gx] {
+                                    cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                                }
                             }
                         }
-                    }
-                    let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
-                    if cover > 0.0 {
-                        let at = (y * width + x) as usize;
-                        let under = pixels[at];
-                        pixels[at] = std::array::from_fn(|n| {
-                            (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
-                        });
+                        let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
+                        ink(pixel, colour, cover);
                     }
                 }
             }
@@ -1114,6 +1132,31 @@ mod theme_tests {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
         }));
+    }
+
+    #[test]
+    fn enlarged_bitmap_text_keeps_every_column_of_each_glyph() {
+        let panel = Panel {
+            columns: 5,
+            rows: vec![Row {
+                band: Band::Plain,
+                spans: vec![Span { column: 0, text: "W8Q@M".into(), tone: Tone::Text }],
+            }],
+        };
+        let draw = |scale| super::raster(&panel, super::Look::corner(scale));
+        let small = draw(1.0);
+        let bg = palette().bg;
+        assert!(small.pixels.iter().any(|&p| p != bg));
+        // At 3x a ten-column glyph crosses a strip boundary and ends partway
+        // through the next; every output pixel must match the 1x picture it
+        // came from (full coverage copies, partial blends).
+        let large = draw(3.0);
+        assert_eq!((large.width, large.height), (3 * small.width, 3 * small.height));
+        for (y, line) in large.pixels.chunks_exact(large.width as usize).enumerate() {
+            for (x, pixel) in line.iter().enumerate() {
+                assert_eq!(*pixel, small.pixels[y / 3 * small.width as usize + x / 3], "at {x}, {y}");
+            }
+        }
     }
 
     #[test]

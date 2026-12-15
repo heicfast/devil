@@ -3564,8 +3564,9 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
                     at.push((sub, f));
                 }
                 // SAFETY: the upload memory's mapping holds each footprint
-                // (the buffer is kept under the lock held here).
-                let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
+                // (the buffer is kept under the lock held here). Write-combined
+                // pages: the streaming path reads them without the cache crawl.
+                let bytes = unsafe { tight_upload(u.base, &at, plan.rows, plan.row_bytes) };
                 add(IMAGES_UPLOAD, 1);
                 Ok(Got::Image(plan.image(bytes)))
             }
@@ -3766,6 +3767,86 @@ unsafe fn tight(base: *const u8, parts: &[(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRI
             let from = unsafe { std::slice::from_raw_parts(base.add(f.Offset as usize + row * pitch), row_bytes) };
             out.extend_from_slice(from);
         }
+    }
+    out
+}
+
+/// Packs unsent rows directly from the write-combined upload mapping.
+///
+/// The upload heap's pages are write-combined: ordinary cached reads of
+/// them crawl. `MOVNTDQA` streaming loads bypass the cache hierarchy for
+/// them, several times faster on Intel CPUs.
+///
+/// # Safety
+/// `base` holds every footprint in `parts`, the rows are immutable for the
+/// duration of the read, and the upload producer's writes are ordered before
+/// this call.
+unsafe fn tight_upload(
+    base: *const u8,
+    parts: &[(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)],
+    rows: u32,
+    row_bytes: u32,
+) -> Vec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    if row_bytes >= 32
+        && std::arch::is_x86_feature_detected!("avx2")
+        && parts.iter().all(|(_, f)| {
+            base.wrapping_add(f.Offset as usize).addr().is_multiple_of(32)
+                && f.Footprint.RowPitch.is_multiple_of(32)
+        })
+    {
+        // SAFETY: AVX2 is available and every row starts on a 32-byte boundary.
+        return unsafe { tight_upload_avx2(base, parts, rows, row_bytes) };
+    }
+    // SAFETY: the caller guarantees every footprint is mapped and immutable.
+    unsafe { tight(base, parts, rows, row_bytes) }
+}
+
+/// The AVX2 body of [`tight_upload`]: one streaming load and store per
+/// 32 bytes of every row, a scalar tail for the last under-32 bytes.
+///
+/// # Safety
+/// AVX2 is present, every footprint offset and row pitch is a multiple of
+/// 32, `base` holds every footprint, and the rows are immutable.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn tight_upload_avx2(
+    base: *const u8,
+    parts: &[(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)],
+    rows: u32,
+    row_bytes: u32,
+) -> Vec<u8> {
+    use std::arch::x86_64::{_mm_mfence, _mm256_storeu_si256, _mm256_stream_load_si256};
+
+    let (rows, row_bytes) = (rows as usize, row_bytes as usize);
+    let capacity = parts
+        .iter()
+        .map(|(_, f)| f.Footprint.Depth as usize * rows * row_bytes)
+        .sum();
+    let mut out = Vec::with_capacity(capacity);
+
+    // SAFETY: the MIPS lock hand-off orders the producer's writes; MFENCE
+    // drains pending write-combined stores before MOVNTDQA reads them.
+    // Each aligned vector stays within its row; the scalar tail completes it.
+    unsafe {
+        _mm_mfence();
+        for (_, f) in parts {
+            let pitch = f.Footprint.RowPitch as usize;
+            for row in 0..f.Footprint.Depth as usize * rows {
+                let src = base.add(f.Offset as usize + row * pitch);
+                let end = row_bytes - row_bytes % 32;
+                let dst = out.spare_capacity_mut().as_mut_ptr().cast::<u8>();
+                for at in (0..end).step_by(32) {
+                    _mm256_storeu_si256(
+                        dst.add(at).cast(),
+                        _mm256_stream_load_si256(src.add(at).cast()),
+                    );
+                }
+                std::ptr::copy_nonoverlapping(src.add(end), dst.add(end), row_bytes - end);
+                out.set_len(out.len() + row_bytes);
+            }
+        }
+        _mm_mfence();
     }
     out
 }
@@ -4143,6 +4224,71 @@ mod read_tests;
 
 #[cfg(test)]
 mod volume_tests;
+
+#[cfg(test)]
+mod upload_row_tests {
+    use super::*;
+
+    #[test]
+    fn upload_rows_keep_slice_order_and_exclude_padding() {
+        #[repr(align(32))]
+        struct Mapped([u8; 512]);
+        let mapped = Mapped(std::array::from_fn(|i| (i ^ (i >> 4)) as u8));
+        for (offset, pitch) in [(32, 96), (33, 96), (32, 97)] {
+            let footprint = |at| D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: at as u64,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    RowPitch: pitch as u32,
+                    Depth: 2,
+                    ..Default::default()
+                },
+            };
+            let parts = [(5, footprint(256 + offset)), (1, footprint(offset))];
+            for width in [31, 32, 49, 64, 81] {
+                // SAFETY: both footprints hold two rows wholly inside the mapping.
+                let got = unsafe { tight_upload(mapped.0.as_ptr(), &parts, 1, width) };
+                let expected: Vec<_> = [
+                    256 + offset,
+                    256 + offset + pitch,
+                    offset,
+                    offset + pitch,
+                ]
+                .into_iter()
+                .flat_map(|at| {
+                    let at = at as usize;
+                    mapped.0[at..at + width as usize].iter().copied()
+                })
+                .collect();
+                assert_eq!(got, expected, "{offset} {pitch} {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn upload_streaming_path_matches_the_scalar_one() {
+        // 32-aligned base, offsets and pitches: the AVX2 path is taken and
+        // must produce exactly the scalar `tight` result, tails included.
+        #[repr(align(32))]
+        struct Mapped([u8; 1024]);
+        let mapped = Mapped(std::array::from_fn(|i| (i * 7 % 251) as u8));
+        let footprint = |at: usize, pitch: u32| D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: at as u64,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                RowPitch: pitch,
+                Depth: 3,
+                ..Default::default()
+            },
+        };
+        let parts = [(0, footprint(64, 128)), (2, footprint(512, 128))];
+        for row_bytes in [32, 33, 64, 65, 96, 97] {
+            // SAFETY: every footprint holds three rows wholly inside the mapping.
+            let streaming = unsafe { tight_upload(mapped.0.as_ptr(), &parts, 2, row_bytes) };
+            // SAFETY: the same guarantee for the scalar reference.
+            let scalar = unsafe { tight(mapped.0.as_ptr(), &parts, 2, row_bytes) };
+            assert_eq!(streaming, scalar, "{row_bytes}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod row_tests {
