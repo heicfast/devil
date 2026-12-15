@@ -612,3 +612,11 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   (GPL-3.0-or-later, same license as this tree); the same commit's
   quick_weight and collection rewrites were already this tree's. Commit:
   260fc1d.
+- `crates/larp-gpu/src/draw.rs` (+13) and `crates/larp-gpu/src/memory.rs`
+  (+75) — the per-State `memory::ready_cached` answer reuse
+  (MEMORY_GEN bumped at every copy hand-out/give-back, keyed on the
+  writes demand, cleared on State::clear), from Krighz/DarlingLucia @
+  17d4d8f with the @ 380a5ef corrections (their ddbc698 revert's two
+  lessons) (GPL-3.0-or-later, same license as this tree). Commit:
+  56db654. Also repaired the parallel lane's 3135323 clippy-gate red
+  (then_some) in the same commit.
