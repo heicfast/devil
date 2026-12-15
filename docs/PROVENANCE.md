@@ -140,3 +140,16 @@ sandbox and was silently broken):
 - `friendlyDescriptions.frame_warp` restored to the full upstream text
   (FSR/XeSS sentence); the short variant mismatched the catalogs and the
   engine's actual FSR/XeSS-FG warp-pause behavior (framewarp.rs).
+
+## Session 8 (cont.) — vodka PR cherry-picks
+
+| Fork commit | Source | Notes |
+|---|---|---|
+| a8e4d22 / e750077 (rebased) | vodka#1247 (d3a3e53, startRED) | sessionwatch.rs memory line; RUNTIME_ONLY conflict both-sides |
+| 85ca2fd / e750077 (rebased) | vodka#1246 (521a5c02, startRED) | sun-shadow rounded point samples; fork's classifier_flags uint_buffer kept; test table count fixed |
+
+Both GPL-3.0 (same family). Excluded-token gate clean (one descriptive
+RDNA2 comment in #1246's table file, not functional code). Host-test gap:
+the dxil.dll validator's LoadLibrary symbols keep larp-shaper's Linux host
+test link broken (test-side uses now cfg(windows); the audit harness still
+references it) — Windows-target lib+tests are the gate and are green.

@@ -16,3 +16,6 @@ Issue disposition categories used: fixed-by-merge, already-fixed
 (baseline), not-a-code-bug, deferred (needs live title/hardware),
 not-actionable, in-diagnosis. Only verified outcomes are counted; no issue
 is closed to hit a number.
+
+| 8 | 2026-12-15 | 2 | 0 | My-lane P1s: #1247 session-watch memory line (cherry-pick d3a3e53, RUNTIME_ONLY both-sides), #1246 sun-shadow rounded point samples (521a5c02, kept fork's classifier_flags form, table 15→16). Plus: 926b76c absorption (see session notes — the latewarp installer half is launcher work outside the PR count), CI-red fix (draw.rs imports), launcher test-suite repair (87/87 + tsc, was silently broken since 5ff48e4), Linux-dxc closes the apps/larp sandbox blind spot. Deferred: #1294/#1250/#1251 (next-session queue) |
+| — | — | **12 / 200** | **6 / 100** | Running total |
