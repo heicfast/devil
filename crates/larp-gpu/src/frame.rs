@@ -145,6 +145,46 @@ fn clock_interval() -> Duration {
     clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
 }
 
+// When the last frame began, for even pacing ([`even_pacing`]).
+static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// `LARP_EVEN_PACING=1`: a frame begins one interval after the last one
+/// began, or at once when late — never sooner, to catch up (the grid's
+/// short catch-up frames after a stall show as judder under frame
+/// generation). Ported from iceboerg00/larp-amd `frame.rs` (GPL-3.0-or-
+/// later, same family) and VGLALALA/vodka-rdna#7 by lalatarkas, which cites
+/// LarpCity d61fde2856d0 / Zelbrad VIda-LARP 6426a77.
+fn even_pacing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_EVEN_PACING").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!(
+                "frame pacing: even (a frame begins one interval after the last, never sooner to catch up)"
+            );
+        }
+        on
+    })
+}
+
+/// How long until the even target for this frame's begin: one interval
+/// after the last begin, at once when there was none, never negative.
+fn paced_wait(begun: Option<Instant>, interval: Duration, now: Instant) -> Duration {
+    begun.map_or(Duration::ZERO, |b| (b + interval).saturating_duration_since(now))
+}
+
+/// The begin to remember: the even target when it was kept (the sleep's
+/// few hundred microseconds over do not add up), moved to now when late
+/// (a real stall rebases instead of chasing the grid).
+fn even_deadline(begun: Option<Instant>, interval: Duration, now: Instant) -> Instant {
+    let target = begun.map_or(now, |b| b + interval);
+    if now.saturating_duration_since(target) < Duration::from_millis(2) {
+        target
+    } else {
+        now
+    }
+}
+
 // The title can request 16,667 us even with a higher frame_rate override.
 // Measure host headroom without changing its settings or simulation step.
 // Only full waits are synthetic. Polls keep their original timeout and
@@ -228,19 +268,28 @@ pub(crate) extern "system" fn wait(
     let origin = kind == ORIGIN;
     let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
+    let interval = clock_interval();
     // A poll: its time is up before the clock's next tick can come.
-    let poll = limit < clock_interval();
+    let poll = limit < interval;
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
+    // Even pacing (`LARP_EVEN_PACING=1`) replaces the origin wait's grid with
+    // the last begin plus one interval: on the grid a late frame is followed
+    // by one begun at once to catch up (presents 14 ms apart after 45 ms ones
+    // at a 33 ms cap), which frame generation shows as a judder.
+    let even = origin && even_pacing() && limit >= interval;
     // A blocking wait for an event that has happened since the last wait
     // for it ended (a frame took longer than a tick) ends at once, on the
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    if limit >= wait
+    if even {
+        let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+        wait = paced_wait(begun, interval, Instant::now());
+    } else if limit >= wait
         && tick > last(kind).load(Ordering::Relaxed) + 1
     {
         tick -= 1;
@@ -257,6 +306,11 @@ pub(crate) extern "system" fn wait(
     } else {
         sleep_then_spin(wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
+        if even {
+            let now = Instant::now();
+            let mut begun = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+            *begun = Some(even_deadline(*begun, interval, now));
+        }
         S_OK
     };
     #[cfg(feature = "diagnostics")]
@@ -323,6 +377,36 @@ mod tests {
             assert_eq!(diagnostic_wait(true, false, wait), wait);
             assert_eq!(diagnostic_wait(true, true, wait), Duration::ZERO);
         }
+    }
+
+    #[test]
+    fn even_pacing_waits_one_interval_after_the_last_begin_and_never_catches_up() {
+        let t = Instant::now();
+        let third = Duration::from_millis(33);
+        // The first begin is at once; later ones one interval after the last.
+        assert_eq!(paced_wait(None, third, t), Duration::ZERO);
+        assert_eq!(paced_wait(Some(t), third, t), third);
+        assert_eq!(paced_wait(Some(t), third, t + Duration::from_millis(10)), Duration::from_millis(23));
+        // A frame late by more than an interval begins at once, not sooner.
+        assert_eq!(paced_wait(Some(t), third, t + Duration::from_millis(40)), Duration::ZERO);
+    }
+
+    #[test]
+    fn even_pacing_deadline_keeps_the_grid_on_wake_error_and_rebases_on_stalls() {
+        let t = Instant::now();
+        let third = Duration::from_millis(33);
+        // No begin yet: the deadline is now.
+        assert_eq!(even_deadline(None, third, t), t);
+        // A few hundred microseconds of sleep overshoot keep the grid target.
+        assert_eq!(
+            even_deadline(Some(t), third, t + third + Duration::from_micros(400)),
+            t + third
+        );
+        // A real stall (late past the 2 ms band) rebases to now.
+        let late = t + third + Duration::from_millis(24);
+        assert_eq!(even_deadline(Some(t), third, late), late);
+        // And the next frame paces from the rebased begin.
+        assert_eq!(even_deadline(Some(late), third, late + third), late + third);
     }
 
     #[test]
