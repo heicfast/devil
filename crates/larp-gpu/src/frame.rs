@@ -224,6 +224,33 @@ pub fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 
+/// How long the title has presented its world continuously, excluding
+/// menus and loading: presents advancing [`current`] with no gap over two
+/// seconds of no advance. Upstream vodka tracks the draws themselves for
+/// this (draw.rs's `WorldDraws`); the advisor's stamp gate only needs the
+/// duration, so this fork gates on the presenting streak.
+pub fn world_drawn_for() -> Option<std::time::Duration> {
+    struct Streak {
+        frame: u64,
+        started: Option<std::time::Instant>,
+        last: Option<std::time::Instant>,
+    }
+    static STREAK: std::sync::Mutex<Streak> =
+        std::sync::Mutex::new(Streak { frame: 0, started: None, last: None });
+    let mut g = STREAK.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let frame = current();
+    if frame != g.frame {
+        g.frame = frame;
+        g.last = Some(now);
+        g.started.get_or_insert(now);
+    } else if g.last.is_some_and(|at| now.duration_since(at) >= std::time::Duration::from_secs(2)) {
+        g.started = None;
+        g.last = None;
+    }
+    g.started.map(|at| now.duration_since(at))
+}
+
 /// Per event kind (origin, vblank, flip and later kinds): the last tick a
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];

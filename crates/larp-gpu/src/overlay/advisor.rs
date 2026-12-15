@@ -41,6 +41,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::{Band, Panel, Row, Span, Tone};
+use crate::console::Console;
 
 /// The key that dismisses an alert, as its text says. F8 is taken by the
 /// vehicle auto-center cycle (`larp_hle` mnk) and, in diagnostics builds,
@@ -295,6 +296,163 @@ pub fn diagnose(s: &AdvisorSample) -> Diagnosis {
 
 fn gb(bytes: u64) -> f64 {
     bytes as f64 / f64::from(1u32 << 30)
+}
+
+fn architecture(adapter: &str) -> &'static str {
+    let lower = adapter.trim_end_matches('\0').to_ascii_lowercase();
+    // Workstation model numbers overlap multiple GeForce generations.
+    if lower.contains("rtx") {
+        for word in lower.split_ascii_whitespace() {
+            match word {
+                "blackwell" => return "blackwell",
+                "ada" => return "ada",
+                "quadro" => return "turing",
+                _ => {}
+            }
+        }
+    }
+    if let Some((_, suffix)) = lower.split_once("rx") {
+        let model = suffix.trim_start().as_bytes();
+        if model.iter().take_while(|b| b.is_ascii_digit()).count() == 4 {
+            return match model[0] {
+                b'6' => "rdna2",
+                b'7' => "rdna3",
+                b'9' => "rdna4",
+                _ => "unknown",
+            };
+        }
+    }
+    let name = lower.replace(' ', "");
+    for (model, arch) in [
+        ("titanrtx", "turing"),
+        ("rtxa", "ampere"),
+        ("rtx2050", "ampere"),
+        ("rtx20", "turing"),
+        ("gtx16", "turing"),
+        ("rtx30", "ampere"),
+        ("rtx40", "ada"),
+        ("rtx50", "blackwell"),
+        ("intel(r)arc", "arc"),
+        ("intelarc", "arc"),
+    ] {
+        if name.contains(model) {
+            return arch;
+        }
+    }
+    "unknown"
+}
+
+/// Approximate working set for log triage only. The alert itself still
+/// depends on sustained, measured pressure.
+#[derive(Default)]
+struct Config {
+    console: Console,
+    output: (u32, u32),
+    rr: bool,
+    neural: bool,
+    fg: u32,
+    warp: bool,
+    preset: Option<String>,
+}
+
+impl Config {
+    fn current() -> Option<Self> {
+        let output = crate::dlss::output_size()?;
+        let preset = crate::dlss::active_preset();
+        Some(Self {
+            console: crate::console::current(),
+            output,
+            // Switching to SR would be a change only if RR last succeeded.
+            rr: preset.is_some() && crate::rr::ready() && crate::rr::switching(false),
+            neural: crate::dlss::nr::epoch() != 0,
+            fg: crate::dlssfg::generated_each() + 1,
+            warp: crate::framewarp::active(),
+            preset,
+        })
+    }
+
+    fn estimate_gb(&self) -> f64 {
+        // RTX 3070 anchors in hundredths of a GiB. The 6.80 Series X
+        // measurement already includes the 1.10 cost of 4K output.
+        let base = match self.console {
+            Console::SeriesS => 540,
+            Console::SeriesX => 570,
+        };
+        let pixels = u64::from(self.output.0) * u64::from(self.output.1);
+        let resolution = if pixels >= 3840 * 2160 { 110 } else if pixels >= 2560 * 1440 { 50 } else { 0 };
+        let fg = match self.fg {
+            0 | 1 => 0,
+            2 => 45,
+            3 => 60,
+            _ => 75,
+        };
+        let extras = 90 * i32::from(self.rr) + 80 * i32::from(self.neural) + 25 * i32::from(self.warp);
+        f64::from(base + resolution + fg + extras) / 100.0
+    }
+
+    fn fit(&self, budget: u64, arch: &str) -> &'static str {
+        // DXGI already discounts physical VRAM. Allow another 0.55 GiB
+        // for streaming peaks, matching the launcher's headroom threshold.
+        let budget_gb = gb(budget);
+        let est_gb = self.estimate_gb();
+        if est_gb >= budget_gb {
+            "over"
+        } else if est_gb >= (budget_gb - 0.55).max(0.0) || self.heavy_preset(arch) {
+            "tight"
+        } else {
+            "fits"
+        }
+    }
+
+    fn heavy_preset(&self, arch: &str) -> bool {
+        !self.rr && matches!(arch, "turing" | "ampere") && matches!(self.preset.as_deref(), Some("M" | "L"))
+    }
+
+    fn log(&self, budget: u64, arch: &str) {
+        let console = if self.console == Console::SeriesX { "series_x" } else { "series_s" };
+        let (w, h) = self.output;
+        let mut features = vec![console.to_owned(), format!("{w}x{h}")];
+        if self.rr {
+            features.push("ray_reconstruction".into());
+        }
+        if self.neural {
+            features.push("neural_rendering".into());
+        }
+        if self.fg > 1 {
+            features.push(format!("frame_generation={}x", self.fg));
+        }
+        if self.warp {
+            features.push("frame_warp".into());
+        }
+        if let Some(preset) = &self.preset {
+            features.push(format!("dlss_preset={preset}"));
+        }
+        if self.heavy_preset(arch) {
+            features.push("heavy_compute".into());
+        }
+        tracing::info!(
+            config_fit = %self.fit(budget, arch), est_gb = format_args!("{:.2}", self.estimate_gb()),
+            budget_gb = format_args!("{:.2}", gb(budget)), %arch,
+            features = format_args!("[{}]", features.join(",")), "performance advisor: configuration estimate"
+        );
+    }
+}
+
+fn current_fit() -> Option<(Config, u64, &'static str)> {
+    let config = Config::current()?;
+    let budget = crate::cardmem::fresh_figures()?.budget;
+    if budget == 0 {
+        return None;
+    }
+    let arch = crate::host::host()
+        .and_then(|h| h.nr_adapter())
+        .map_or("unknown", |desc| architecture(&String::from_utf16_lossy(&desc.Description)));
+    Some((config, budget, arch))
+}
+
+// Let frame generation, neural rendering and the in-world budget settle.
+fn ready_to_stamp(world: Option<Duration>) -> bool {
+    world.is_some_and(|elapsed| elapsed >= Duration::from_secs(5))
 }
 
 impl Diagnosis {
@@ -704,6 +862,7 @@ pub(crate) fn start() {
 
 fn run() {
     let mut last = (Instant::now(), FRAMES.load(Ordering::Relaxed));
+    let stamped = std::sync::OnceLock::new();
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -716,6 +875,13 @@ fn run() {
                 // Nothing presented: nothing to draw on, nothing queried.
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).alerts.pause();
             } else {
+                if stamped.get().is_none()
+                    && !crate::pipeline::startup_active()
+                    && ready_to_stamp(crate::world_drawn_for())
+                    && let Some((config, budget, arch)) = current_fit()
+                {
+                    stamped.get_or_init(|| config.log(budget, arch));
+                }
                 tick(now, (seconds > 0.0).then(|| presented as f32 / seconds));
             }
         });
@@ -741,6 +907,7 @@ fn tick(now: Instant, fps: Option<f32>) {
     let diagnosis = diagnose(&sample);
     publish(Some(diagnosis));
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = state.alerts.shown;
     state.alerts.step(now, conditions(&sample), mode);
     let banner = state.alerts.banner(mode, &diagnosis);
     if banner == state.drawn {
@@ -750,10 +917,17 @@ fn tick(now: Instant, fps: Option<f32>) {
         Some(panel) => super::show_alert(panel.clone()),
         None => super::hide_alert(),
     }
-    if let (Some(kind), None) = (state.alerts.shown, &state.drawn) {
-        tracing::info!(?kind, summary = %diagnosis.summary(), "performance advisor: alert shown");
-    }
+    let shown = state.alerts.shown;
     state.drawn = banner;
+    drop(state);
+    if let Some(kind) = shown && shown != previous {
+        if kind == AlertKind::Vram {
+            let config_fit = current_fit().map_or("unknown", |(config, budget, arch)| config.fit(budget, arch));
+            tracing::info!(?kind, %config_fit, summary = %diagnosis.summary(), "performance advisor: alert shown");
+        } else {
+            tracing::info!(?kind, summary = %diagnosis.summary(), "performance advisor: alert shown");
+        }
+    }
 }
 
 /// The figures of one sample: the system's memory queries and the layer's
@@ -784,6 +958,93 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1 << 30;
+
+    #[test]
+    fn config_stamp_waits_for_five_seconds_of_world_rendering() {
+        assert!(!ready_to_stamp(None));
+        assert!(!ready_to_stamp(Some(Duration::from_millis(4999))));
+        assert!(ready_to_stamp(Some(Duration::from_secs(5))));
+    }
+
+    #[test]
+    fn config_fit_accounts_for_streaming_headroom_and_output() {
+        let mut cfg = Config {
+            console: Console::SeriesS,
+            output: (1920, 1080),
+            preset: Some("K".into()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.estimate_gb(), 5.4);
+        for budget in [68 * GB / 10, 7 * GB, 72 * GB / 10] {
+            assert_eq!(cfg.fit(budget, "ampere"), "fits");
+        }
+        cfg.rr = true;
+        assert_eq!(cfg.fit(7 * GB, "ampere"), "fits");
+        assert_eq!(cfg.fit(68 * GB / 10, "ampere"), "tight");
+        cfg.fg = 2;
+        assert_eq!(cfg.fit(7 * GB, "ampere"), "tight");
+        assert_eq!(cfg.fit(145 * GB / 10, "ada"), "fits");
+        cfg.warp = true;
+        assert_eq!(cfg.estimate_gb(), 7.0);
+        assert_eq!(cfg.fit(7 * GB, "ampere"), "over");
+        assert_eq!(cfg.fit(7 * GB + 1, "ampere"), "tight");
+        assert_eq!(cfg.fit(101 * GB / 10, "ampere"), "fits");
+        assert_eq!(cfg.fit(145 * GB / 10, "ada"), "fits");
+
+        let mut x = Config { console: Console::SeriesX, output: (2560, 1440), ..Default::default() };
+        assert_eq!(x.estimate_gb(), 6.2);
+        assert_eq!(x.fit(7 * GB, "ampere"), "fits");
+        x.output = (3840, 2160);
+        assert_eq!(x.estimate_gb(), 6.8);
+        assert_eq!(x.fit(7 * GB, "ampere"), "tight");
+        x.neural = true;
+        for (fg, estimate) in [(1, 7.6), (2, 8.05), (3, 8.2), (4, 8.35)] {
+            x.fg = fg;
+            assert_eq!(x.estimate_gb(), estimate);
+        }
+    }
+
+    #[test]
+    fn adapter_families_and_heavy_presets_are_separate_from_memory_cost() {
+        for (name, arch) in [
+            ("NVIDIA GeForce RTX 2080 Ti", "turing"),
+            ("NVIDIA TITAN RTX", "turing"),
+            ("GeForce GTX 1660 SUPER", "turing"),
+            ("NVIDIA GeForce RTX 3070 Laptop GPU", "ampere"),
+            ("GeForce RTX 4070", "ada"),
+            ("geforce rtx5090", "blackwell"),
+            ("NVIDIA RTX A4000", "ampere"),
+            ("NVIDIA RTX 5000 Ada Generation", "ada"),
+            ("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", "blackwell"),
+            ("AMD Radeon RX 6800 XT", "rdna2"),
+            ("AMD Radeon RX 640", "unknown"),
+            ("Radeon RX 640 4GB", "unknown"),
+            ("Radeon RX 790", "unknown"),
+            ("Radeon RX 90700", "unknown"),
+            ("Radeon RX7900XTX", "rdna3"),
+            ("AMD Radeon RX 7900 XTX", "rdna3"),
+            ("AMD Radeon RX 9070 XT", "rdna4"),
+            ("Intel(R) Arc(TM) A770 Graphics", "arc"),
+            ("Intel Arc B580", "arc"),
+            ("Microsoft Basic Display Adapter", "unknown"),
+        ] {
+            assert_eq!(architecture(name), arch, "{name}");
+            let mut cfg = Config::default();
+            let base = cfg.estimate_gb();
+            for preset in ["K", "L", "M"] {
+                cfg.preset = Some(preset.into());
+                let heavy = preset != "K" && matches!(arch, "turing" | "ampere");
+                assert_eq!(cfg.heavy_preset(arch), heavy);
+                assert_eq!(cfg.fit(101 * GB / 10, arch), if heavy { "tight" } else { "fits" });
+                assert_eq!(cfg.fit(5 * GB, arch), "over");
+                assert_eq!(cfg.estimate_gb(), base);
+                cfg.rr = true;
+                assert!(!cfg.heavy_preset(arch));
+                assert_eq!(cfg.fit(101 * GB / 10, arch), "fits");
+                cfg.rr = false;
+            }
+        }
+    }
 
     fn usage(used: u64, budget: u64) -> Option<Usage> {
         Some(Usage { used, budget })
