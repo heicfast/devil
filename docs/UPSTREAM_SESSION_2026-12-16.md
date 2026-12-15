@@ -168,3 +168,80 @@ PRs: #366 (needs a locale-key mapping session), #1252, #1407, #1241,
 Issues: #362 (BetterJoy menu path — narrowed), #418 (sampler-gap after
 #2605 lands), the deferred log-offset cases above, and the needs-read
 queue (1,041 items at last count).
+
+---
+
+## Session 15 (this lane) — PR lane continuation, 2 PRs + 1 carried-verified
+
+Sandbox recycled again mid-protocol: the toolchain and repo survived under
+`/home/z/my-project` (cargo at `~/.cargo/bin`, mingw at my-project/mingw,
+triage caches in my-project/cache); the environment was restored by PATH
+re-wiring, and the token stayed env-only (GIT_ASKPASS helper reads
+`GITHUB_TOKEN`; nothing stored or committed).
+
+### PRs merged (2)
+
+| PR | Upstream | Landing | Kept / dropped / adapted |
+|---|---|---|---|
+| #2585 water tiled local-lights — flickering dark strips | bd9b7c2 base | 55dde58 | Whole shader port: `water_transmission.hlsli` (the shared march extracted from the full-grid shader), the new `6f225b641c5b0708` thin entry (all 64 lanes join the group sync even when one 32-lane half has work — the flicker class), and `6871d6e4b3ac9a10` converted to a 2-line include (fork's file verified byte-identical to the PR's base first). `replacement_inputs` digest refreshed to `5fc67a35…` — **the constant had been stale since 6fefbd5** (the #312 port changed 21 shader sources without updating the guard; the guard never runs in the `--lib` CI lane, so it was invisible). The refresh covers both. The `shipped_replacements` release-guard list was NOT touched: it needs a regeneration pass with the real release DXC at release time (pre-existing debt, now one entry further behind — the PR's author-dxc digest line was dropped for that reason). |
+| #1407 RT programs below tier 1.1 (GTX 16 series) | 44a7c9b, single commit | 0e53dc9 | Whole port: `set_ray_query_stub_for` (OPTIONS5 tier query at device creation, `LARP_RT_STUB=off\|on` override), the translator's query stubs (`site_ray` binds no structure; query/proceed/candidate/commit/committed give defined miss-or-hit results; `LARP_RT_STUB_HIT` lists programs that hit at t min), the stub state + hit list mixed into BOTH surviving key sites (translation cache key and pipeline manifest `translation_settings` — upstream used its AMD-settings hasher; this fork's adaptation goes straight into the two NVIDIA-era hash sites), dispatch retention in draw.rs, `walks_listed` off for stubbed programs, README rows. Dropped: nothing. |
+
+### PR verified already-carried (no merge needed)
+
+**#1241 (0.7 RT shadow regression — parked web-pair fallback + LanePairs)**:
+all three of its commits are already in this fork with evidence —
+`whole.rs` has `0x2620_6188_6907_2a85` on `LanePairs` at both sites;
+`ir.rs` carries the `single_codes` closure + web-pair fallback verbatim
+(plus a fork-only `paired_shadows()` gate, and the provenance note
+"Adapted from @frizzynero / nerofrizzy/Whiskey v0.1.1"); the fallback
+tests (`a_pair_among_fillers`, the 236/237/239-filler boundary cases)
+are in `ir/tests.rs`. The third piece — restoring the 0.6.3 flat atomic
+`191ecaed` shader — is deliberately not taken: this fork ships its own
+structured -O3 port of that shader (the PR itself says that file "can be
+dropped if maintainers prefer the minimal translator-only fix").
+
+### Environment / coordination findings
+
+- Remote main had moved 39→40 commits past the local head while this lane
+  worked (sessions F2/F3/G/14: eight-PR stability/memory batch, MVFG,
+  pieces upload arenas, warm-start workers). Both merges rebased cleanly
+  onto them; the rebase also revealed that the `pipeline.rs`
+  collapsible-if this lane's local clippy run hit was already fixed on
+  main (044429d) — the local failure was staleness, not a regression.
+- Disk exhaustion (9.4/9.9 GiB) hit mid-validation: freed 3.0 GiB of
+  incremental/target artifacts; the full workspace `--tests` check
+  re-ran green after.
+
+### Validation for this batch
+
+- Full workspace `cargo check --target x86_64-pc-windows-gnu --tests`:
+  green (2m10s, Linux dxc stub covering apps/larp's build script).
+- clippy `-D warnings` on the two touched crates (larp-gpu,
+  larp-shader): green.
+- larp-shader test executables all built for the Windows target; the lib
+  tests (incl. the pair-fallback set) run in CI's `--lib` lane.
+- `replacement_inputs` digest recomputed byte-exact with a Python
+  blake3 replication of `pin()` — the replication itself validated by
+  reproducing the historical constant on the 97d164d tree.
+- Excluded-token gate on all added lines: clean (the `x11` hits were
+  `0x11xx` hex-address comments).
+- Windows CI on the pushed head 0e53dc9 carries the real MSVC + dxc +
+  clippy validation.
+
+### Running totals
+
+PRs: 52 (after session G) + 2 = **54 / 200**. Issues: unchanged this
+lane (**210 / 100** dispositioned; resolved-class subset ~90). The
+100+ verified-issue session goal carries to the next continuation with
+the ledger intact: tracked high-value queue #2878 (dstorage output-space
+error class), #2883 (VRAM pressure never unwinds), #2897 (relay
+CardWait stuck), #1999 (27 ignored settings keys), #2700 (deterministic
+hospital crash), #1445/#1687 (VRAM creep), #1515 (Built::reuse crash),
+#1245/#1295/#1007 (mip-streaming hitches), #488 (CPU-submission bound).
+
+### Backlog for the next session
+
+PRs: #366 (locale-key mapping), #1252 (DRAFT — dedicated review), #2614
+(launcher layout — upstream's launcher tree diverges from ours), and
+the 614-item eligible queue. Issues: the tracked list above + the
+needs-read queue.
