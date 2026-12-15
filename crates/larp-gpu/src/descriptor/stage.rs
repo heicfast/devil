@@ -2233,7 +2233,19 @@ struct Mine {
     heap_told: u64,
 }
 
-static MINES: Mutex<Vec<Arc<Mutex<Mine>>>> = Mutex::new(Vec::new());
+impl Drop for Mine {
+    fn drop(&mut self) {
+        // Only unused slots return immediately (larpcity/larp #6885,
+        // GPL-3.0): a recording thread that ends no longer holds them for
+        // the run. The set's own Drop retires its views after this
+        // free-list guard is gone.
+        if !self.slots.is_empty() && let Some(heap) = heap() {
+            heap.free.lock().unwrap_or_else(|e| e.into_inner()).append(&mut self.slots);
+        }
+    }
+}
+
+static MINES: Mutex<Vec<std::sync::Weak<Mutex<Mine>>>> = Mutex::new(Vec::new());
 
 thread_local! {
     static MINE: Arc<Mutex<Mine>> = {
@@ -2246,7 +2258,10 @@ thread_local! {
             heap: Vec::new(),
             heap_told: u64::MAX,
         }));
-        MINES.lock().unwrap_or_else(|e| e.into_inner()).push(mine.clone());
+        // Weak: the last of a recording thread and the sweep's references
+        // returns its unused slots and ends its set (larpcity/larp #6885,
+        // GPL-3.0 — a thread that exits no longer holds them for the run).
+        MINES.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&mine));
         mine
     };
 }
@@ -2566,7 +2581,22 @@ pub(crate) fn sweep() {
         return;
     }
     // Threads that make views of per-frame memory no more: their sets end.
-    let mines: Vec<Arc<Mutex<Mine>>> = MINES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Release the registry before locking a mine or dropping its last strong
+    // reference: a worker can exit while the sweep holds that reference
+    // (larpcity/larp #6885).
+    let mines = {
+        let mut registry = MINES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live = Vec::with_capacity(registry.len());
+        registry.retain(|entry| {
+            if let Some(mine) = entry.upgrade() {
+                live.push(mine);
+                true
+            } else {
+                false
+            }
+        });
+        live
+    };
     for mine in mines {
         let Ok(mut mine) = mine.try_lock() else { continue };
         if frame >= mine.framed_in + 4 * SWEEP_FRAMES {
@@ -2934,6 +2964,26 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registry_prunes_the_mines_of_threads_that_ended() {
+        // larpcity/larp #6885: a recording thread that exits leaves its mine
+        // behind no longer — the sweep upgrades only the live, and the last
+        // strong reference returning ends the set and frees its slots.
+        // (Assertions are on the two mines this test owns; other tests'
+        // threads end as they will, and are pruned whenever a sweep runs.)
+        let mine_of_a_thread_that_ended = std::thread::spawn(|| MINE.with(Arc::downgrade)).join().unwrap();
+        assert!(mine_of_a_thread_that_ended.upgrade().is_none(), "the ended thread's mine is dead");
+        let live = MINE.with(Arc::downgrade);
+        assert!(live.upgrade().is_some(), "the calling thread's mine is live");
+        // Prune as the sweep does: dead entries go, the live one stays.
+        {
+            let mut registry = MINES.lock().unwrap_or_else(|e| e.into_inner());
+            registry.retain(|entry| entry.upgrade().is_some());
+        }
+        assert!(live.upgrade().is_some(), "pruning keeps the live mine");
+        assert!(mine_of_a_thread_that_ended.upgrade().is_none(), "pruning does not resurrect the dead one");
+    }
 
     #[test]
     fn late_publication_starts_the_idle_window_after_construction() {

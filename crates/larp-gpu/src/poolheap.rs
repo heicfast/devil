@@ -328,7 +328,10 @@ fn same(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
 
 fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
     let range = crate::regions::pool_range_of(address)?;
-    if !crate::cardmem::share_pool() {
+    // Above [`SHARE_UNDER`], a placement whose members' host copies would
+    // take over a fifth of the card's budget still shares (`share_pool_of`,
+    // larpcity/larp #6849): the need is worked out at the layout.
+    if !crate::cardmem::share_pool() && !crate::cardmem::may_share_by_need() {
         return None;
     }
     let placement = crate::regions::pool_placements();
@@ -357,6 +360,13 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
             }
             Err(Why::NoHeap) => {
                 COUNT[NO_HEAP].fetch_add(1, Relaxed);
+                s.refused.push((range.0, range.1, placement));
+                return None;
+            }
+            // The by-need decision said no: the placement's members keep
+            // memory of their own, and the refusal stands until the pool's
+            // placement changes (the next one re-decides).
+            Err(Why::Room) => {
                 s.refused.push((range.0, range.1, placement));
                 return None;
             }
@@ -492,6 +502,9 @@ pub(crate) fn send(host: &crate::host::Host) {
 enum Why {
     Busy,
     NoHeap,
+    /// The card has room for a host copy each (the by-need decision,
+    /// `crate::cardmem::share_pool_of`).
+    Room,
 }
 
 /// Adapted from ka1qux/clancy-larp adae0edb. Even a whole-page overlap
@@ -731,6 +744,29 @@ fn try_layout(
         });
     }
     let formats: Vec<_> = ones.iter().map(|o| o.desc.Format.0).collect();
+    // A placement of the pool above [`SHARE_UNDER`] shares by what its
+    // members need (`crate::cardmem::share_pool_of`, larpcity/larp #6849):
+    // asked once here, where the need is worked out, before any host copy of
+    // the placement's members is made.
+    if !crate::cardmem::share_pool() {
+        let own: u64 = ones.iter().map(|o| o.size).sum();
+        // Read once, so the line states the budget the decision was made on.
+        let budget = crate::cardmem::figures().map(|f| f.budget);
+        let said = format!(
+            "alias pool: {} members, {} MB with memory of their own each ({}% of the card's budget of {} MB)",
+            ones.len(),
+            own >> 20,
+            (u128::from(own) * 100).checked_div(u128::from(budget.unwrap_or(0))).unwrap_or(0),
+            budget.unwrap_or(0) >> 20,
+        );
+        match crate::cardmem::share_pool_of(own, budget) {
+            Some(why) => tracing::info!("{said}: shared ({why})"),
+            None => {
+                tracing::info!("{said}: not shared, the card has room for it");
+                return Err(Why::Room);
+            }
+        }
+    }
     let mut shares = policy.sharing(&formats, &mut pages_of, &by_page, tiled);
     // Issue #215 / larpcity #1816 (hasmangreg, ivorycrayon): two alias-pool members
     // that share a console physical page usually overlap on only part of their bytes,
@@ -910,7 +946,11 @@ fn try_layout(
         };
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
-        let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
+        // The VRAM trace's heap site (`crate::vramtrace`).
+        let made = {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Heap);
+            unsafe { host.device.CreateHeap(&desc, &mut heap) }
+        };
         let Some(heap) = made.as_ref().ok().and(heap) else {
             tracing::warn!(
                 error = ?made.err(),

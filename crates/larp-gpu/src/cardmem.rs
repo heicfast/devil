@@ -301,12 +301,14 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 /// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
 /// with refusals the elastic budget cannot absorb or below the card's
 /// [pressure floor](Figures::pressure_floor). Down one after a calm of
-/// [`LOWER_FRAMES`] frames (no refusals, the pool under nine tenths of its
-/// budget, pressure above the card's floor), the calm
+/// [`LOWER_FRAMES`] frames (no refusals, pressure above the card's floor;
+/// the title keeps its pool full as a cache, so a full pool that takes
+/// what it asks is calm — a load burst no longer locks the thinning for
+/// the run, larpcity/larp #6865, GPL-3.0), the calm
 /// asked for doubling each time a lowering is undone soon after
 /// ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings. A card with room
 /// stays at level 0: nothing changes there.
-/// (LarpCity PR #5691.)
+/// (LarpCity PR #5691; the full-pool hold was removed by larp #6865.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pressure {
     pub(crate) level: u32,
@@ -320,13 +322,12 @@ pub(crate) struct Pressure {
 }
 
 /// One frame's figures for [`Pressure::step`].
-/// (LarpCity PR #5691.)
+/// (LarpCity PR #5691; the pool's fullness was dropped from the calm test
+/// by larpcity/larp #6865: a full pool that takes what it asks is a cache.)
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
     /// Refusals remaining after accounting for an increase in the pool budget.
     pub(crate) refused: u64,
-    /// The pool's use in thousandths of its budget.
-    pub(crate) pool_milli: u64,
     /// The level the card alone asks for, or zero without a usable budget.
     pub(crate) card_floor: u32,
 }
@@ -370,7 +371,9 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || self.level == floor {
+        if self.level == floor {
+            // The card past its target holds what it raised to; a full pool
+            // that takes what it asks is calm (larp #6865).
             self.calm = 0;
             return None;
         }
@@ -468,9 +471,8 @@ pub(crate) fn pressure_tick(frame: u64) {
     let refused = delta.budget.saturating_add(delta.space);
     let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
-    let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    if let Some(level) = p.step(Sample { refused: shortage, card_floor }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -683,24 +685,86 @@ fn placement_room() -> u64 {
 
 /// Whether the host copies of the title's alias pool share memory as the
 /// title's resources share pages (`crate::poolheap`): on a card whose
-/// budget is under [`SHARE_UNDER`]. Sharing saves memory and nothing else,
+/// budget is under [`SHARE_UNDER`], or — above it — whose pool's members
+/// would take over a fifth of the budget by need ([`share_pool_of`],
+/// larpcity/larp #6849, GPL-3.0). Sharing saves memory and nothing else,
 /// so a card with room keeps a host copy of its own for each resource.
 /// `LARP_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
+    share_asked().unwrap_or_else(|| {
+        // By the first figures there are, and then for the run: the budget
+        // moves while the title runs, and a pool laid out is not taken apart.
+        static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let by_budget = match BY_BUDGET.get() {
+            Some(&share) => share,
+            None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+        };
+        by_budget || BY_NEED.get().is_some()
+    })
+}
+
+/// What `LARP_ALIAS_SHARE` says, if anything.
+fn share_asked() -> Option<bool> {
     static ASKED: std::sync::LazyLock<Option<bool>> =
         std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
             _ => None,
         });
-    // By the first figures there are, and then for the run: the budget
-    // moves while the title runs, and a pool laid out is not taken apart.
-    static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
-        Some(&share) => share,
-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
-    })
+    *ASKED
 }
+
+/// Whether a placement of the pool may still share by what its members
+/// need ([`share_pool_of`]): only there is a placement's need worked out,
+/// before its host copies are made. Only NVIDIA discrete cards were
+/// measured to share above [`SHARE_UNDER`] (the fork's own platform;
+/// larpcity/larp #6849 measured a 12 GB RTX 4070 SUPER at 1440p with
+/// DLSS). Not before there are figures to go by.
+pub(crate) fn may_share_by_need() -> bool {
+    share_asked().is_none() && figures().is_some() && larp_shader::emit::host_nvidia()
+}
+
+/// Whether the members of a placement of the pool share memory, whose host
+/// copies come to `own` bytes with memory of their own each: the reason,
+/// if they do. Asked once for a placement, before any host copy of it is
+/// made. Once one placement shares, every later one does. `budget`: the
+/// card's ([`figures`]), as the caller read it for the line it logs, so the
+/// line and the decision go by one figure.
+pub(crate) fn share_pool_of(own: u64, budget: Option<u64>) -> Option<&'static str> {
+    if figures().is_some_and(|f| f.budget < SHARE_UNDER) || BY_NEED.get().is_some() {
+        return Some(BY_CARD);
+    }
+    let why = shares_by_need(may_share_by_need(), budget?, own)?;
+    Some(*BY_NEED.get_or_init(|| why))
+}
+
+/// Set by the first placement of the pool that shares by its need
+/// ([`share_pool_of`]): every later one shares.
+static BY_NEED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Why a pool shares whose members come to `own` bytes with memory of their
+/// own each, on a card with `budget`: `by_need` — the card is one whose
+/// pool shares by what it needs ([`may_share_by_need`]). Only under
+/// [`SHARE_BY_NEED_UNDER`]: a card above it has room for the pool.
+fn shares_by_need(by_need: bool, budget: u64, own: u64) -> Option<&'static str> {
+    (by_need && budget < SHARE_BY_NEED_UNDER && own > budget * SHARE_OVER / 100)
+        .then_some("memory of their own each would take too much of the card's budget")
+}
+
+/// The pool-sharing reason when the whole card shares ([`SHARE_UNDER`]).
+const BY_CARD: &str = "the card's budget is under its line";
+
+/// The budget from which the alias pool no longer shares by what it needs
+/// ([`shares_by_need`]): a card above it has room for the pool. Sharing by
+/// need was measured at budgets of 11 to 12 GB (a 12 GB RTX 4070 SUPER).
+const SHARE_BY_NEED_UNDER: u64 = 16 << 30;
+
+/// What of the card's budget the pool's host copies must come to with
+/// memory of their own each before they share by need ([`shares_by_need`]).
+/// Measured at 1440p with DLSS: 2,774 MiB of an 11,229 MiB budget
+/// (639 members), just below the quarter the old line missed; a fifth
+/// takes that pool in and leaves the smaller Series S pool alone.
+const SHARE_OVER: u64 = 20;
 
 /// Whether the card's budget is under [`SHARE_UNDER`] (e.g. 8 GB GPUs),
 /// independent of `LARP_ALIAS_SHARE`: used to pick smaller streamed-texture
@@ -897,9 +961,10 @@ mod tests {
         assert_eq!(compaction_threshold_for(card(256 << 20), false), 0);
     }
 
-    // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0 };
+    // LarpCity PR #5691: the streaming pressure (the full-pool hold was
+    // removed by larp #6865).
+    const PRESSED: Sample = Sample { refused: 1000, card_floor: 0 };
+    const CALM: Sample = Sample { refused: 0, card_floor: 0 };
     const OVER_TARGET: Sample = Sample { card_floor: CARD_OVER_MOST, ..CALM };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
@@ -929,7 +994,6 @@ mod tests {
     fn a_card_with_room_is_never_thinned() {
         let mut p = Pressure::default();
         assert!(run(&mut p, CALM, 10_000).is_empty());
-        assert!(run(&mut p, Sample { pool_milli: 950, ..CALM }, 10_000).is_empty());
         assert_eq!(p.level, 0);
     }
 
@@ -976,7 +1040,7 @@ mod tests {
         assert_eq!(mixed, 2);
         assert_eq!(run(&mut p, Sample { refused: mixed, ..PRESSED }, RAISE_FRAMES), [1]);
         let covered = shortage(102, 0, 4 * GIB, Some(4 * GIB + (32 << 20)));
-        let over = Sample { refused: covered, card_floor: CARD_OVER_MOST, ..PRESSED };
+        let over = Sample { refused: covered, card_floor: CARD_OVER_MOST };
         assert_eq!(run(&mut p, over, RAISE_FRAMES * MOST_PRESSURE), [CARD_OVER_MOST]);
     }
 
@@ -986,9 +1050,9 @@ mod tests {
         assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        // A full pool that takes what it asks for holds the level.
-        assert!(run(&mut p, Sample { pool_milli: 990, ..CALM }, 10_000).is_empty());
-        assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
+        // A full pool that takes what it asks for is a calm cache (larp
+        // #6865): the level comes back down after the calm it asks for.
+        assert!(run(&mut p, CALM, LOWER_FRAMES - 1).is_empty());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
@@ -1013,7 +1077,7 @@ mod tests {
         assert_eq!(run(&mut p, OVER_TARGET, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
         // Refusals raise past it; the card past its target alone then
         // lowers back to its most, not below.
-        let hot = Sample { refused: 5, pool_milli: 1000, ..OVER_TARGET };
+        let hot = Sample { refused: 5, ..OVER_TARGET };
         assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
         let levels = run(&mut p, OVER_TARGET, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
@@ -1035,6 +1099,20 @@ mod tests {
             }
         }
         assert_eq!(Figures { budget: 0, system: 0, used: GIB }.pressure_floor(), 0);
+    }
+
+    #[test]
+    fn a_series_x_pool_at_1440p_with_dlss_shares_above_one_fifth_of_the_budget() {
+        // larpcity/larp #6849's measurement: 639 members on a 12 GB RTX 4070
+        // SUPER, 1968x1104 upscaled to 2560x1440.
+        let mib = |n: u64| n << 20;
+        assert!(shares_by_need(true, mib(11229), mib(2774)).is_some());
+        assert!(shares_by_need(true, mib(12000), mib(2400)).is_none());
+        assert!(shares_by_need(true, mib(12000), mib(2400) + 1).is_some());
+        assert!(shares_by_need(true, mib(15200), mib(2774)).is_none());
+        assert!(shares_by_need(false, mib(11229), mib(2774)).is_none());
+        // A card above the by-need line never shares by need.
+        assert!(shares_by_need(true, mib(17000), mib(5000)).is_none());
     }
 
     #[test]
