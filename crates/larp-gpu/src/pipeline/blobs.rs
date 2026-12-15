@@ -1295,7 +1295,9 @@ mod tests {
         drop(held);
         let note = stall_snapshot(&calls);
         assert!(note.contains("key-3") && !note.contains("key-4") && note.ends_with("2 more"));
+    }
 
+    #[test]
     fn cached_payload_borrows_the_original_storage() {
         let data = b"driver bytes";
         let mut entry = header(data).to_vec();
