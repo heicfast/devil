@@ -548,7 +548,9 @@ pub(crate) fn probe_view_limit() {
         let Some(host) = host() else { return };
         let fits = |count: u32| {
             // SAFETY: plain heap creation; the heap is released at once.
+            // The VRAM trace's descriptor-heap site (`crate::vramtrace`).
             let made: windows::core::Result<ID3D12DescriptorHeap> = unsafe {
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::DescriptorHeap);
                 host.device
                     .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                         Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -628,7 +630,9 @@ impl HostHeap {
                 host.log_video_memory(&format!("right before a view heap of {count} is made"));
             }
             // SAFETY: plain heap creation.
+            // The VRAM trace's descriptor-heap site (`crate::vramtrace`).
             let heap = unsafe {
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::DescriptorHeap);
                 host.device
                     .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                         Type: kind,
@@ -731,6 +735,8 @@ impl HostHeap {
         let shadow = ViewShadow::for_heap(sampler, step, || {
             // SAFETY: same type and size as the visible heap, CPU-only.
             unsafe {
+                // The VRAM trace's descriptor-heap site (`crate::vramtrace`).
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::DescriptorHeap);
                 host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,
                     NumDescriptors: size,
@@ -860,6 +866,8 @@ impl HostHeap {
         let Some(host) = host() else { return Ok(()) };
         // SAFETY: plain heap creation and copies inside live heaps.
         unsafe {
+            // The VRAM trace's descriptor-heap site (`crate::vramtrace`).
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::DescriptorHeap);
             let block: ID3D12DescriptorHeap =
                 host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,

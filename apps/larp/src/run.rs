@@ -121,6 +121,10 @@ pub fn run(
             c.brand, family, model, c.generation
         );
     }
+    // The PC the run sits on, in every tester's log: Windows, RAM and the
+    // page file, the drives, the TDR settings, NVIDIA's shader caches, with
+    // advisor lines for the short ones (`larp-gpu` `sysreport`).
+    let _ = larp_gpu::sysreport::system(title_dir, &cfg.cache_subdir("pipelines")?);
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {

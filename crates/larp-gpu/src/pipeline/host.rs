@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
@@ -819,6 +819,34 @@ impl Stage {
     }
 }
 
+/// Host pipelines alive now, by kind (graphics, compute): the health line
+/// (`crate::sysreport`) counts what the driver keeps code and state for.
+static ALIVE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Host pipelines alive now: graphics, then compute.
+pub(crate) fn alive() -> [u64; 2] {
+    use std::sync::atomic::Ordering::Relaxed;
+    [ALIVE[0].load(Relaxed), ALIVE[1].load(Relaxed)]
+}
+
+/// One host pipeline counted in [`ALIVE`] while it lives.
+/// (Ported with `sysreport` from larp-amd, GPL-3.0-or-later.)
+struct Alive(usize);
+
+impl Alive {
+    fn new(compute: bool) -> Alive {
+        let i = usize::from(compute);
+        ALIVE[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Alive(i)
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        ALIVE[self.0].fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Allocated once per host PSO only when tracing is enabled. First use is
 /// scoped to State::bind, independent of any prebind during creation.
 pub(crate) struct BindTrace {
@@ -879,6 +907,10 @@ pub(crate) struct HostPipeline {
     pub(crate) bind_trace: Option<Box<BindTrace>>,
     /// A compute pipeline (else graphics).
     pub(crate) compute: bool,
+    /// Counted in [`ALIVE`] while this lives: never read, only dropped
+    /// (as `Retired`'s box in `host.rs`).
+    #[allow(dead_code)]
+    alive: Alive,
     /// A mesh pipeline (graphics without vertex input).
     pub(crate) mesh: bool,
     pub(crate) pso: ID3D12PipelineState,
@@ -1614,6 +1646,8 @@ impl HostPipeline {
                 // blob outlives the call.
                 |attempt| unsafe {
                     let desc = with_cached(&desc, attempt.cached, |d, c| d.CachedPSO = c);
+                    // The VRAM trace's compute-pipeline site (`crate::vramtrace`).
+                    let _vt = crate::vramtrace::scope(crate::vramtrace::Site::ComputePipeline);
                     attempt.create(PipelineDesc::Compute(&host.device, &desc))
                 },
             );
@@ -1634,6 +1668,7 @@ impl HostPipeline {
             return Some(HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: true,
+                alive: Alive::new(true),
                 mesh: false,
                 pso,
                 root,
@@ -1701,6 +1736,7 @@ impl HostPipeline {
             return Some(HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: false,
+                alive: Alive::new(false),
                 mesh: true,
                 pso,
                 root,
@@ -1805,6 +1841,8 @@ impl HostPipeline {
                 // blob outlives the call.
                 |attempt| unsafe {
                     let desc = with_cached(desc, attempt.cached, |d, c| d.CachedPSO = c);
+                    // The VRAM trace's graphics-pipeline site (`crate::vramtrace`).
+                    let _vt = crate::vramtrace::scope(crate::vramtrace::Site::GraphicsPipeline);
                     attempt.create(PipelineDesc::Graphics(&host.device, &desc))
                 },
             )
@@ -1849,6 +1887,7 @@ impl HostPipeline {
         Some(HostPipeline {
             bind_trace: BindTrace::new(blob),
             compute: false,
+            alive: Alive::new(false),
             mesh: false,
             pso,
             root,
@@ -1954,7 +1993,11 @@ fn stream_pipeline<S>(
         kind,
         |attempt| match attempt.cached {
             // SAFETY: the stream holds whole subobjects pointing at live data.
-            None => unsafe { attempt.create(PipelineDesc::Stream(&device, &desc)) },
+            None => unsafe {
+                // The VRAM trace's stream-pipeline site (`crate::vramtrace`).
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::StreamPipeline);
+                attempt.create(PipelineDesc::Stream(&device, &desc))
+            },
             Some(_) => {
                 let mut with = Cached {
                     // SAFETY: subobjects of plain data and borrowed
@@ -1967,7 +2010,11 @@ fn stream_pipeline<S>(
                     pPipelineStateSubobjectStream: std::ptr::from_mut(&mut with).cast(),
                 };
                 // SAFETY: as above; the cached blob outlives the call.
-                unsafe { attempt.create(PipelineDesc::Stream(&device, &desc)) }
+                unsafe {
+                    // The VRAM trace's stream-pipeline site (`crate::vramtrace`).
+                    let _vt = crate::vramtrace::scope(crate::vramtrace::Site::StreamPipeline);
+                    attempt.create(PipelineDesc::Stream(&device, &desc))
+                }
             }
         },
     )

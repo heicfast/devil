@@ -489,7 +489,9 @@ fn twin_texture(
     let mut texture: Option<ID3D12Resource> = None;
     // SAFETY: the description has the host layout, as in `host_texture`;
     // the out pointer is ours.
+    // The VRAM trace's texture site (`crate::vramtrace`).
     let made = unsafe {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Texture);
         host.device.CreateCommittedResource(
             &heap,
             D3D12_HEAP_FLAG_NONE,
@@ -551,7 +553,9 @@ fn twin_texture(
         };
         let mut texture: Option<ID3D12Resource> = None;
         // SAFETY: as for the first twin.
+        // The VRAM trace's texture site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Texture);
             host.device.CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
@@ -2413,7 +2417,9 @@ fn host_texture(
         // SAFETY: a description of the host's layout, a clear value of the
         // same (format, then color or depth and stencil), the formats as
         // many as given; the out pointer is ours.
+        // The VRAM trace's texture site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Texture);
             device.CreateCommittedResource3(
                 &heap,
                 heap_flags.get(),

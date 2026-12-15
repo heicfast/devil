@@ -234,6 +234,9 @@ fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
     // Counted first: the host may release the tag at once on a refusal.
     add(pool, place, bytes);
+    // Pair the account's bytes with the traced call that made the object
+    // (`crate::vramtrace`): the rest of its growth is the driver's own.
+    crate::vramtrace::counted(bytes);
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own and releases it when it destroys the object.
     if let Err(e) = unsafe { object.SetPrivateDataInterface(&KEY, &unknown) } {

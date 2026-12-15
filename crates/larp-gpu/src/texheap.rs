@@ -190,6 +190,10 @@ pub(crate) fn texture(
     let mut texture = std::ptr::null_mut();
     let (mut bytes, mut how, mut saved) = (0u64, 0u32, 0u64);
     let grow = crate::cardmem::may_grow(allocator.block);
+    // The VRAM trace's streamed-texture site (`crate::vramtrace`): the
+    // allocator's heaps' growth, paired with the account's bytes for it.
+    let traced = crate::vramtrace::scope(crate::vramtrace::Site::Streamed);
+    let heaps_before = traced.as_ref().map(|_| crate::texheap::bytes().map_or(0, |[heaps, _]| heaps));
     // SAFETY: the allocator and the device are live; `desc` is a whole
     // description the caller holds; the out pointers are ours.
     let made = unsafe {
@@ -205,6 +209,11 @@ pub(crate) fn texture(
             &mut saved,
         )
     };
+    if let Some(before) = heaps_before {
+        let growth = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps).saturating_sub(before);
+        drop(traced);
+        crate::vramtrace::counted(growth);
+    }
     if made.is_err() || texture.is_null() {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {

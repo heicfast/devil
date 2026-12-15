@@ -2231,6 +2231,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         }
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+        // Before any heap probe or worker: the VRAM trace's adapter, for
+        // `LARP_VRAM_TRACE` (`crate::vramtrace`).
+        crate::vramtrace::set_adapter(adapter.as_ref());
         let nvidia = desc.VendorId == 0x10de;
         // Set these before any worker, heap probe, or translation cache key
         // is made. The console DXGI shim always reports AMD and is not the
@@ -15148,7 +15151,9 @@ impl Host {
         };
         let mut buffer: Option<ID3D12Resource> = None;
         // SAFETY: plain creation of a read-back buffer.
+        // The VRAM trace's buffer site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Buffer);
             self.device.CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
@@ -15214,7 +15219,9 @@ impl Host {
         let mut buffer: Option<ID3D12Resource> = None;
         let mut data = std::ptr::null_mut();
         // SAFETY: plain creation and mapping of an upload buffer.
+        // The VRAM trace's buffer site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Buffer);
             self.device
                 .CreateCommittedResource(
                     &heap,
@@ -15556,6 +15563,8 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
         let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+        // What the frame's submissions stood in, per stage (`crate::hitch`).
+        let stages = crate::hitch::take();
         #[cfg(feature = "diagnostics")]
         let fence_waits = crate::fence::waits::drain();
         let drawn_now = crate::draw::drawn();
@@ -15572,6 +15581,9 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            // The opt-in frame-times CSV (`crate::frametimes`): one row per
+            // presented frame, for 1% lows the per-second average hides.
+            crate::frametimes::note(now, now - before);
             if thresh > 0 && u64::from(dt_us) >= thresh && !crate::pipeline::startup_active() {
                 // Samples overlap across workers and nested waits. They
                 // cannot be summed or subtracted from wall-clock time.
@@ -15593,6 +15605,7 @@ impl Meter {
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
                     draws = frame_draws,
                     making = crate::pipeline::making(),
+                    submissions = tracing::field::display(crate::hitch::stage_text(&stages)),
                     "hitch: frame interval exceeded threshold"
                 );
                 #[cfg(feature = "diagnostics")]
@@ -15626,11 +15639,16 @@ impl Meter {
         if elapsed < std::time::Duration::from_secs(1) {
             return;
         }
+        crate::frametimes::flush();
+        // The VRAM trace's 30-second sums (`crate::vramtrace`).
+        crate::vramtrace::second();
         let drawn = crate::draw::drawn();
         let frames = f64::from(self.frames);
         let fps = frames / elapsed.as_secs_f64();
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
+        // The run's health, once a minute (`crate::sysreport`).
+        crate::sysreport::health(fps, draws);
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
@@ -16372,9 +16390,13 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            let swap_chain = factory
-                .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                .cast::<IDXGISwapChain3>()?;
+            // The VRAM trace's swap-chain site (`crate::vramtrace`).
+            let swap_chain = {
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::SwapChain);
+                factory
+                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+            }
+            .cast::<IDXGISwapChain3>()?;
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -16832,7 +16854,9 @@ impl Host {
         let mut buffer: Option<ID3D12Resource> = None;
         let mut data = std::ptr::null_mut();
         // SAFETY: plain creation and mapping of a CPU-visible buffer.
+        // The VRAM trace's buffer site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Buffer);
             self.device
                 .CreateCommittedResource(
                     &heap,
@@ -16912,7 +16936,9 @@ impl Host {
         let mut buffer: Option<ID3D12Resource> = None;
         let mut data = std::ptr::null_mut();
         // SAFETY: plain creation and mapping of a CPU-visible buffer.
+        // The VRAM trace's buffer site (`crate::vramtrace`).
         let made = unsafe {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Buffer);
             self.device
                 .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
                 .and_then(|()| {

@@ -5,7 +5,7 @@
 # Usage: scripts/win-check.sh [cargo-check-args...]
 set -e
 cd /home/z/my-project/devil
-export PATH="$HOME/.cargo/bin:/home/z/my-project/mingw/root/bin:$PATH"
-export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
-export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
+export PATH="$HOME/.cargo/bin:/home/z/my-project/mingw/root/usr/bin:$PATH"
+export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc-posix
+export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++-posix
 exec cargo check --target x86_64-pc-windows-gnu --workspace "$@"

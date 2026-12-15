@@ -134,6 +134,10 @@ mod planes;
 mod stall;
 #[cfg(feature = "diagnostics")]
 pub use stall::ticks;
+mod frametimes;
+mod hitch;
+pub mod sysreport;
+mod vramtrace;
 pub mod streamed;
 pub mod tablefill;
 mod vmcalls;

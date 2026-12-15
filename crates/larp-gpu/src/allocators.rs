@@ -249,7 +249,11 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
             };
             crate::made::at(if kind == COPY { "copy command allocator" } else { "command allocator" }, 0);
             // SAFETY: plain object creation.
-            let allocator: ID3D12CommandAllocator = unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }?;
+            let allocator: ID3D12CommandAllocator = {
+                // The VRAM trace's command-allocator site (`crate::vramtrace`).
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandAllocator);
+                unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }
+            }?;
             COUNTS[ALIVE].fetch_add(1, Relaxed);
             Arc::new(Pooled { allocator, kind, recording: AtomicBool::new(false), state: Mutex::default() })
         }
@@ -272,14 +276,22 @@ pub(crate) fn open(kind: usize, list: &ID3D12GraphicsCommandList) -> windows::co
 pub(crate) fn create(kind: usize, device: &ID3D12Device) -> windows::core::Result<(Lease, ID3D12GraphicsCommandList)> {
     // SAFETY: plain object creation, on an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) })
+    open_with(kind, |allocator| {
+        // The VRAM trace's command-list site (`crate::vramtrace`).
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList);
+        unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) }
+    })
 }
 
 /// A new list of `kind`, closed, on no allocator ([`open`] opens it).
 pub(crate) fn closed_list(kind: usize, device: &ID3D12Device) -> windows::core::Result<ID3D12GraphicsCommandList> {
     use windows::core::Interface;
     // SAFETY: plain object creation.
-    unsafe { device.cast::<ID3D12Device4>()?.CreateCommandList1(0, KINDS[kind], D3D12_COMMAND_LIST_FLAG_NONE) }
+    {
+        // The VRAM trace's command-list site (`crate::vramtrace`).
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList);
+        unsafe { device.cast::<ID3D12Device4>()?.CreateCommandList1(0, KINDS[kind], D3D12_COMMAND_LIST_FLAG_NONE) }
+    }
 }
 
 const USED: usize = 0;

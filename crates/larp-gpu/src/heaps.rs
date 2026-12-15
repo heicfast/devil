@@ -597,7 +597,12 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     };
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    // The VRAM trace's heap site (`crate::vramtrace`); the account's bytes
+    // for it follow (`hostmem::heap`).
+    let made = {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Heap);
+        unsafe { device.CreateHeap(&desc, &mut heap) }
+    };
     let error = made.as_ref().err().map(|e| e.code());
     let Some(heap) = made.ok().and(heap) else {
         if len == 0 {

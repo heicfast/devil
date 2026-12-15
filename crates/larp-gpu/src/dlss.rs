@@ -1349,7 +1349,11 @@ fn make_feature(
         "right before the DLSS feature is made"
     });
     // SAFETY: an open host list, a map of the core's and its out pointer.
-    let result = unsafe { (ngx.create)(list, feature_id, params, &mut handle) };
+    // The VRAM trace's NGX/DLSS site (`crate::vramtrace`).
+    let result = {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ngx);
+        unsafe { (ngx.create)(list, feature_id, params, &mut handle) }
+    };
     memory(if packed.is_some() {
         "right after the DLSS Ray Reconstruction feature is made"
     } else {
