@@ -223,7 +223,12 @@ fn cube_gradient_sampling_clamps_the_level_only_for_image_sample_d_cl() {
         Log,
         Clamped,
     }
+    // The DXIL validator lives in dxil.dll; validated only where it can load
+    // (Windows), so the host link never sees the LoadLibrary symbols.
+    #[cfg(windows)]
     let mut validator = Validator::default_path().map(|path| Validator::load(Some(&path)).unwrap());
+    #[cfg(not(windows))]
+    let mut validator: Option<Validator> = None;
     for (a16, clamp) in [(false, false), (true, false), (false, true), (true, true)] {
         // The last address carries a distinctive 2.5 minimum, in v8 or
         // the upper half of v4 beside face zero for packed coordinates.
@@ -299,7 +304,10 @@ fn cube_gradient_sampling_clamps_the_level_only_for_image_sample_d_cl() {
 fn array_lod_reads_only_spatial_vgprs() {
     use crate::gfx10::{Fields, Operand};
 
+    #[cfg(windows)]
     let mut validator = Validator::default_path().map(|path| Validator::load(Some(&path)).unwrap());
+    #[cfg(not(windows))]
+    let mut validator: Option<Validator> = None;
     for (dim, a16, count) in [(4, false, 1), (5, false, 2), (4, true, 1), (5, true, 1)] {
         // End exactly at v255. A phantom array slice would make IR
         // construction reject the query before the emitter can see it.

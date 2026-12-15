@@ -654,6 +654,7 @@ mod tests {
 
         // `finish()` runs `optimise`, then `guard_material_work()`, then sets `WAVE_OPS`.
         let mut blob = s.finish();
+        #[cfg(windows)]
         if let Some(path) = crate::emit::validator::Validator::default_path() {
             let mut v = crate::emit::validator::Validator::load(Some(&path))
                 .expect("load dxil.dll");

@@ -95,6 +95,7 @@ fn assert_translates(what: &str, make: &[u32]) {
     };
     let shader = emit::emit(&c, &native, &p, &st, &io, &res)
         .unwrap_or_else(|e| panic!("{what} followed by a read of its SCC: {e}"));
+    #[cfg(windows)]
     if let Ok(mut v) =
         emit::validator::Validator::load(emit::validator::Validator::default_path().as_deref())
     {

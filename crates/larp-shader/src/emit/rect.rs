@@ -426,8 +426,13 @@ mod tests {
             usage: 1,
             half: false,
         };
+        // Validated only where dxil.dll lives (Windows); the host link
+        // must not see the LoadLibrary symbols.
+        #[cfg(windows)]
         let mut validator = super::super::validator::Validator::default_path()
             .map(|path| super::super::validator::Validator::load(Some(&path)).unwrap());
+        #[cfg(not(windows))]
+        let mut validator: Option<super::super::validator::Validator> = None;
         for (vertex_order, count) in [(false, 4u16), (true, 6)] {
             let mut shader =
                 build(vec![position.clone(), flat.clone()], &[], vertex_order).unwrap();

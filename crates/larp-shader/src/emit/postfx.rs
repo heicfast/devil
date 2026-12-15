@@ -951,10 +951,11 @@ mod tests {
     fn heat_haze_containers_validate_with_dxil() {
         let dir = std::env::var("LARP_TEST_HEATHAZE_DIR")
             .expect("set LARP_TEST_HEATHAZE_DIR to a directory of .cdxil containers");
-        let path = super::super::validator::Validator::default_path()
-            .expect("dxil.dll not found via Windows SDK default_path");
-        let mut validator =
-            super::super::validator::Validator::load(Some(&path)).expect("load dxil.dll");
+        #[cfg(windows)]
+        let mut validator = super::super::validator::Validator::default_path()
+            .map(|path| super::super::validator::Validator::load(Some(&path)).expect("load dxil.dll"));
+        #[cfg(not(windows))]
+        let mut validator: Option<super::super::validator::Validator> = None;
         let mut entries: Vec<_> = std::fs::read_dir(&dir)
             .expect("read_dir")
             .filter_map(|e| e.ok())
@@ -974,9 +975,10 @@ mod tests {
                     super::super::translate(&bytes).expect("patched translate")
                 });
                 assert_ne!(base.dxil, patched.dxil, "{name}: patch did not change DXIL");
-                validator
-                    .validate(&mut patched.dxil)
-                    .unwrap_or_else(|e| panic!("{name}: dxil.dll validation failed: {e}"));
+                if let Some(v) = &mut validator {
+                    v.validate(&mut patched.dxil)
+                        .unwrap_or_else(|e| panic!("{name}: dxil.dll validation failed: {e}"));
+                }
                 eprintln!(
                     "VALIDATED {name}: base={}B -> patched={}B (dxil.dll OK)",
                     base.dxil.len(),

@@ -19811,6 +19811,9 @@ mod s_buffer_load_tests {
             raw: &[],
         };
         let shader = super::super::emit(&c, &native, &p, &st, &stage_io, &res).expect("emit");
+        // The DXIL validator is dxil.dll-backed; only meaningful (and only
+        // linkable) on Windows.
+        #[cfg(windows)]
         if let Ok(mut v) = super::super::validator::Validator::load(
             super::super::validator::Validator::default_path().as_deref(),
         ) {
