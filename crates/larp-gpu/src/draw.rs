@@ -558,6 +558,12 @@ pub(crate) struct State {
     /// What the bound depth view needs of its texture ([`depth_state`]):
     /// `DEPTH_WRITE` or `DEPTH_READ`.
     depth_state: u32,
+    /// The last `memory::ready` answer for this state's bound roots
+    /// ([`memory::ready_cached`]): reused while the list, the frame, the
+    /// copies' generation, the bound addresses and constants, and the
+    /// write demand are all unchanged, so `State::bind` of a repeated
+    /// signature skips locking `memory()`.
+    memory_ready_cache: Option<crate::memory::ReadyCache>,
     /// The host list's last uses of its textures (`HostList::uses_key`)
     /// and the depth view's use when the targets were last noted as used:
     /// while both are the same they are not noted again
@@ -4150,6 +4156,7 @@ impl State {
             depth,
             targets_key,
             depth_state,
+            memory_ready_cache,
             targets_noted,
             topology,
             topology_set,
@@ -4244,6 +4251,9 @@ impl State {
         *depth = 0;
         *targets_key = 0;
         *depth_state = 0;
+        // A cleared state has no last answer to reuse: the next bind asks
+        // again (the roots, the list, or the copies' generation may differ).
+        *memory_ready_cache = None;
         *targets_noted = None;
         *topology = 0;
         *topology_set = false;
@@ -5139,7 +5149,8 @@ impl State {
                 _ => {}
             }
         }
-        let ready = crate::memory::ready(list, heap, &addresses, &constants, writes);
+        let ready =
+            crate::memory::ready_cached(list, heap, &addresses, &constants, writes, &mut self.memory_ready_cache);
         self.scratch.addresses = addresses;
         self.scratch.constants = constants;
         ready

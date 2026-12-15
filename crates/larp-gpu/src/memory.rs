@@ -149,7 +149,39 @@ unsafe impl Send for Memory {}
 
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
 
+/// Moves at every hand-out or give-back of a copy number
+/// (`Memory::handed`): `ready`'s answer for a list can change with either,
+/// other lists numbering copies mid-frame, so `ready_cached` may reuse an
+/// answer only while this has not moved.
+static MEMORY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One hand-out or give-back of a copy number: `handed` and `MEMORY_GEN`.
+fn bump_handed(handed: &mut u64) {
+    *handed += 1;
+    MEMORY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// Per-`State` cache for [`ready_cached`], cleared on `State::reset`.
+#[derive(Clone)]
+pub(crate) struct ReadyCache {
+    list_id: u64,
+    frame: u64,
+    epoch: u64,
+    addr_hash: u64,
+    const_hash: u64,
+    writes: bool,
+    ready: Ready,
+}
+
+fn slice_hash<T: std::hash::Hash>(slice: &[T]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    slice.hash(&mut h);
+    h.finish()
+}
+
 /// What a draw binds.
+#[derive(Clone)]
 pub(crate) struct Ready {
     pub(crate) directory: u64,
     pub(crate) faults: u64,
@@ -281,7 +313,7 @@ impl Memory {
                     });
                     return Err("no number left for another copy");
                 };
-                self.handed += 1;
+                bump_handed(&mut self.handed);
                 self.by_shadow.insert(key, n as u32);
                 // Every page the copy holds whole, not only the one asked
                 // for: a structure is more than 64 KiB.
@@ -401,6 +433,7 @@ impl Memory {
         }
         self.by_shadow.remove(&c.key());
         self.free.push(n as u32);
+        bump_handed(&mut self.handed);
         GIVEN_BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -698,4 +731,44 @@ pub(crate) fn ready(
         list.keep(&m.faults.0);
     }
     Some(Ready { directory: m.directory.2, faults: m.faults.2, base })
+}
+
+/// Cached wrapper around [`ready`] that skips locking `memory()` when
+/// `(list.id(), frame, MEMORY_GEN, addresses, constants, writes)` is
+/// unchanged. `MEMORY_GEN` is read before `ready` runs, so a hand-out
+/// during it leaves the entry already behind.
+pub(crate) fn ready_cached(
+    list: &HostList,
+    heap: &HostHeap,
+    addresses: &[u64],
+    constants: &[u32],
+    writes: bool,
+    cache: &mut Option<ReadyCache>,
+) -> Option<Ready> {
+    let list_id = list.id();
+    let frame = crate::frame::current();
+    let epoch = MEMORY_GEN.load(std::sync::atomic::Ordering::Acquire);
+    let addr_hash = slice_hash(addresses);
+    let const_hash = slice_hash(constants);
+    if let Some(c) = cache.as_ref()
+        && c.list_id == list_id
+        && c.frame == frame
+        && c.epoch == epoch
+        && c.addr_hash == addr_hash
+        && c.const_hash == const_hash
+        && c.writes == writes
+    {
+        return Some(c.ready.clone());
+    }
+    let r = ready(list, heap, addresses, constants, writes)?;
+    *cache = Some(ReadyCache {
+        list_id,
+        frame,
+        epoch,
+        addr_hash,
+        const_hash,
+        writes,
+        ready: r.clone(),
+    });
+    Some(r)
 }
