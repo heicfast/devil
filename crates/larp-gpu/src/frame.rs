@@ -26,40 +26,17 @@ const ORIGIN: u32 = 0;
 /// frame early).
 const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
-/// Final spin-wait margin before a frame-wait deadline (`1.5 ms`), absorbing
-/// Windows `sleep()` timer overshoot (~0.5–1.5 ms) for smooth 30/40/60 FPS cap
-/// frame pacing.
-const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 
-/// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
-/// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
-fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
-    if wait.is_zero() {
-        return (Duration::ZERO, Duration::ZERO);
-    }
-    if wait > SPIN_MARGIN {
-        (wait - SPIN_MARGIN, SPIN_MARGIN)
-    } else {
-        (Duration::ZERO, wait)
-    }
-}
+/// Hybrid sleep + spin tail wait; returns immediately when `wait` is zero.
+/// The sleep is the high-resolution waitable-timer path of `sleep` (`frame/
+/// sleep.rs`, adapted from ppsspp's `sleep_precise`): sliced under the
+/// scheduler period where the OS gives a timer, the coarse `thread::sleep`
+/// where it does not, a `spin_loop` tail either way.
+mod sleep;
 
-/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
-/// `wait` is zero.
+/// Hybrid sleep + spin tail wait; returns immediately when `wait` is zero.
 fn sleep_then_spin(wait: Duration) {
-    if wait.is_zero() {
-        return;
-    }
-    let Some(deadline) = Instant::now().checked_add(wait) else {
-        return;
-    };
-    let (coarse, _) = sleep_spin_split(wait);
-    if !coarse.is_zero() {
-        std::thread::sleep(coarse);
-    }
-    while Instant::now() < deadline {
-        std::hint::spin_loop();
-    }
+    sleep::sleep_then_spin(wait);
 }
 
 struct Clock {
@@ -349,23 +326,23 @@ mod tests {
     }
 
     #[test]
-    fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+    fn sleep_split_keeps_zero_overhead_and_bounded_spin_tail() {
+        assert_eq!(sleep::split_for(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(500)),
+            sleep::split_for(Duration::from_micros(500)),
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1500)),
-            (Duration::ZERO, Duration::from_micros(1500))
+            sleep::split_for(Duration::from_millis(1)),
+            (Duration::ZERO, Duration::from_millis(1))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1501)),
-            (Duration::from_micros(1), Duration::from_micros(1500))
+            sleep::split_for(Duration::from_micros(1500)),
+            (Duration::from_micros(500), Duration::from_millis(1))
         );
         assert_eq!(
-            sleep_spin_split(SIXTIETH),
-            (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
+            sleep::split_for(SIXTIETH),
+            (Duration::from_micros(16_667 - 1_000), Duration::from_millis(1))
         );
 
         let t0 = Instant::now();
