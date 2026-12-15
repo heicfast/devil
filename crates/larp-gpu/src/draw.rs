@@ -12829,7 +12829,7 @@ mod tests {
 mod picks_tests {
     use std::sync::Arc;
 
-    use super::{Mirrored, Picked, Picks, View};
+    use super::{Picked, Picks};
 
     fn snap_sorted(picks: &mut Picks<u32>) -> Vec<(u32, u64, u64)> {
         let mut out: Vec<(u32, u64, u64)> =
