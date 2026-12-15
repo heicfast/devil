@@ -1438,9 +1438,10 @@ mod pool_tests {
         assert!(s > 0x5e00000 && x == s, "{s:#x} {x:#x}");
         let (s, x) = pools(&pool_at((3440, 1440), (5160, 2160), "b800002005b900000004").unwrap());
         assert!(x >= 0x8000000 && x == s, "3440x1440 needs 128 MB: {s:#x} {x:#x}");
-        // At 4K the UI plane is off: Series X gets its two 4K buffers only, not Series S's UI-plane size.
+        // At 4K the UI plane is off: Series X keeps its two padded 4K buffers
+        // (128 MB), while Series S still carries its UI plane (192 MB).
         let (s, x) = pools(&pool_at((3840, 2160), (3840, 2160), "b800002005b900000004").unwrap());
-        assert!(x == 0x5200000 && x < s, "{s:#x} {x:#x}");
+        assert!(x == 0x8000000 && x < s, "{s:#x} {x:#x}");
     }
 
     #[test]
@@ -1456,8 +1457,9 @@ mod pool_tests {
         let pool = &patches.iter().find(|p| p.0 == 0x247ad45).unwrap().2;
         let x = u32::from_le_bytes(pool[6..10].try_into().unwrap());
         // Two 5440x1440 surfaces occupy 43 by 12 tiles apiece (#940).
-        // A grown block can also hold both 8160x2160 UI buffers (64 by 17).
-        assert_eq!(x, 202 * 1024 * 1024);
+        // A grown block can also hold both 8160x2160 UI buffers (64 by 17),
+        // padded to the same 2 MB boundary as the hosted budget (#299).
+        assert_eq!(x, 0x12520000);
         assert!(x >= 2 * (43 * 12 + 64 * 17) * 65536);
     }
 
