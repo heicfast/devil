@@ -1060,6 +1060,56 @@ fn pipeline<'a>(this: This) -> &'a Pipeline {
 
 /// List method: logs each pipeline's shaders the first time a list binds
 /// it, so a run lists the shaders its frames need first.
+/// A program of the weather particle system (falling rain) that the live
+/// particle count is carried between.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WeatherParticles {
+    /// The compute pass that ends the update: it reads the live count and
+    /// writes the draws' arguments.
+    EndUpdate,
+    /// The compute pass that follows it on the same list.
+    Sort,
+    /// A draw of the particles, run from those arguments.
+    Draw,
+}
+
+/// The weather particle programs by shader hash.
+const WEATHER_PARTICLES: [(&str, WeatherParticles); 5] = [
+    ("1c7e5f3b44c89040", WeatherParticles::EndUpdate),
+    ("38c29f6b6174d69f", WeatherParticles::Sort),
+    ("175b7bea0cfc9a9c", WeatherParticles::Draw),
+    ("64974027a11daa59", WeatherParticles::Draw),
+    ("89e9ab1395b5d1c9", WeatherParticles::Draw),
+];
+
+/// Which weather particle program the title pipeline `this` runs, if it is
+/// one. Remembered per pipeline, with its stages' address to tell a reused
+/// pointer.
+pub(crate) fn weather_particles(this: This) -> Option<WeatherParticles> {
+    type Known = HashMap<usize, (usize, Option<WeatherParticles>)>;
+    static KNOWN: std::sync::RwLock<Option<Known>> = std::sync::RwLock::new(None);
+    if this.is_null() {
+        return None;
+    }
+    let stages = &host_pipeline(this)?.stages;
+    let (key, at) = (this as usize, stages.as_ptr() as usize);
+    if let Some((was, which)) = KNOWN
+        .read()
+        .ok()
+        .and_then(|k| k.as_ref().and_then(|k| k.get(&key).copied()))
+        && was == at
+    {
+        return which;
+    }
+    let which = stages.iter().find_map(|stage| {
+        WEATHER_PARTICLES.iter().find(|(h, _)| *h == stage.shader.hash).map(|(_, w)| *w)
+    });
+    if let Ok(mut k) = KNOWN.write() {
+        k.get_or_insert_with(HashMap::new).insert(key, (at, which));
+    }
+    which
+}
+
 pub(crate) fn bound(this: This) {
     use std::sync::atomic::Ordering::Relaxed;
 
