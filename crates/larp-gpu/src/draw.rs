@@ -1473,7 +1473,6 @@ impl PendingStage {
     }
 }
 
-const PROMOTED_STAGE_SETS: usize = 32;
 const PROMOTED_STAGE_WAYS: usize = 2;
 const PROMOTED_STAGE_MAX_TABLES: usize = 4;
 const PROMOTED_STAGE_MAX_ARGS: usize = 24;

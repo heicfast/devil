@@ -35,9 +35,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-
 use crate::list::{WorkerSlot, pack_owner, unpack_owner};
 use crate::affinity;
+use crate::drivercache;
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
