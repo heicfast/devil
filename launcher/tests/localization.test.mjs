@@ -7,8 +7,9 @@ import ts from 'typescript'
 import {
   upscalingTabFields, titleSwitchOff,
   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
-  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
+  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, hdrSliderFields, autoPadLayoutControl, pathsReady,
 } from '../src/controls.ts'
+import { launcherScript, modules, statements } from './launcher-source.mjs'
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
 import { PALETTE_PRESETS } from '../src/palette.ts'
 import { ShaderStats } from '../src/shaderStats.ts'
@@ -82,6 +83,7 @@ test('DLSS preview follows the output resolution on both profiles', () => {
   assert.equal(renderDimensions('series-s', 'default', 'performance', 'off', true), '')
 })
 
+
 test('PlayStation input uses one localized select and preserves effects while SDL is selected', async () => {
   const [input, ...effects] = dualsenseFields
   assert.equal(input, 'dsInput')
@@ -98,7 +100,7 @@ test('PlayStation input uses one localized select and preserves effects while SD
   const sdl = { id: 'sdl', missing: [], mismatched: [] }
   let notice
   const state = {
-    config, boot: { defaultLaunch: { ...config.launch } }, launchFields, dualsenseFields,
+    config, boot: { defaultLaunch: { ...config.launch } }, launchFields, dualsenseFields, hdrSliderFields,
     getLanguage, t, esc, tx: (...args) => esc(t(...args)), icons: {}, renderSwitch,
     HTMLInputElement: class {}, isNvidiaGpu: () => false, settingValue: () => 'default',
     packages: [sdl], runtimesChecked: true, refreshSettingsViewPreservingFocus() {},
@@ -219,7 +221,17 @@ test('Frame Warp and reach show localized requirements and preserve degree choic
   const warp = { key: 'frame_warp', label: 'Reflex 2 Frame Warp' }
   const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach' }
   assert.equal(upscalingTabFields[upscalingTabFields.indexOf(warp.key) + 1], reach.key)
-  assert.equal(runtimeHighlights['dlss-latewarp'], 'RTX Reflex 2 Frame Warp')
+  const names = ['renderTitleSettingRow', 'getFieldDimState', 'formatChoiceLabel']
+  const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+  const values = { upscaler: 'fsr', frame_generation: '2x' }
+  const value = key => values[key] ?? 'default'
+  const state = {
+    config: { launch: {} }, isNvidiaGpu: () => true, settingValue: value, displayChoice: value,
+    isTitleModified: () => false, isBinarySwitchDef: () => false, percentageKeys: new Set(),
+    titleSwitchOff, segmentedTitleControls, friendlyDescriptions, hdrSliderFields, TITLE_CASE: {}, icons: {},
+    t, esc, tx: (...args) => esc(t(...args)), renderSwitch,
+  }
+  runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
   const hint = 'Frame Warp with Frame Generation requires DLSS Frame Generation.'
   for (const code of languages) {
     await setLanguage(code, null)

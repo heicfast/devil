@@ -4,13 +4,19 @@ import { createContext, Script } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 import { segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
+import { launcherScript, statements } from './launcher-source.mjs'
+import { fovSlider, friendlyDescriptions, hdrSliderFields, percentageKeys } from '../src/controls.ts'
 import { vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real handlers from main.ts without booting Tauri (same pattern as rollback.test.mjs).
 const src = ts.createSourceFile('main.ts', readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
 const names = [
+  // This fork's main.ts set: the four vodka-only helpers (isIntelGpu,
+  // neuralRenderingGpu, generatorSelect, presetOverrides) belong to the
+  // upstream page-split structure this fork has not taken.
   'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu',
   'detectHardware', 'compactGpuName', 'getFieldDimState', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
+  'formatSliderReadout',
 ]
 const variables = ['TITLE_CASE', 'hardwarePending']
 const parts = src.statements.filter(node =>
@@ -28,8 +34,8 @@ function launcher(hardware, saved) {
       ['frame_generation', { label: 'Frame generation' }], ['frame_generator', { key: 'frame_generator', label: 'Frame generator' }],
       ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
     ]),
-    segmentedTitleControls, titleSwitchOff, t: text => text, flashes: [],
-    vendor, hardware,
+    friendlyDescriptions, hdrSliderFields, segmentedTitleControls, titleSwitchOff, t: text => text, flashes: [],
+    vendor, hardware, hardwarePending: true,
     flushSettingWrites(message) {
       state.flashes.push(message)
       state.batch = { ...state.pendingSettingWrites }
@@ -174,6 +180,31 @@ test('switching HDR off confirms Off, the label of the switch position', () => {
   const app = launcher(nvidia, { hdr: 'on' })
   app.saveTitleSetting('hdr', titleSwitchOff.hdr)
   assert.deepEqual(app.flashes, ['HDR: Off'])
+})
+
+test('HDR controls remain gated and use the runtime choices in the split renderer', () => {
+  const app = launcher(nvidia, { hdr: 'default' })
+  Object.assign(app, {
+    config: { launch: {} }, fovSlider, percentageKeys,
+    t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])),
+  })
+  for (const [key, choices, expected] of [
+    ['hdr_peak_brightness', ['400', '1000', '4000'], '1000 nits'],
+    ['hdr_black_level', ['0', '5', '10'], '5'],
+    ['hdr_brightness', ['0', '50', '100'], '50'],
+    ['hdr_paper_white', ['80', '200', '400'], '200 nits'],
+  ]) {
+    app.definitions.set(key, { choices, defaultDetail: choices[1] })
+    for (const hdr of ['default', 'off', 'on']) {
+      app.values.hdr = hdr
+      assert.equal(app.getFieldDimState(key).disabled, hdr !== 'on', `${key}: ${hdr}`)
+    }
+    assert.equal(app.formatSliderReadout(key, choices[1]).text, expected)
+    const reset = app.formatSliderReadout(key, 'default')
+    assert.equal(reset.index, 0)
+    assert.equal(reset.text, `Auto (${expected})`)
+    assert.equal(app.formatSliderReadout(key, choices[0]).index, 1)
+  }
 })
 
 test('save feedback follows non-default option labels and retains ordinary Auto labels', () => {

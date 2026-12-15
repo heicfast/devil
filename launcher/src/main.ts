@@ -3,6 +3,7 @@ import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
+import { fovSetting, hdrSliderFields, percentageKeys, titleSwitchOff } from './controls'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -410,6 +411,11 @@ function dlssFgStackState(): {
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
+  }
+  if (hdrSliderFields.includes(key)) {
+    // The HDR picture sliders only mean something with HDR10 on; the F10
+    // and settings.ini paths still accept them (vodka #1287).
+    return { disabled: settingValue('hdr') !== 'on' }
   }
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
@@ -1014,6 +1020,23 @@ function formatSliderReadout(
 ): { text: string; isDefault: boolean; index: number; min: number; max: number; pct: number } {
   if (key === 'first_person_fov') {
     return fovSlider(definitions.get(key)?.choices ?? [], val, t('Default'))
+  }
+  if (hdrSliderFields.includes(key)) {
+    // Nits for the two brightness ceilings, plain steps for the levels.
+    const choices = definitions.get(key)?.choices ?? []
+    const unit = key === 'hdr_peak_brightness' || key === 'hdr_paper_white' ? ' nits' : ''
+    // Position zero restores the game's own value (the choice the runtime
+    // marks default, `defaultDetail`); the choices follow it, as the FOV
+    // slider does.
+    const isDefault = val === 'default'
+    const value = isDefault ? (definitions.get(key)?.defaultDetail ?? choices[1]) : val
+    const index = isDefault ? 0 : Math.max(0, choices.indexOf(val) + 1)
+    const label = `${value}${unit}`
+    return {
+      text: isDefault ? t(`Auto (${label})`) : t(label),
+      isDefault, index, min: 0, max: Math.max(0, choices.length),
+      pct: choices.length > 0 ? (100 * index) / choices.length : 0,
+    }
   }
   if (key === 'upscaler_sharpening') {
     const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
@@ -4573,9 +4596,12 @@ function wireEvents(): void {
         const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
         saveTitleSetting(key, steps[idx] ?? 'default', undefined, 180)
         syncSliderInPlace(key)
-      } else if (key === 'first_person_fov') {
-        saveTitleSetting(key, fovSetting(definitions.get(key)?.choices ?? [], idx), undefined, 180)
+      } else if (key === 'first_person_fov' || hdrSliderFields.includes(key)) {
+        saveTitleSetting(key, fovSetting(state.definitions.get(key)?.choices ?? [], idx), undefined, 180)
         syncSliderInPlace(key)
+      } else if (percentageKeys.has(key)) {
+        const choice = state.definitions.get(key)?.choices[idx]
+        if (choice) saveTitleSetting(key, choice, undefined, 180)        syncSliderInPlace(key)
       } else if (key === 'gamma') {
         saveTitleSetting(key, String(idx), undefined, 180)
         syncSliderInPlace(key)

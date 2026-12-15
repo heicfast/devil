@@ -472,6 +472,10 @@ export const graphicsTabFields: string[] = [
   'console',
   'display_mode',
   'hdr',
+  'hdr_peak_brightness',
+  'hdr_black_level',
+  'hdr_brightness',
+  'hdr_paper_white',
   'resolution',
   'ultrawide',
   'allowTearing',
@@ -488,6 +492,11 @@ export const graphicsTabFields: string[] = [
 ]
 
 /** DualSense options shown on the Controls page. */
+
+/** HDR picture sliders, used only while HDR10 is on. The first and last are in nits. */
+export const hdrSliderFields: string[] = ['hdr_peak_brightness', 'hdr_black_level', 'hdr_brightness', 'hdr_paper_white']
+
+/** Controller settings. */
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
 
 /** Post-processing & screen effect toggles shown under Graphics. */
@@ -554,11 +563,14 @@ export const friendlyDescriptions: Record<string, string> = {
   rain_fix: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.',
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
   hdr: 'Turn on HDR in Windows first. Restart the game to apply.',
+  hdr_peak_brightness: 'Set this to the peak brightness of your display.',
+  hdr_black_level: 'Lower gives deeper blacks. Raise it if shadows lose detail.',
+  hdr_brightness: 'Overall brightness of the picture in HDR.',
+  hdr_paper_white: 'Brightness of the HUD, menus and overlays in HDR.',
   resolution: 'Higher resolutions look sharper and use more video memory.',
   frame_rate: 'Limits FPS for steadier motion.',
   upscaler: 'Boosts FPS by rendering fewer pixels.',
-  upscaler_mode: 'Choose Quality for detail, Performance for speed or DLAA for native resolution.',
-  ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
+  upscaler_mode: 'Choose Quality for detail, Performance for speed or DLAA for native resolution.',  ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame\'s own render. Lower keeps less fine detail.',
   upscaler_sharpening: 'Adjusts edge sharpness after upscaling.',
@@ -778,14 +790,30 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
   ).join('×')
 }
 
-// Position zero restores the game camera. Every other position selects one
-// choice from the runtime's settings table, including the lowest angle.
-export function fovSlider(choices: string[], value: string, defaultLabel: string) {
+// Use the backend's discrete choices. Population steps are intentionally uneven.
+export const percentageKeys = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'panel_scale'])
+
+export function percentageSlider(choices: string[], value: string, fallback = '100%') {
+  const isDefault = value === 'default'
+  const index = Math.max(0, choices.indexOf(isDefault ? fallback : value))
+  const max = Math.max(0, choices.length - 1)
+  return { index, min: 0, max, isDefault, text: choices[index] ?? fallback, pct: max ? 100 * index / max : 0 }
+}
+
+// Position zero restores the game camera (or the game's own HDR value). Every
+// other position selects one choice from the runtime's settings table,
+// including the lowest.
+export function fovSlider(
+  choices: string[],
+  value: string,
+  defaultLabel: string,
+  format = (choice: string) => `${choice}°`,
+) {
   const index = choices.indexOf(value) + 1
   const max = choices.length
   return {
     index, min: 0, max, isDefault: index === 0,
-    text: index ? `${choices[index - 1]}°` : defaultLabel,
+    text: index ? format(choices[index - 1]) : defaultLabel,
     pct: max ? 100 * index / max : 0,
   }
 }

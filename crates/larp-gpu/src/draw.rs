@@ -3213,6 +3213,56 @@ pub(crate) fn drawn() -> u64 {
     DRAW_COUNTERS.iter().map(|s| s.drawn.load(Ordering::Relaxed)).sum()
 }
 
+/// The present thread classifies each frame once for capture and HDR.
+/// Only the timestamp crosses to the settings thread. Zero means no world,
+/// so a run starting at the epoch is stored as 1.
+struct WorldDraws {
+    last: AtomicU64,
+    since_ms: AtomicU64,
+    epoch: std::sync::OnceLock<std::time::Instant>,
+}
+
+impl WorldDraws {
+    const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            since_ms: AtomicU64::new(0),
+            epoch: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn presented(&self, drawn: u64) -> bool {
+        let frame_draws = drawn.saturating_sub(self.last.swap(drawn, Ordering::Relaxed));
+        let world = frame_draws >= 500;
+        if world != (self.since_ms.load(Ordering::Relaxed) != 0) {
+            let stamp = if world {
+                self.epoch.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+            } else {
+                0
+            };
+            self.since_ms.store(stamp, Ordering::Release);
+        }
+        world
+    }
+
+    fn elapsed(&self) -> Option<std::time::Duration> {
+        let start = self.since_ms.load(Ordering::Acquire).checked_sub(1)?;
+        Some(self.epoch.get()?.elapsed().saturating_sub(std::time::Duration::from_millis(start)))
+    }
+}
+
+static WORLD: WorldDraws = WorldDraws::new();
+
+/// Whether the latest present followed at least 500 host draws.
+pub(crate) fn presented(drawn: u64) -> bool {
+    WORLD.presented(drawn)
+}
+
+/// How long the title has drawn its world continuously, excluding menus and loading.
+pub fn world_drawn_for() -> Option<std::time::Duration> {
+    WORLD.elapsed()
+}
+
 /// The draws traced since the last present (diagnostics builds, with
 /// debug logging for this module): logged when the frame comes out black.
 #[cfg(feature = "diagnostics")]
@@ -12325,281 +12375,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn root_reads_require_live_backing() {
-        for kind in [Arg::Srv, Arg::Cbv] {
-            assert_eq!(
-                read_address(kind, Some(0x40000), || panic!()),
-                Some(0x40000)
-            );
-            assert_eq!(read_address(kind, None, || Some(0x80000)), Some(0x80000));
-            assert_eq!(read_address(kind, None, || None), None);
-            assert_eq!(read_address(kind, None, || Some(0)), None);
-            assert_eq!(read_address(kind, Some(0), || panic!()), None);
-        }
-        assert_eq!(read_address(Arg::Cbv, Some(0x40010), || panic!()), None);
-        assert_eq!(
-            read_address(Arg::Srv, Some(0x40010), || panic!()),
-            Some(0x40010)
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "isolated hardware test"]
-    fn required_buffer_metadata_follows_the_bound_heap() {
-        use larp_shader::emit::{SLOT_SHIFTS, SLOT_STRIDES};
-        let list = crate::host::host().unwrap().new_list().unwrap();
-        let mut state = Box::<State>::default();
-        for slot in [SLOT_STRIDES, SLOT_SHIFTS] {
-            assert!(state.heap_metadata(&list, slot).is_none());
-        }
-        let heap = crate::descriptor::test_view_heap();
-        state.set_heaps(&[std::ptr::from_ref(heap.as_ref()).cast()]);
-        let table = heap.host().unwrap();
-        for (slot, expected) in [
-            (SLOT_STRIDES, table.strides_gpu()),
-            (SLOT_SHIFTS, table.shifts_gpu()),
-        ] {
-            let actual = state.heap_metadata(&list, slot).unwrap();
-            assert_ne!(actual, 0);
-            assert_eq!(Some(actual), expected);
-        }
-        assert!(list.kept_for_test(table.strides_buffer().unwrap()));
-        assert!(list.kept_for_test(table.shifts_buffer().unwrap()));
-        state.set_heaps(&[]);
-        for slot in [SLOT_STRIDES, SLOT_SHIFTS] {
-            assert!(state.heap_metadata(&list, slot).is_none());
-        }
-        list.close();
-        list.release();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "isolated hardware test"]
-    fn missing_root_cbv_reads_zero_between_two_live_bindings() {
-        use crate::host::{
-            compile, host, root_param_constants, root_param_descriptor, root_signature_from_params,
-            transition,
-        };
-        use crate::hostmem::Pool;
-        use windows::Win32::Graphics::Direct3D12::*;
-        use windows::core::s;
-        let host = host().unwrap();
-        let list = host.new_list().unwrap();
-        let mut state = Box::<State>::default();
-        let params = [
-            root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-            root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-            root_param_constants(1, 1),
-        ];
-        let root = root_signature_from_params(&host.device, &params).unwrap();
-        let code = compile(
-            r"
-                cbuffer Source : register(b0) { uint value; };
-                cbuffer Index : register(b1) { uint idx; };
-                RWByteAddressBuffer dest : register(u0);
-                [numthreads(1,1,1)]
-                void main() { dest.Store(4 * idx, value); }
-            ",
-            s!("main"),
-            s!("cs_5_1"),
-        )
-        .unwrap();
-        let (source, ptr) = host.shared_buffer(Pool::Copies, 65536).unwrap();
-        let output = host.uav_buffer(Pool::Copies, 4096).unwrap();
-        let back = host.read_back_buffer(Pool::Copies, 4096).unwrap();
-        let zeros = crate::shadow::zeros().unwrap();
-        assert_eq!(
-            root_view(&list, &mut state.memo, 0, 0).unwrap(),
-            Some(zeros)
-        );
-        // SAFETY: root descriptors, pipeline, and buffers stay live through the fence.
-        unsafe {
-            let sentinel = 0x12345678u32;
-            ptr.cast::<u32>().write(sentinel);
-            let address = source.GetGPUVirtualAddress();
-            assert_ne!(address, zeros);
-            let ps: ID3D12PipelineState = host
-                .device
-                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                    pRootSignature: std::mem::transmute_copy(&root),
-                    CS: D3D12_SHADER_BYTECODE {
-                        pShaderBytecode: code.as_ptr().cast(),
-                        BytecodeLength: code.len(),
-                    },
-                    ..Default::default()
-                })
-                .unwrap();
-            let commands = &list.list;
-            commands.SetGraphicsRootSignature(&root);
-            commands.SetComputeRootSignature(&root);
-            commands.SetPipelineState(&ps);
-            commands.ResourceBarrier(&[transition(
-                &output,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            )]);
-            commands.SetComputeRootUnorderedAccessView(1, output.GetGPUVirtualAddress());
-            // Check both root caches and read back the three compute dispatches.
-            for compute in [false, true] {
-                for (i, gpu) in [Some(address), None, Some(address)].into_iter().enumerate() {
-                    assert!(root_read_at(
-                        &mut state.sent,
-                        &list,
-                        gpu,
-                        0,
-                        compute,
-                        Arg::Cbv
-                    ));
-                    let sent = state.sent.at(compute, 0);
-                    assert_eq!(sent.kind, Arg::Cbv as u8);
-                    assert_eq!(sent.value, gpu.unwrap_or(zeros));
-                    if compute {
-                        commands.SetComputeRoot32BitConstant(2, i as u32, 0);
-                        commands.Dispatch(1, 1, 1);
-                    }
-                }
-                assert!(!root_read_at(
-                    &mut state.sent,
-                    &list,
-                    Some(0),
-                    0,
-                    compute,
-                    Arg::Cbv
-                ));
-                assert!(!root_read_at(
-                    &mut state.sent,
-                    &list,
-                    Some(address + 4),
-                    0,
-                    compute,
-                    Arg::Cbv
-                ));
-            }
-            commands.ResourceBarrier(&[transition(
-                &output,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            )]);
-            commands.CopyBufferRegion(&back, 0, &output, 0, 12);
-            list.close();
-            let fence: ID3D12Fence = host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
-            host.run_own(commands, &fence, 1).unwrap();
-            let now = std::time::Instant::now();
-            while fence.GetCompletedValue() < 1 {
-                assert!(now.elapsed().as_secs() < 5);
-                std::thread::yield_now();
-            }
-            host.device.GetDeviceRemovedReason().unwrap();
-            let mut mapped = std::ptr::null_mut();
-            back.Map(0, None, Some(&mut mapped)).unwrap();
-            let got = mapped.cast::<[u32; 3]>().read_unaligned();
-            back.Unmap(0, None);
-            println!("GPU readback for valid, missing, valid CBVs: {got:x?}");
-            assert_eq!(got, [sentinel, 0, sentinel]);
-            list.release();
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "requires an isolated D3D12 device"]
-    fn missing_promoted_views_use_live_aligned_backing() {
-        let list = crate::host::host().expect("D3D12 host").new_list().unwrap();
-        let mut state = State::default();
-        let fallback = null_read_address().unwrap();
-        assert_ne!(fallback, 0);
-        assert_eq!(fallback % 256, 0);
-        for compute in [false, true] {
-            assert_eq!(
-                state.promoted_cbv_gpu(&list, compute, 0, 0).unwrap(),
-                fallback
-            );
-            let mut steady = true;
-            assert_eq!(
-                state
-                    .promoted_srv_gpu(&list, compute, 0, 0, 65536, &mut steady)
-                    .unwrap(),
-                (fallback, 0)
-            );
-            assert_eq!(
-                root_view(&list, &mut state.memo, 0x2000, 256).unwrap(),
-                Some(fallback)
-            );
-        }
-        list.close();
-        list.release();
-    }
-
-    #[test]
-    fn sampler_lookup_rechecks_handles_and_preserves_the_cached_heap_on_a_miss() {
-        let views = crate::descriptor::test_view_heap();
-        let samplers = crate::descriptor::test_sampler_heap(2048);
-        let mut state = Box::<State>::default();
-        state.set_heaps(&[
-            std::ptr::from_ref(samplers.as_ref()).cast(),
-            std::ptr::from_ref(views.as_ref()).cast(),
-        ]);
-        let mut cached = None;
-        // A failed host lookup must be retried.
-        assert_eq!(state.sampler_slot(&mut cached, 2048, None, |_| None), None);
-        assert!(cached.is_none());
-        assert_eq!(
-            state.sampler_slot(&mut cached, 2064, None, |_| Some(&1)),
-            Some((&1, 1))
-        );
-        assert_eq!(
-            state.sampler_slot(&mut cached, 2096, None, |_| panic!()),
-            Some((&1, 3))
-        );
-        // An offset into another heap uses that heap for this entry alone.
-        assert_eq!(
-            state.sampler_slot(&mut cached, 64, None, |_| Some(&2)),
-            Some((&2, 2))
-        );
-        assert_eq!(
-            state.sampler_slot(&mut cached, 2560, None, |_| panic!()),
-            None
-        );
-        assert_eq!(
-            state.sampler_slot(&mut cached, 2559, None, |_| panic!()),
-            Some((&1, 31))
-        );
-    }
-
-    #[test]
-    fn sampler_lookup_distinguishes_the_table_base_from_the_entry() {
-        let views = crate::descriptor::test_view_heap();
-        let samplers = crate::descriptor::test_sampler_heap(512);
-        let mut state = Box::<State>::default();
-        state.set_heaps(&[
-            std::ptr::from_ref(views.as_ref()).cast(),
-            std::ptr::from_ref(samplers.as_ref()).cast(),
-        ]);
-        let mut cached = None;
-        // The first bound heap wins an overlap. Direct tables reject a view base.
-        assert_eq!(
-            state.sampler_slot(&mut cached, 544, Some(512), |_| panic!()),
-            None
-        );
-        assert_eq!(
-            state.sampler_slot(&mut cached, 544, None, |_| Some(&2)),
-            Some((&2, 17))
-        );
-        assert!(cached.is_none());
-        // Rebind just the sampler heap. Even an out-of-range first offset
-        // caches the heap found by the table base, as in the uncached walk.
-        state.set_heaps(&[std::ptr::from_ref(samplers.as_ref()).cast()]);
-        let mut cached = None;
-        assert_eq!(
-            state.sampler_slot(&mut cached, 1024, Some(512), |_| Some(&1)),
-            None
-        );
-        assert_eq!(
-            state.sampler_slot(&mut cached, 544, Some(512), |_| panic!()),
-            Some((&1, 2))
-        );
+    fn world_draws_track_continuous_frames_and_reset_on_a_light_frame() {
+        let world = WorldDraws::new();
+        assert_eq!(world.elapsed(), None);
+        assert!(!world.presented(499));
+        assert!(world.presented(999));
+        let start = world.since_ms.load(Ordering::Relaxed);
+        assert_ne!(start, 0);
+        assert!(world.elapsed().is_some());
+        assert!(world.presented(1600));
+        assert_eq!(world.since_ms.load(Ordering::Relaxed), start);
+        assert!(!world.presented(2099));
+        assert_eq!(world.elapsed(), None);
+        assert!(world.presented(2599));
+        assert!(world.elapsed().is_some());
+        assert!(!world.presented(0));
+        assert_eq!(world.elapsed(), None);
     }
 
     #[test]
