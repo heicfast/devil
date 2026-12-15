@@ -703,7 +703,15 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "يقلل التشويش في الانعكاسات والإضاءة على بطاقات RTX.",
   "Reduces the delay between input and what you see.": "يقلّل التأخير بين إدخال الأمر وظهور نتيجته على الشاشة.",
   "Reflection quality": "جودة الانعكاسات",
+<<<<<<< HEAD
   "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (تجريبي)",
+=======
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
+  "Frame Warp reach": "نطاق دوران Frame Warp",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "ميزة تجريبية تضبط زاوية الكاميرا قبل العرض مباشرةً من دون تحريك واجهة اللعب. تتطلب بطاقة NVIDIA RTX وملف nvngx_latewarp.dll وتفعيل رفع الدقة. تعمل من دون توليد الإطارات أو مع توليد الإطارات بتقنية DLSS. لا تدعم توليد الإطارات بتقنيتَي FSR وXeSS. معطّلة افتراضيًا.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "لاستخدام Frame Warp مع توليد الإطارات، اختر توليد الإطارات بتقنية DLSS.",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "يحدّد أقصى زاوية يمكن أن يدير بها Frame Warp كل إطار. تتوافق القيمة الافتراضية 1.9° مع نواة التجميع أحادية التمريرة في NGX. قد تظهر عيوب بصرية عند حواف الشاشة مع القيم الأعلى.",
+>>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "تحديث",
   "Reload": "إعادة التحميل",
   "Reload / Cancel / Melee": "إعادة تلقيم / إلغاء / قتال قريب",

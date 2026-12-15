@@ -709,7 +709,15 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Reduce el ruido en los reflejos y la iluminación en tarjetas RTX.",
   "Reduces the delay between input and what you see.": "Reduce el tiempo entre tus acciones y la respuesta en pantalla.",
   "Reflection quality": "Calidad de los reflejos",
+<<<<<<< HEAD
   "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (experimental)",
+=======
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
+  "Frame Warp reach": "Alcance de Frame Warp",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Experimental. Ajusta la cámara justo antes de mostrar la imagen sin mover el HUD. Requiere una GPU NVIDIA RTX, nvngx_latewarp.dll y un reescalador activo. Funciona sin generación de fotogramas o con la de DLSS. No admite la generación de fotogramas de FSR ni de XeSS. Desactivado por defecto.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Para usar Frame Warp con la generación de fotogramas, selecciona la de DLSS.",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Limita el ángulo de giro de cada fotograma. El valor predeterminado de 1,9° corresponde al núcleo de muestreo de una sola pasada de NGX. Los valores superiores pueden causar artefactos en los bordes de la pantalla.",
+>>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Reload": "Recargar",
   "Reload / Cancel / Melee": "Recargar / Cancelar / Cuerpo a cuerpo",
   "Reload INI": "Recargar INI",

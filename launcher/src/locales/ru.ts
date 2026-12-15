@@ -864,7 +864,15 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "Уменьшает шум в отражениях и освещении на видеокартах RTX.",
   "Reduces the delay between input and what you see.": "Сокращает задержку между нажатием и действием на экране.",
   "Reflection quality": "Качество отражений",
+<<<<<<< HEAD
   "Reflex 2 Frame Warp (Experimental)": "Reflex 2 Frame Warp (экспериментально)",
+=======
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
+  "Frame Warp reach": "Угол поворота Frame Warp",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Экспериментальная функция. Корректирует ракурс камеры перед выводом кадра на экран, не смещая интерфейс. Требуются видеокарта NVIDIA RTX, файл nvngx_latewarp.dll и включённое масштабирование. Работает без генерации кадров или с генерацией кадров DLSS. Генерация кадров FSR и XeSS не поддерживается. По умолчанию выключена.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Чтобы использовать Frame Warp вместе с генерацией кадров, выберите генерацию кадров DLSS.",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Ограничивает угол поворота каждого кадра. Значение по умолчанию (1,9°) соответствует однопроходному ядру выборки NGX. При более высоких значениях по краям экрана могут появиться артефакты.",
+>>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "Обновить",
   "Release is missing SHA256SUMS.txt — cannot verify update integrity": "В релизе отсутствует SHA256SUMS.txt. Не удалось проверить целостность обновления",
   "Release is missing vodka-win64.zip": "В релизе отсутствует vodka-win64.zip",

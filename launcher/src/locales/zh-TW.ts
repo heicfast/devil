@@ -856,7 +856,15 @@ export default {
   "Reduces noise in reflections and lighting on RTX cards.": "減少 RTX 顯示卡上的反射和光照雜訊。",
   "Reduces the delay between input and what you see.": "縮短從操作到畫面反應的時間。",
   "Reflection quality": "反射品質",
+<<<<<<< HEAD
   "Reflex 2 Frame Warp (Experimental)": "Reflex 2 影格變形（實驗性）",
+=======
+  "Reflex 2 Frame Warp": "Reflex 2 影格變形",
+  "Frame Warp reach": "影格變形最大旋轉角度",
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "實驗性功能。在畫面顯示前的最後一刻調整攝影機視角，保持 HUD 位置不變。需要 NVIDIA RTX 顯示卡和 nvngx_latewarp.dll，並須啟用升頻功能。可關閉影格生成，或搭配 DLSS 影格生成使用。不支援 FSR 或 XeSS 影格生成。預設關閉。",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "若要同時使用影格變形和影格生成，請選擇 DLSS 影格生成。",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "限制每個影格的旋轉角度。預設值 1.9° 符合 NGX 單次取樣核心的範圍。較高的值可能導致螢幕邊緣出現瑕疵。",
+>>>>>>> 58888e2 (feat(gpu,launcher): upgrade Reflex 2 Frame Warp predictor, DLSS-G pairing, F10 toggle, and reach control)
   "Refresh": "重新整理",
   "Reload": "重新載入",
   "Reload / Cancel / Melee": "裝填 / 取消 / 近戰",
