@@ -78,3 +78,25 @@ files were introduced, so THIRD_PARTY_LICENSES/ is unchanged this session.
 Skipped with evidence: vodka#856 (baseline's archive-retry is stricter),
 vodka#1110 (baseline supersedes all three commits), vodka#1059 (Proton-
 conditioned), vodka#2600/2608/2613 (v0.7.4/v0.7.5 infrastructure deps).
+
+## Session 7 — 2026-12-15: v0.7.4/v0.7.5 core absorption (absorb-v075)
+
+| Fork commit | Source | Notes |
+|---|---|---|
+| 4a4e398 | (session-6 fix) | VOP3 encoding corrected; larp-shader 263/263 |
+| 7b86480 | vodka a99e7d9 (dlss part) | unavailable() reduced to single-DLSS MISSING table |
+| bd7f66c | vodka 24c529a | zero-rebuild core, launcher-ux/linux dropped |
+| b021b7f | vodka 4d323f0 | mixer timer + descriptor spin |
+| cf48178 | vodka 7e11294 | scoped card-copy barriers |
+| 2cd58c0 | vodka e8e1a6c | Rain Fix; VKD3D_CONFIG excluded |
+| bb06bf3 | vodka 2ee84de | rain VAD region cache |
+| 48ad5e2 | vodka 2525270 | heapfeed/subrender guard |
+| b414fb5 | vodka 17b0a51 | padded SRV/CBV copy barriers |
+| 941036b | (settlement) | Wait::Copy* renames; Mirrored::Held (larp-amd#209) excluded |
+| 5ff48e4 | vodka 8ee72db | mnk #1380 |
+| 9b96fed | vodka 58888e2 | Frame Warp predictor; FSR dispatch dropped |
+| 99d0ae0 | vodka 30e05ef | hardening; xefg (XeSS FG) refs excluded, dead fns removed |
+
+All upstream sources GPL-3.0 (same family). Excluded: AMD hunks
+(Mirrored::Held, AMD-adapter test, FSR dispatch), Intel-Arc/XeSS
+(crate::xefg, VKD3D_CONFIG), launcher-ux/linux line (43 commits).
