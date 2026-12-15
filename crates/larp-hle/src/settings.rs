@@ -1760,14 +1760,9 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
-            .position(|s| s.target == Target::PerfAlerts)
-            .unwrap();
         press(TOGGLE);
-        for _ in 0..row {
-            press(DOWN);
-        }
+        press(NEXT_PAGE);
+        press(UP); // Wrap to the performance alerts row at the bottom of HDR & FX.
         // F10 offers default, auto, always, off; each applies at once.
         for (label, mode) in [("off", Mode::Off), ("default", Mode::Auto), ("auto", Mode::Auto), ("always", Mode::Always)] {
             press(CONFIRM);
@@ -1821,14 +1816,10 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
-            .position(|s| s.target == Target::PanelScale)
-            .unwrap();
         press(TOGGLE);
-        for _ in 0..row {
-            press(DOWN);
-        }
+        press(NEXT_PAGE);
+        press(UP);
+        press(UP); // Performance overlay size sits just above alerts on HDR & FX.
         if case == "50" {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
