@@ -532,3 +532,26 @@ the Reflex 2 warp runtime validated on hardware.
 - Skipped/blocked: #2931 (upstream keymap subsystem absent), #2945
   (launcher-line renames), #2924 (stacked on unmerged #2727), #2089/
   #3011/#2999 (EXCLUDED: RDNA3 sizing / Linux flake / Wine).
+
+## Session F4 (2026-12-15, newest-issues-priority lane)
+
+`366158a`: vodka #2807 (whole-PR port — the `LARP_NEAR_THIN_OVER_BUDGET`
+switch, its test, the manifest entries, and pressure_tick's
+`Figures::over_budget` log field) + the #3047 diagnostic
+(`signed_copies` names the failing NGX search-path folder in the local
+log; the fail-closed design is unchanged; the search-path test extended
+with the failing-copy propagation case).
+
+`19d86b1`: vodka #2453 (whole-PR port — `return_single` walks singles
+and bundle_slots; both failure paths; its test) and vodka #1590
+(adapted: our launcher is a monolithic process.rs, so the inherited
+LARP_RT is read at the single env-setup site both launch kinds share
+instead of threaded through upstream's build parameters; the
+launcher's first env-mutating test serializes on ENV_LOCK with a
+remove-on-drop guard).
+
+Issue verdicts from the newest cluster (632 since 12-14):
+#3038 fixed-in-tree; #3047 instrumented (root cause is an unsigned
+runtime copy on the NGX search path on the reporter's disk — now
+nameable from the next log); #3027/#2766 addressed by #2807's opt-in
+cap; #3030/#2984/#3003 excluded (AMD / Linux).
