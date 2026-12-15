@@ -283,3 +283,14 @@ Validation: Windows-target check --tests and clippy on larp-gpu/larp-hle
 files); workspace check to the apps/larp dxc step (the known
 sandbox-only gap). The larp-gpu tests (catalog, mip-bias, created) run on
 Windows CI.
+
+## Session 10 addendum — the CI-caught fix and the local dxc gap closed
+
+`3eddd11` (rebased to `211a87f`): `sysreport::system`'s cache dir wrapped
+in `Some` — the Windows release build caught an E0308 the sandbox could
+not: apps/larp's build script stops at its missing dxc before the crate's
+own type errors are seen. The gap is now closed for this environment:
+microsoft/DirectXShaderCompiler's Linux `dxc` (v1.10.2611) named in `DXC`
+compiles the replacement shaders on a Linux host, and the app crate
+type-checks clean on the Windows target with it (1 m 30 s). Tools at
+`/home/z/my-project/tools/bin/dxc`.
