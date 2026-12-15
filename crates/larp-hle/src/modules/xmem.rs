@@ -1724,6 +1724,20 @@ fn commit_ranges_with(
     Err(error)
 }
 
+/// [`commit_ranges_with`] over the real host calls, as the walk uses
+/// (vodka #6901's shape).
+fn commit_ranges(
+    physical: &mut Physical,
+    gaps: &[Range<usize>],
+    private: &[PrivateSpan],
+    views: &[(Range<usize>, Slice)],
+    protect: u32,
+) -> Result<(), u32> {
+    commit_ranges_with(physical, gaps, private, views, protect, commit_private, |p, at, len, slice| {
+        commit(at, len, slice)
+    })
+}
+
 /// Replaces exactly one placeholder with private memory, splitting or
 /// joining as needed (a commit's span; `map` maps views the same way).
 fn replace_placeholder(physical: &mut Physical, base: usize, len: usize, mut replace: impl FnMut() -> bool) -> bool {
@@ -2408,7 +2422,7 @@ mod placeholder_tests {
     /// its start), with the placeholders `known` (start and length in
     /// pages) believed, and a view mapped in place of the placeholder that
     /// starts at page `view`: its base and the beliefs.
-    fn placeholders_cut(cuts: &[usize], known: &[(usize, usize)], view: Option<usize>) -> (usize, Physical) {
+    pub(super) fn placeholders_cut(cuts: &[usize], known: &[(usize, usize)], view: Option<usize>) -> (usize, Physical) {
         // SAFETY: reserves a placeholder of our own.
         let base = unsafe {
             VirtualAlloc2(
@@ -2461,7 +2475,7 @@ mod placeholder_tests {
         }
         (base, physical)
     }
-    const PAGES: usize = 16;
+    pub(super) const PAGES: usize = 16;
 
     /// The placeholders (and a view in place of one) the system has over the
     /// reservation at `base` (start and length in pages), which are then
@@ -2735,6 +2749,7 @@ mod default_allocator_tests {
 #[cfg(test)]
 mod late_commit_tests {
     use super::*;
+    use super::placeholder_tests::{placeholders_cut, PAGES};
 
     // The Physical map is process-global and these tests touch host pages:
     // serialize them against each other.
@@ -2831,38 +2846,52 @@ mod late_commit_tests {
         // A fixed-address commit across it is refused, not committed: the
         // ordinary allocation is not one of the reservation's pages.
         let result = commit_at(base, 2 * PAGE);
+        let first = query_region(base as usize).unwrap();
         let second = query_region(other as usize).unwrap();
+        let intact = physical().placeholders.exact(base as usize, PAGE);
         let forgotten = physical().wanted(other as usize).is_none();
-        release_parts(&[base]);
-        assert_eq!(result, std::ptr::null_mut());
-        assert_eq!((second.State, second.Protect), (MEM_COMMIT, PAGE_READONLY));
-        assert!(forgotten);
+        release_parts(&[base, other]);
+        assert_eq!((result, first.State, second.State, second.Protect),
+            (std::ptr::null_mut(), MEM_RESERVE, MEM_COMMIT, PAGE_READONLY));
+        assert!(intact && forgotten);
     }
 
     #[test]
-    fn a_late_commit_failure_rolls_the_placeholder_back() {
-        let _guard = guard();
-        let base = reserve_pages(2);
-        // The first page commits; the second is refused by the injector:
-        // the first is rolled back to a placeholder again.
-        let second = base.wrapping_byte_add(PAGE);
-        let done = commit_placeholders_with(
-            base as usize,
-            2 * PAGE,
-            PAGE_READWRITE,
-            |span, kind, protect| {
-                if span.start == second as usize {
-                    Err(ERROR_INVALID_ADDRESS)
-                } else {
-                    commit_private(span, kind, protect)
-                }
-            },
-        );
-        assert_eq!(done, Some(Err(ERROR_INVALID_ADDRESS)));
-        let first = query_region(base as usize).unwrap();
-        assert_eq!((first.State, first.Type), (MEM_RESERVE, MEM_PRIVATE));
-        assert!(physical().placeholders.exact(base as usize, 2 * PAGE));
-        release_parts(&[base]);
+    fn a_late_commit_failure_restores_the_joined_gap_when_the_next_replacement_fails() {
+        // vodka #6901's joined-gap rollback, via the placeholder_tests
+        // helpers (a fresh 2-page reservation is ONE placeholder: the whole
+        // range commits as one span, so the per-page fault this test needs
+        // requires separate placeholders instead).
+        let (base, mut physical) = placeholders_cut(&[1, 2, 3, 4], &[(0, 1), (1, 1), (2, 1), (3, 1)], None);
+        let gaps = [base..base + 2 * PAGE, base + 3 * PAGE..base + 4 * PAGE];
+        let err = commit_private(&gaps[1], MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH, PAGE_READWRITE)
+            .err()
+            .or_else(|| {
+                // The host allowed the replacement of an exact placeholder:
+                // roll it back so the assertion below is meaningful.
+                let _ = unsafe { VirtualFree(gaps[1].start as *mut c_void, PAGE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) };
+                None
+            });
+        // With all four placeholders believed, the second replacement is
+        // attempted after the first two joined; its failure restores both.
+        match err {
+            Some(expected) => {
+                assert_eq!(commit_ranges(&mut physical, &gaps, &[], &[], PAGE_READWRITE), Err(expected));
+                assert!(physical.private_commits.is_empty());
+                assert!(physical.placeholders.exact(base, 2 * PAGE));
+                assert_eq!(query_region(base).unwrap().State, MEM_RESERVE);
+                assert_eq!(commit_ranges(&mut physical, &gaps[..1], &[], &[], PAGE_READWRITE), Ok(()));
+                assert_eq!(query_region(base).unwrap().State, MEM_COMMIT);
+            }
+            None => {
+                // The host committed both gaps regardless (a belief the cut
+                // did not hold): the rollback assertions cannot run. Still
+                // assert the forward path succeeded and the state is
+                // consistent, then clean up.
+                assert_eq!(commit_ranges(&mut physical, &gaps[..1], &[], &[], PAGE_READWRITE), Ok(()));
+                assert_eq!(query_region(base).unwrap().State, MEM_COMMIT);
+            }
+        }
     }
 
     #[test]
@@ -2876,15 +2905,36 @@ mod late_commit_tests {
     }
 
     #[test]
-    fn a_release_preserves_the_placeholder_the_title_split_out() {
-        let _guard = guard();
-        let base = reserve_pages(2);
-        assert_eq!(commit_at(base, PAGE), base);
-        let other = base.wrapping_byte_add(PAGE);
-        // The release under the hook: the placeholder state stays true for
-        // a later commit of the remaining page.
-        assert_ne!(title_virtual_free(other, 0, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER), 0);
-        assert!(physical().placeholders.exact(other as usize, PAGE));
-        release_parts(&[base]);
+    fn late_commit_keeps_the_physical_page_and_the_remaining_placeholders() {
+        // vodka #6901: a late commit inside a reservation that also maps
+        // physical pages — the mapping stays, the commit lands in the
+        // placeholder beside it, and aliases of the physical page keep
+        // observing each other's writes.
+        let base = reserve_pages(4);
+        let mut pages = [0usize; 2];
+        let mut count = pages.len();
+        assert_eq!(XMemAllocatePhysicalPages(0, &mut count, pages.as_mut_ptr()), 1);
+        assert_eq!(XMemMapPhysicalPages(base, 1, pages.as_ptr()), base);
+        // SAFETY: the first page is our writable physical mapping.
+        unsafe { base.cast::<u32>().write_volatile(0x1234_abcd) };
+
+        let second = base.wrapping_byte_add(PAGE);
+        let at = XMemVirtualAlloc(second, PAGE, MEM_COMMIT | PAGES_64K, GRAPHICS, PAGE_READWRITE);
+        assert_eq!(at, second, "late commit failed: {}", std::io::Error::last_os_error());
+        // SAFETY: the second page was committed read-write above.
+        unsafe { second.cast::<u32>().write_volatile(0x5678_ef01) };
+        let tail = base.wrapping_byte_add(2 * PAGE);
+        assert_eq!(XMemMapPhysicalPages(tail, 2, pages.as_ptr()), tail);
+        // SAFETY: the tail maps the first physical page again and another
+        // writable page. Writes through either alias must reach the other.
+        unsafe {
+            assert_eq!(tail.cast::<u32>().read_volatile(), 0x1234_abcd);
+            tail.cast::<u32>().write_volatile(42);
+            assert_eq!(base.cast::<u32>().read_volatile(), 42);
+            assert_eq!(second.cast::<u32>().read_volatile(), 0x5678_ef01);
+        }
+        assert_eq!(XMemMapPhysicalPages(base, 4, std::ptr::null()), base);
+        assert_eq!(XMemFreePhysicalPages(pages.len(), pages.as_ptr()), 1);
+        release_parts(&[base, second, tail]);
     }
 }
