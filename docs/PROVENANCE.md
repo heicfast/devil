@@ -55,3 +55,26 @@ If any BSD-3 material (xenia) is ever adapted, its file header must retain:
       matrix, `pipeline/catalog.rs` mmap, diagnostics batch
       (`hitch.rs`, `frametimes.rs`, `sysreport.rs`, `vramtrace.rs`,
       cardmem keys, xmem warn log)
+
+## Session 6 — 2026-12-15: upstream PR merges (skuza-oss/vodka, GPL-3.0)
+
+Fork commits -> upstream source. All upstream code is GPL-3.0 from
+skuza-oss/vodka, the same license family as this fork; no new third-party
+files were introduced, so THIRD_PARTY_LICENSES/ is unchanged this session.
+
+| Fork commit | Source | Mode |
+|---|---|---|
+| 6c8f55f | vodka#1020 (c4e5b96, Blurzz) | cherry-pick -x, tests conflict both-sides |
+| e8af013 | vodka#1324 (c3cd9e6, borxR) | tests-only split; fix already in v0.7.3 base |
+| 16f97dd | vodka#1065 (e241eac Arkenoz + eeddf29) | re-implemented onto depth-based analysis |
+| e6f2000 | vodka#895 (c3a5ff5) | split: wording + locales; fork horn impl kept |
+| 46dd8b6 | vodka#1248 (d653f80, startRED; larp#2335) | cherry-pick -x |
+| 44115e5, 8dee0f6 | vodka#1321 (b218d22, borxR) | cherry-pick + Attempt adaptation + test-boundary fixup |
+| 6dbc85b, 53a1ce0 | vodka#1124 (dab57af, 9981dba) | cherry-pick ×2; on_wine() early-out dropped |
+| abc7fc7 | vodka#1291 (85b2e01, marquezinii; larp#5664) | cherry-pick -x; tests imports merged |
+| (session log) | vodka#368 (7ccd530, rinsrevenge) | cherry-pick -x, clean |
+| (session log) | vodka#427 (8793196, Kal0s-design) | cherry-pick -x, clean |
+
+Skipped with evidence: vodka#856 (baseline's archive-retry is stricter),
+vodka#1110 (baseline supersedes all three commits), vodka#1059 (Proton-
+conditioned), vodka#2600/2608/2613 (v0.7.4/v0.7.5 infrastructure deps).
