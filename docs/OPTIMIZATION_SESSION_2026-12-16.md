@@ -116,6 +116,16 @@ PRESERVE form (the translation their commit message itself diagnoses).
 The third item (the injector span keying) their test rework replaces
 with upstream's joined-gap shape.
 
+## Final CI verdict
+
+**Windows build on `729849af`: SUCCESS** (19:12 run, all jobs) — the
+first run to survive the push race carried every commit of this
+session: all eight grafts, the MVFG pace repair, both xmem completions
+and the docs. Ancestry verified (`1d8c4db` under `729849af`, the eight
+grafts counted in its log). Local gates alongside: workspace
+Windows-target check clean, clippy `-D warnings` zero on every touched
+crate, host suites 33/104/74/18, launcher 87/87.
+
 ## Next-session candidates (this lane)
 
 - `LARP_JOIN_WAKE=report` needs a hardware run on the retail build to
