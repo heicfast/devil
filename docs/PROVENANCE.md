@@ -509,3 +509,26 @@ boxed), #3001 (25 FPS on 30 Hz). Deferred: #2991 — its float_bounds and
 fdiv-denominator changes alter translated shader output (the
 highest-risk class to port without visual validation); #2978 — needs
 the Reflex 2 warp runtime validated on hardware.
+
+## Session 10 — 2026-12-15: warp-every-picture, guards, warm-start
+
+- `e06c145` — vodka #2997 (warm-start workers; AMD sizing stripped,
+  fork keeps defaults for unasked NVIDIA hosts) + #3020 (staging's
+  current-arena grace doubled on the fork's tunable idle; heapfeed
+  idle-arena release).
+- `0b7137c` — vodka #2991 (fdiv range-analysis clamp in the DXIL
+  optimizer) + #3017 (README Defender section).
+- `423cbd7` — vodka #2978 (LARP_FRAME_WARP_WITH_FG=each): presenthook.rs
+  + framewarp/each.rs; upstream's xefg (XeSS) context dropped, the
+  planes calls adapted to the fork's Plane-struct API, watch_factory and
+  install wired at the fork's chain-creation sites.
+- `8a9cdda` — vodka #3042's tested language-selector guard as
+  larp-loader/src/language_guard.rs (hash-gated, byte-verified, read-only,
+  LARP_LANGUAGE_GUARD=0 opt-out), routed in crash.rs; explicitly a
+  workaround, not a root cause.
+- Dropped at rebase as duplicates of owner landings: #2983, #3009, #3001
+  (a141408, b5ac9b8). #2870's deferral is corrected: all its Built/Seen/
+  Asker/Bits hunks verified present — full absorption.
+- Skipped/blocked: #2931 (upstream keymap subsystem absent), #2945
+  (launcher-line renames), #2924 (stacked on unmerged #2727), #2089/
+  #3011/#2999 (EXCLUDED: RDNA3 sizing / Linux flake / Wine).
