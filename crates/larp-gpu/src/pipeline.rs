@@ -68,7 +68,12 @@ pub(crate) struct Shader {
     pub(crate) hash: String,
     /// Builds or consumes data in the title's culling chain.
     cull: bool,
-    container: Vec<u8>,
+    /// The container's bytes: owned when the title supplied them, borrowed
+    /// from the catalog's mapping when a replay read them out of the file
+    /// (`super::pipeline::created`, `super::pipeline::catalog`) —
+    /// page-cache-backed and evictable instead of private heap, read for
+    /// the rest of the run either way.
+    container: Cow<'static, [u8]>,
     /// Cached [`Shader::is_builder_spilled`] result (#1700).
     builder_spilled: OnceLock<bool>,
     /// First use by the pipeline workers, one bit each for the regular
@@ -93,8 +98,10 @@ impl std::fmt::Debug for Shader {
 /// Every container seen, by full content hash.
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
-/// For the memory lines: containers kept and their bytes, translations
-/// kept and the bytes of their host code. None of them is ever let go.
+/// For the memory lines: containers kept and their bytes (those replayed
+/// from the catalog are page-cache-backed, `super::pipeline::catalog`),
+/// translations kept and the bytes of their host code. None of them is
+/// ever let go.
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 // Containers are never let go; translated DXIL may be shed after warmup (shed_dxil).
 
@@ -167,11 +174,15 @@ pub(crate) fn shed_dxil() {
 }
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
-    shared_shader(stage, blake3::hash(bytes), Cow::Borrowed(bytes))
+    // The title's bytes live only for the call: the shared table takes its
+    // own copy of them.
+    shared_shader(stage, blake3::hash(bytes), Cow::Owned(bytes.to_vec()))
 }
 
-/// Replay has already hashed the full container when indexing the file.
-fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) -> Arc<Shader> {
+/// Replay has already hashed the full container when indexing the file, and
+/// can hand its borrowed bytes (the catalog lives for the process) to the
+/// shared table without another copy.
+fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'static, [u8]>) -> Arc<Shader> {
     let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
     match shaders.get_or_insert_with(HashMap::new).entry(*full.as_bytes()) {
         // On a hit the guard drops before the unused replay bytes are freed.
@@ -183,7 +194,7 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
-                container: bytes.into_owned(),
+                container: bytes,
                 builder_spilled: OnceLock::new(),
                 translated: OnceLock::new(),
                 compile_started: Default::default(),
@@ -392,7 +403,7 @@ impl Shader {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
-                    let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &self.container);
+                    let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &*self.container);
                     if let Ok(t) = &done {
                         let _ = std::fs::write(dir.join(format!("{stem}.dxil")), &t.host.dxil);
                     }
@@ -730,7 +741,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         // (not a program's hash: nothing is found by it)
         hash: format!("{}-quad-mask", first.hash),
         cull: false,
-        container: Vec::new(),
+        container: Cow::Owned(Vec::new()),
         builder_spilled: OnceLock::new(),
         translated,
         compile_started: Default::default(),
@@ -1676,7 +1687,7 @@ mod shed_tests {
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();
         let _ = quad_lock.set(quad);
-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock, stores_any: OnceLock::new() }
+        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: Cow::Owned(container.to_vec()), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock, stores_any: OnceLock::new() }
     }
     fn rebalance(t: &Translated) {
         if let Some(bytes) = t.dxil.lock().unwrap().take() {
@@ -1719,7 +1730,7 @@ mod shed_tests {
             Some(vec![1, 2, 3, 4])
         };
         assert_eq!(s.shed_dxil_if_safe_with(false, true, &probe), Some(4));
-        assert_eq!(s.container, b"fake-container-normal".to_vec(), "container must never be shed");
+        assert_eq!(&*s.container, &b"fake-container-normal"[..], "container must never be shed");
         assert!(s.translated().unwrap().dxil.lock().unwrap().is_none());
         assert_eq!(s.dxil_bytes_with(false, false, &reload).as_deref(), Some(&[1u8, 2, 3, 4][..]));
         assert!(s.translated().unwrap().dxil.lock().unwrap().is_none(), "reload must not re-pin");
@@ -1733,7 +1744,7 @@ mod shed_tests {
             Some(vec![5, 6, 7])
         };
         assert_eq!(q.shed_dxil_if_safe_with(true, true, &probe_q), Some(3));
-        assert_eq!(q.container, b"fake-container-quad".to_vec(), "container must never be shed");
+        assert_eq!(&*q.container, &b"fake-container-quad"[..], "container must never be shed");
         assert_eq!(q.dxil_bytes_with(true, false, &reload_q).as_deref(), Some(&[5u8, 6, 7][..]));
         assert!(q.quad_translated().unwrap().dxil.lock().unwrap().is_none(), "reload must not re-pin");
     }

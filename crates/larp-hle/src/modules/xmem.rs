@@ -452,6 +452,11 @@ fn alloc_default(
     // SAFETY: the layout has a non-zero size.
     let block = unsafe { alloc(layout) };
     if block.is_null() {
+        tracing::warn!(
+            size = layout.size(),
+            align = layout.align(),
+            "XMemAllocDefault: the allocation failed"
+        );
         return block.cast();
     }
     // SAFETY: the block holds the alignment (at least the header) and then
@@ -468,6 +473,10 @@ fn alloc_default(
         // SAFETY: `block` came from `alloc(layout)` above and was never
         // published.
         unsafe { dealloc(block, layout) };
+        tracing::warn!(
+            size = layout.size(),
+            "XMemAllocDefault: the block could not be registered, it was given back"
+        );
         return std::ptr::null_mut();
     }
     user.cast()

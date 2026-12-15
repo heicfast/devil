@@ -151,6 +151,17 @@ struct Mapped {
     len: usize,
 }
 
+// SAFETY: the view is read as plain bytes for the catalog's life and no
+// thread writes through it; the handles are closed once, in `Drop`. The
+// replay's catalogs are held for the process (`created.rs`'s statics), so
+// the shader containers they lend out reach every thread as `&[u8]` would.
+#[cfg(windows)]
+unsafe impl Send for Mapped {}
+// SAFETY: as for `Send`: reads through the view are as safe as reads of a
+// `&[u8]` borrowed for the catalog's life.
+#[cfg(windows)]
+unsafe impl Sync for Mapped {}
+
 #[cfg(windows)]
 impl Mapped {
     /// # Safety

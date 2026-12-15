@@ -584,6 +584,9 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         // (Each host pipeline's code lies in the card's memory in no pool:
         // what the driver holds grows with them.)
         pipelines = { let [made, loaded, ..] = crate::pipeline::host_counts(); made + loaded },
+        // What only grows, with the rest, so a long run's lines show a leak's
+        // size (vodka-rdna's cardmem long-run keys, adapted).
+        placed_textures = PLACED_TOTAL.load(Relaxed),
         "card memory summary"
     );
     #[cfg(feature = "diagnostics")]
@@ -803,9 +806,16 @@ const COUNTS: usize = 9;
 
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 
+/// Streamed textures placed since the start, never reset: what only grows,
+/// said with the summary so a long run's lines show a leak's size.
+static PLACED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
 /// Counts `n` of `what` (one of the constants above).
 pub(crate) fn add(what: usize, n: u64) {
     COUNT[what].fetch_add(n, Relaxed);
+    if what == PLACED {
+        PLACED_TOTAL.fetch_add(n, Relaxed);
+    }
 }
 
 /// The budget's part of the account's line (`crate::hostmem` `line`), with

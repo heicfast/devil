@@ -4264,7 +4264,7 @@ mod tests {
             stage,
             hash: hash.to_owned(),
             cull: false,
-            container: Vec::new(),
+            container: std::borrow::Cow::Owned(Vec::new()),
             builder_spilled: OnceLock::new(),
             compile_started: Default::default(),
             translated: OnceLock::new(),
