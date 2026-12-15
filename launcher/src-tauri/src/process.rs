@@ -3957,8 +3957,11 @@ mod tests {
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
         assert_eq!(launch_env(&child, "LARP_D3D12_DRED"), None);
         assert_eq!(config.launch.ds_input, PlayStationInput::Auto);
-        for key in ["LARP_DUALSENSE", "LARP_DS_SDL", "LARP_SDL_PATH"] {
+        for key in ["LARP_DUALSENSE", "LARP_DS_SDL", "LARP_SDL", "LARP_SDL_PATH"] {
             // No explicit assignment or removal, even when inherited.
+            // (`LARP_SDL=0` keeps SDL3.dll unloaded for a pad-crash triage,
+            // so it only ever reaches the game from the user's own
+            // environment — vodka 7fc23cf's passthrough rule, here too.)
             assert!(!child.get_envs().any(|(k, _)| k.eq_ignore_ascii_case(key)));
         }
         config.launch.gpu_crash_diagnostics = "detailed".into();

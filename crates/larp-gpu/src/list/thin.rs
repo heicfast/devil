@@ -1553,60 +1553,8 @@ impl Recording {
 
 /// At the last recording reference the title has reset or released its front
 /// and translation has finished. Detached work keeps its own host leases.
-/// Drop queue-borrow pins here, before an idle back can keep them
-/// indefinitely; an untaken back's payload (its uploads, earlier parts, gate
-/// and draw state) goes with it, outside the pool lock.
-/// (vodka #2817, refs #1896/#2761/#2814 — the idle backs' retained GPU
-/// references were a VRAM creep.)
-fn retire_back(list: &mut super::Recorded) -> Option<usize> {
-    list.pins.clear();
-    if !list.taken {
-        // Synchronous or abandoned: no queue took this payload or replaced
-        // its host with an empty spare. Release it outside the pool lock.
-        if let Some(host) = &list.host {
-            host.release();
-        }
-        list.uploads.clear();
-        list.earlier.clear();
-        list.gate.clear();
-        list.state.tables_done();
-    }
-    // A hostless back cannot be opened on reuse: the caller takes it by the
-    // pool its host belongs in, or drops it.
-    list.host.as_ref().map(|host| usize::from(host.compute))
-}
-
-impl Drop for Recording {
-    fn drop(&mut self) {
-        let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
-        if inner.back != 0 {
-            if !inner.closed {
-                // Left in the middle.
-                super::close(inner.back as This);
-            }
-            // SAFETY: `back_list` transferred this box to the recording. At
-            // the final drop no recorder or submitter still borrows the back.
-            let mut back = unsafe { Box::from_raw(inner.back as *mut List) };
-            crate::dlssfg::discard_recording(inner.back as This);
-            let list = back.recorded.get_mut().unwrap_or_else(|e| e.into_inner());
-            if let Some(pool) = retire_back(list) {
-                let mut backs = held(&BACKS[pool]);
-                if backs.len() < BACKS_MOST {
-                    backs.push(Box::into_raw(back) as usize);
-                }
-            }
-        }
-        // A partial recording can still refer to its words while close flushes it.
-        give_back(inner.take_all());
-        let refs = std::mem::take(&mut inner.refs);
-        if !refs.is_empty() {
-            release_refs(refs);
-        }
-    }
-}
-
 /// A list of ours, closed (opened by its stream's first call, a reset).
-/// [`retire_back`] picks a pool by the list's host type on return;
+/// [`release_back`] frees an untaken recording's payload; the pool's
 /// [`compute_for`] selects the matching pool for this queue.
 fn back_list(kind: u32) -> This {
     let compute = compute_for(kind);
@@ -4162,56 +4110,55 @@ mod upload_tests {
         assert!(super::BACKS_MOST * 2 <= 96);
     }
 
-    /// vodka #2817: an idle back's queue-borrow pins go at the final
-    /// recording drop, without retiring what a queue took.
-    #[test]
-    fn idle_back_drops_borrow_pins_without_retiring_queued_work() {
-        use super::super::HostLease;
-        use std::sync::Arc;
-
-        let lease = || {
-            Arc::new(HostLease { host: None, ran: false.into() })
-        };
-        let queued = lease();
-        let completed = lease();
-        let done = Arc::downgrade(&completed);
-        let mut back = closed_list();
-        let list = back.recorded.get_mut().unwrap();
-        list.taken = true;
-        list.pins.extend([completed, Arc::clone(&queued)]);
-
-        // A taken back keeps its host slot for the queue that took it.
-        assert!(super::retire_back(list).is_none());
-        assert!(done.upgrade().is_none());
-        assert_eq!(Arc::strong_count(&queued), 1);
-        assert!(list.pins.is_empty());
+    fn drop_and_reclaim_back(back: Box<List>) -> Box<List> {
+        let mut recording = super::Recording::new(0);
+        let addr = Box::into_raw(back) as usize;
+        recording.inner.get_mut().unwrap().back = addr;
+        drop(recording);
+        // Other tests can push to BACKS too. A hostless fixture cannot be
+        // selected by back_list, and the device test runs in isolation.
+        let mut backs = super::held(&super::BACKS[usize::from(compute_for(0))]);
+        let index = backs.iter().position(|&p| p == addr).expect("back was pooled");
+        let back = backs.swap_remove(index);
+        // SAFETY: this fixture owns the box again after removing it from BACKS.
+        unsafe { Box::from_raw(back as *mut List) }
     }
 
-    /// vodka #2817: an untaken back's payload (uploads, earlier parts,
-    /// gate, dynamic slots) is discarded, not pooled with the back.
     #[test]
-    fn idle_back_discards_undetached_parts_and_uploads() {
-        use super::super::{HostLease, Part};
-        use std::sync::Arc;
-
+    fn recording_drop_cleans_before_pooling() {
         let mut back = closed_list();
         let list = back.recorded.get_mut().unwrap();
-        let host = Arc::new(HostLease { host: None, ran: false.into() });
-        let part = Arc::downgrade(&host);
-        list.earlier.push(Part { waits: Vec::new(), host });
-        list.uploads.push(vec![42; 4096]);
-        list.gate.push(ValueWait {
-            address: 0,
-            comparison: 8,
-            reference: 0,
-            mask: None,
-        });
+        let part = lease_tests::stub();
+        let weak = Arc::downgrade(&part);
+        list.earlier.push(Part { waits: Vec::new(), host: part });
+        list.uploads.push(vec![42]);
+        list.gate.push(ValueWait { address: 0, comparison: 8, reference: 0, mask: None });
+        let mut back = drop_and_reclaim_back(back);
+        let list = back.recorded.get_mut().unwrap();
+        assert!(list.earlier.is_empty() && list.uploads.is_empty() && list.gate.is_empty());
+        assert!(weak.upgrade().is_none());
+    }
 
-        assert!(super::retire_back(list).is_none());
-        assert!(part.upgrade().is_none());
-        assert!(list.earlier.is_empty());
-        assert!(list.uploads.is_empty());
-        assert!(list.gate.is_empty());
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an isolated D3D12 device and registered upload object"]
+    fn abandoned_back_releases_allocator_and_returns_constant_slab() {
+        let device = crate::host::host().expect("D3D12 host");
+        crate::shadow::first_upload_tests::with_object(|bytes| {
+            let address = bytes.as_ptr() as u64;
+            let shadow = crate::shadow::find(address, 4).unwrap();
+            let mut back = closed_list();
+            let host = HostLease::new(device.new_list().unwrap());
+            let slab = host.card_constants_at(&shadow, address, 4).unwrap();
+            assert!(!host.released());
+            back.recorded.get_mut().unwrap().host = Some(host);
+            let mut back = drop_and_reclaim_back(back);
+            assert!(back.recorded.get_mut().unwrap().host.as_ref().unwrap().released());
+            let next = device.new_list().unwrap();
+            assert_eq!(next.card_constants_at(&shadow, address, 4).unwrap(), slab);
+            next.close();
+            next.release();
+        });
     }
 
     #[test]
@@ -4219,53 +4166,62 @@ mod upload_tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let mut back = closed_list();
-        let data = back.recorded.get_mut().unwrap();
-        data.uploads.push(vec![42]);
-        data.state.set_quad_mask(0x1234);
         let addr = (&raw mut *back) as usize;
         let mut front = closed_list();
         front.object = Object::new(&THIN_FUNCTIONS);
-        let recording = Arc::new(super::Recording::new(0));
-        // Publish a completed, fixture-owned back without putting it in
-        // the worker pool. Both lists live until all submitters have joined.
-        recording.back_ptr.store(addr, Ordering::Release);
-        recording.done.store(true, Ordering::Release);
-        front.thin.get_mut().unwrap().recording = Some(recording);
         let title = (&raw mut *front) as usize;
         let barrier = std::sync::Barrier::new(4);
         let transfers = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for worker in 0..4 {
-                let barrier = &barrier;
-                let transfers = &transfers;
-                scope.spawn(move || {
-                    barrier.wait();
-                    for _ in 0..64 {
-                        let lists = super::submitted(&[title as This, title as This]);
-                        assert_eq!(lists, [addr as This; 2]);
-                        assert_eq!(super::submitted_as(title as This), addr as This);
-                        if worker < 2 {
-                            tables_done(&lists);
-                            continue;
-                        }
-                        if worker == 2 {
-                            assert!(detach(&lists).0.is_empty());
-                        } else {
-                            assert!(detach_parts(&lists).is_empty());
-                        }
-                        // A hostless fixture cannot swap a D3D12 list. Exercise
-                        // the same payload transfer under the production guard.
-                        let (uploads, _state) = locked_recording(lists[0]).take_payload();
-                        if !uploads.is_empty() {
-                            assert_eq!(uploads, [vec![42]]);
-                            transfers.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                });
+        // Reset only between submissions. The fixture owns the back across
+        // generations and simulates a completed translation of each RESET.
+        for generation in 0..16 {
+            assert_eq!(super::list_reset(title as This, title as This, std::ptr::null()), S_OK);
+            {
+                let mut data = locked_recording(addr as This);
+                data.uploads.push(vec![generation]);
+                data.state.set_quad_mask(0x1234);
             }
-        });
-        assert!(front.thin.get_mut().unwrap().submitted);
-        assert_eq!(transfers.load(Ordering::Relaxed), 1);
+            {
+                let mut front = super::locked_front(title as This);
+                front.words.clear();
+                front.closed = true;
+                let recording = front.recording.as_ref().unwrap();
+                recording.back_ptr.store(addr, Ordering::Release);
+                recording.done.store(true, Ordering::Release);
+            }
+            std::thread::scope(|scope| {
+                for worker in 0..4 {
+                    let barrier = &barrier;
+                    let transfers = &transfers;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        for _ in 0..4 {
+                            let lists = super::submitted(&[title as This, title as This]);
+                            assert_eq!(lists, [addr as This; 2]);
+                            assert_eq!(super::submitted_as(title as This), addr as This);
+                            if worker < 2 {
+                                tables_done(&lists);
+                                continue;
+                            }
+                            if worker == 2 {
+                                assert!(detach(&lists).0.is_empty());
+                            } else {
+                                assert!(detach_parts(&lists).is_empty());
+                            }
+                            // A hostless fixture cannot swap a D3D12 list. Exercise
+                            // the same payload transfer under the production guard.
+                            let (uploads, _state) = locked_recording(lists[0]).take_payload();
+                            if !uploads.is_empty() {
+                                assert_eq!(uploads, [vec![generation]]);
+                                transfers.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    });
+                }
+            });
+            assert!(super::locked_front(title as This).submitted);
+            assert_eq!(transfers.load(Ordering::Relaxed), generation as usize + 1);
+        }
     }
 
     #[test]
