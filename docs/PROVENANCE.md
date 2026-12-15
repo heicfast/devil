@@ -648,6 +648,7 @@ backup the user asked for landed earlier this day).
 | `71568b7` | `crates/larp-gpu/src/{byteviews.rs,descriptor/host.rs,draw.rs}` | larpcity/larp @ `93e415ba` (#6858) | GPL-3.0-or-later | Only successful buffer views publish: `byteviews::srv` writes a null view on refusal and returns the shown buffer; `raw_at` counts refusals and keeps no reference; the heap-view range and a list's table placement treat a refused view as absent; `null_buffer_view` takes the device in hand |
 | `7a0861b` | `crates/larp-gpu/src/list.rs` | larpcity/larp @ `cbd731a5` (#6862) | GPL-3.0-or-later | `resolve_dispatch` validates MSAA resolves (2D, counts, subresources in range, extents fit a RECT) before recording a write; mismatched bases/extents use a bounded region clipped to both selected mips; skipped resolves counted and warned once. Seven tests ported |
 | `6bbc94b` | `crates/larp-gpu/src/cardmem.rs` | larpcity/larp @ `34e3c363` (#6911) | GPL-3.0-or-later | One query, both DXGI segments; the shared (non-local) segment at 95% of its budget raises the pressure floor to the target-past level (this fork runs discrete NVIDIA adapters only, so the segment is a real second pressure); the pressure line reports both segments |
+| `37d0dae` | `crates/larp-loader/src/{prepare.rs,windows.rs,lib.rs}`, `apps/larp/src/run.rs` | larpcity/larp @ `d420e192` (#6868) | GPL-3.0-or-later | `prepare_owned`: the loader takes ownership of the file's bytes so the 114.7 MB title image is read once and patched in place (the hash taken before the bytes move); the DLL loading path likewise; the virtual-HUD re-read half does not apply (no such subsystem here) |
 | `f1ec19e` | `crates/larp-gpu/src/descriptor/host.rs` | (drive-by) | — | The parallel lane's `3135323` left the clippy gate red (`unnecessary_lazy_evaluations`); `then_some` repair, amended into `e492434`'s push |
 
 Session verdicts (checked against the tree, not assumed):
@@ -669,6 +670,12 @@ Session verdicts (checked against the tree, not assumed):
 - **#6861** (PadHaptics resume on reconnect): deferred — this fork's
   haptics player design (start/wake on demand) differs from the source's
   session-latch design; needs a mapping pass before porting.
+- **#6839** (source-only folders hiding compiled replacements): N/A —
+  this fork's shader replacement reads the folder's files as bundled
+  sets; it has no compiled-manifest completeness concept (`built:` list)
+  for the fix's mechanism to check.
+- **#6846** (heap-word reads of 4, 8 or 12 bytes): the shader-emit
+  territory belongs to the graphics lane; deferred to it.
 - **#6897** (Reflex frame latency from NVAPI/Streamline): deferred — this
   fork's reflex.rs diverged (Frame Warp work); the 594-line latency meter
   needs its own adaptation pass.
