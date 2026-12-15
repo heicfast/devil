@@ -250,3 +250,12 @@ and the workspace; the CI clippy gate (workspace --lib, -D warnings)
 green; host tests larp-game 71/71, larp-formats 99/99, larp-core 33/33;
 launcher node:test 87/87 including the auto-tier round-trip. The NR unit
 tests run on Windows CI (the crate is Windows-only).
+
+
+## Session 12 (2026-12-15, later)
+
+- `crates/larp-gpu/src/hitch.rs` — the per-`What` accounting (enum, note/
+  since, take_spent, kinds_text, 2 tests) from iceboerg00/larp-amd
+  (GPL-3.0-or-later), folded onto this tree's stage-only port from the
+  same upstream. Producers (pipeline/make.rs, shadow.rs, host.rs
+  texture_send/PREP/GPU_WAIT/PRESENT sites) written for this tree's shapes.

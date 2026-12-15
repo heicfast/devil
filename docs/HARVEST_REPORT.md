@@ -193,3 +193,24 @@ deferred), 8f9c7e9's 8 GB stream budget (the fork lowers categories, not
 the pool — insulated from #3080 by design), and catalog mmap (session 8
 landed it as 5b96cb3 — the better outcome over this lane's
 streaming-verdict).
+
+
+## Session 12 (2026-12-15, later): the hitch kinds
+
+The diagnostics batch (hitch stages, frametimes CSV, sysreport, vramtrace)
+had been landed by a parallel session from the same larp-amd sources. This
+session ported the remaining piece that port had explicitly skipped: the
+per-`What` accounting — what the threads' time went into (pipeline waits,
+buffer-object uploads, other-buffer copies, texture sends, card waits,
+submission preparation, Present), noted where the slow thing happened,
+summed per frame with counts and longest, emitted as `stood_for` on the
+long-frame line beside the stage attribution.
+
+| Commit | Item | Validation |
+|---|---|---|
+| `cffa34e` | hitch kinds accounting + 7 producers + stood_for field on the long-frame line | Windows-target check + clippy -D warnings clean; workspace win-check green (after -posix toolchain symlinks); 4/4 hitch unit tests standalone on Linux (2 new) |
+
+Sandbox notes carried forward: llvm-mingw at /home/z/my-project/mingw/root
+needs `-posix` name symlinks for the current win-check.sh; target/ debug
+incremental (4.3G) is safe to delete when the disk fills; host-target
+workspace check is Linux-blocked at windows-future (known, CI covers it).
