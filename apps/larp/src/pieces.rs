@@ -289,13 +289,27 @@ extern "system" fn compute_root_view(context: usize, address: u64, size: u64) ->
 /// index buffer; +0x40 the packed index object, if any, whose +0 is a
 /// buffer and +0xA its dword index count in the low 23 bits, in
 /// triangles).
+/// The geometry's index count: the packed triangles' when the geometry has
+/// them, the index buffer's dword at +8 when it does not, and none when
+/// the geometry has neither (the hook never reads address 0x8).
+/// Adapted from larpcity/larp 2fb9b927 (#6856, GPL-3.0-or-later, same lineage).
+fn bvh_index_count(packed: usize, ib: usize, read: impl FnOnce(usize) -> u32) -> u32 {
+    if packed != 0 {
+        (read(packed + 0xA) & 0x7F_FFFF).wrapping_mul(3)
+    } else if ib != 0 {
+        read(ib + 8)
+    } else {
+        0
+    }
+}
+
 extern "system" fn bvh_geometry(out: usize, geometry: usize, opaque: u64, own_format: u64) -> u64 {
     // SAFETY: the title's objects, alive for this call.
     unsafe {
         let packed = get::<usize>(geometry + 0x40);
         let vb = get::<usize>(geometry + 8);
         let ib = get::<usize>(geometry + 0x10);
-        let indices = if packed != 0 { (get::<u32>(packed + 0xA) & 0x7F_FFFF).wrapping_mul(3) } else { get::<u32>(ib + 8) };
+        let indices = bvh_index_count(packed, ib, |addr| get::<u32>(addr));
         let format = get::<usize>(vb + 0x40);
         let flags = ((opaque as u8).wrapping_add(opaque as u8) | (get::<u8>(out) & 0xF8)).wrapping_add(1);
         put::<u8>(out, flags);
@@ -488,6 +502,32 @@ unsafe fn lock_resource(lock: usize) -> bool {
 /// in the image at `base`, all or none: an entry that differs, or no table,
 /// stops the run. Reserves nothing (the range is reserved with the arena,
 /// `crate::hooks` `pager_init`). Call before the title runs.
+#[cfg(test)]
+mod tests {
+    use super::bvh_index_count;
+
+    /// Adapted from larpcity/larp 2fb9b927 (#6856, GPL-3.0-or-later, same
+    /// lineage).
+    #[test]
+    fn bvh_skips_index_metadata_without_a_buffer() {
+        assert_eq!(bvh_index_count(0, 0, |addr| panic!("unexpected read at {addr:#x}")), 0);
+    }
+
+    /// Adapted from larpcity/larp 2fb9b927 (#6856, GPL-3.0-or-later, same
+    /// lineage).
+    #[test]
+    fn bvh_prefers_packed_triangles_to_plain_indices() {
+        let read = |addr| match addr {
+            0x100A => 0x0080_0005,
+            0x2008 => 24,
+            _ => panic!("unexpected read at {addr:#x}"),
+        };
+        assert_eq!(bvh_index_count(0, 0x2000, read), 24);
+        assert_eq!(bvh_index_count(0x1000, 0, read), 15);
+        assert_eq!(bvh_index_count(0x1000, 0x2000, read), 15);
+    }
+}
+
 pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
     let Some(p) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.pieces) else {
         return Err("no table of the pieces' functions for this build (pieces): streamed buffers cannot be bound".into());
