@@ -342,3 +342,45 @@ equivalent), `4096bfc` (N/A: no MVFG generator; desc-equality validation).
 Next-session candidates: `411f3c9` xmem late partial MEM_COMMIT (top
 memory candidate; this fork's own comment admits the gap), `e6a9561` RT
 revalidation, `940144f` staging arenas, `a6e488f` upload-arena recycling.
+
+## Session 9 (PR wave) — 2026-12-15: nine vodka PR grafts, hot-path perf + correctness
+
+All from skuza-oss/vodka (GPL-3.0-or-later), grafted with the
+excluded-token gate (radeon/rdna/amdgpu/fsr/xess/wayland/mesa) run on
+every applied diff before commit; Windows-target lib+tests+clippy
+`-D warnings` and the portable Linux test suites gated each batch.
+
+- `ae87eb8` — vodka #2872 (larp #1156): compute UAV barrier before the
+  auto-exposure sums (`barriers.rs` EXPOSURE_WAIT, `host.rs` Intel vendor
+  flag beside HOST_NVIDIA; the AMD/Radeon vendor lines stay stripped).
+- `14175bd` — vodka #2954: RT free-run resume/prefix bound (`rt.rs`);
+  the property test verified standalone on real execution before commit.
+- `ff6b1fe` — vodka #2843: stale root-CBV clearing + heap metadata
+  validation (`draw.rs`).
+- `98949ce` — vodka #2947 (refs #2878): oversized-vs-truncated zlib
+  diagnostic (`dstorage.rs`, `inflate_cache.rs`).
+- `83aee62` — vodka #2858: pager release counter collapse
+  (`pager.rs`), texevents 18/24 sizing series, upstream's shorter
+  MissingDll wording (`framewarp.rs`).
+- `69c30a4` — vodka #2918: FG input release after switch-off
+  (`dlssfg.rs`); EXCLUDED: the `crate::xefg::presents()` term
+  (XeSS, Intel Arc), upstream's FSR generator hunks, INPUT_EPOCH.
+- `0c690f4` — vodka #2946 + #2932: identical graphics-state reuse at
+  live pipeline creation (`pipeline.rs`, `pipeline/host.rs`);
+  sampler-table lookup caching (`draw.rs` heap_index/sampler_slot,
+  `descriptor.rs` test heap).
+- `1ab514e` — vodka #2870 (partial): pieces::answer_rc thread-local MRU
+  + SHADOWS_GEN (`pieces.rs`, `shadow.rs`, `descriptor/stage.rs`),
+  BarrierBatchBuf (`host.rs`), BundleKey inline cache + own_table_cache
+  list scoping (`draw.rs`), Meter logged_frames. DEFERRED: the 23
+  Built/Seen/Asker/Bits inline-cache hunks (they sit on paths #2843
+  and #2932 reshaped this session; recorded in UPSTREAM_PROGRESS).
+- Skipped: #2951 (launcher fault-offset diagnostics; target files
+  exist only in the owner's launcher line).
+
+Issue triage (documented, not blind-fixed): #2971/#2972/#2955
+device-removed and crash families need DRED/debug-layer data;
+#2944's XDXR error is secondary to host device creation failing under
+PGO (needs a Windows PGO repro); #2956's LLVM OOM is OBS's own stack
+(this layer emits DXIL in-process, no LLVM); #2958's artifacts need a
+hardware visual repro + diagnostics capture.
