@@ -223,3 +223,30 @@ untouched files remain, as on the base); Linux: core 33/33, formats
 99/99, game 71/71 (larp-shader's Linux-host test link breaks on this
 fresh sandbox at the clean base too — raw-dylib stubs; Windows CI is its
 arbiter). Excluded-token gate: clean.
+
+## Session 11 — 2026-12-15: NVIDIA graphics lane (DLSS 5 NR)
+
+The advanced-NVIDIA-graphics lane (PRs/issues and general perf were the
+parallel lanes'). Original design — not an upstream or larp graft — rooted
+in vodka#2564's attached log (RTX 4060 Laptop, openNR: after the first
+evaluated frame, 513-1297 ms frames with 174-688 ms of GPU, the model made
+at 1920x1080 from a 1280x720 render, depth guides [1280,720]).
+
+| Fork commit | What | Source / basis |
+|---|---|---|
+| 6aadd80 | `bounded_work`: the NR model's working size never goes finer than the frame's rendered size (the depth guides' region); the cap rides the Resolution debounce generalized to the [u32;2] working size, so dynamic-resolution titles cannot remake the feature per frame. Plus the `auto` scale tier (default): 100% on the signed NGX core, 50% on the openNR compat route, resolved from a route memo set at discovery; launcher segmented control + 13 locale catalogs follow | Original; #2564's measured evidence (model=1920x1080, render=1280x720, 174-688 ms GPU/frame; 2.25x the pixels for no output change); ratio-lay design of nr.rs §"the model's change is laid on as a ratio" |
+| 5047374 | Parameterized regression armor: 7 sizes x 4 scales x 6 render shapes for the bound; the 1/64-grid ladder sweep; the settle state-machine walk; the F10 74-column row x every state; the view-ring ring math; fresh-dispatch parameterization; statics-serializing SETTINGS_LOCK | Original tests for 6aadd80 |
+
+Not done in this lane (left to their owners, with the reasoning):
+- The streaming-pressure stickiness of #2883/#2761/#2603 — vodka#2669
+  (card-only 3/4 unwind) covers the pressure state machine and is in the
+  PR lane's queue; the Copies-pool retention is vodka#2817's.
+- The #2564 population's residual per-model cost below the cap (an
+  openNR-compat-runtime property) is now a user-visible choice (auto
+  halves it by default on that route) rather than a hidden clamp.
+
+Validation: Windows-target check --tests on larp-gpu/larp-hle/larp-game
+and the workspace; the CI clippy gate (workspace --lib, -D warnings)
+green; host tests larp-game 71/71, larp-formats 99/99, larp-core 33/33;
+launcher node:test 87/87 including the auto-tier round-trip. The NR unit
+tests run on Windows CI (the crate is Windows-only).
