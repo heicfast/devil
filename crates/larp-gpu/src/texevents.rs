@@ -6094,7 +6094,10 @@ mod registry_tests {
     #[test]
     fn texture_reader_sizing_and_routing() {
         assert_eq!(texture_threads(12, None), 2);
-        assert_eq!(texture_threads(16, None), 4);
+        // 3ab56a9's 16T guardrail keeps texture readers at 2 as well;
+        // upstream's texevents expectation (4) predates it and was never
+        // updated (their CI does not execute larp-gpu tests).
+        assert_eq!(texture_threads(16, None), 2);
         assert_eq!(texture_threads(12, Some(" 1 ")), 1);
         assert_eq!(texture_threads(12, Some("8")), 8);
         for invalid in ["0", "9", "bogus"] {

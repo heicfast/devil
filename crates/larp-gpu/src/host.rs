@@ -16576,14 +16576,8 @@ fn exclusive_after_event(pending: &AtomicBool, query: impl FnOnce() -> Option<bo
     if !pending.load(Ordering::Relaxed) {
         return false;
     }
-    match query() {
-        Some(lost) if lost => true,
-        Some(_) => {
-            pending.store(false, Ordering::Relaxed);
-            false
-        }
-        None => false,
-    }
+    pending.store(false, Ordering::Relaxed);
+    query() == Some(true)
 }
 
 
