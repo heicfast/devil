@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_COMMITMENT_LIMIT, ERROR_INVALID_ADDRESS, ERROR_NOT_ENOUGH_MEMORY,
+    CloseHandle, ERROR_INVALID_ADDRESS, ERROR_NOT_ENOUGH_MEMORY,
     ERROR_OUTOFMEMORY, GetLastError, HANDLE, INVALID_HANDLE_VALUE, SetLastError,
 };
 use windows_sys::Win32::System::Memory::{
@@ -27,8 +27,7 @@ use windows_sys::Win32::System::Memory::{
     VirtualAlloc2, VirtualFree, VirtualProtect, VirtualQueryEx, WIN32_MEMORY_REGION_INFORMATION,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION,
-    PROCESS_MEMORY_COUNTERS,
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::core::BOOL;
@@ -109,6 +108,22 @@ fn address_range(flags: u64) -> (usize, usize) {
     };
     (1 << 32, (1 << bits) - 1)
 }
+
+/// Counts a commit-limit refusal at one site and reports `(count, say)`, where
+/// `say` is `true` only on powers of two (`1, 2, 4, 8, ...`) so a title retry
+/// loop at os error 1455 cannot flood the log.
+/// Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same lineage).
+fn commit_limit_hit(counter: &std::sync::atomic::AtomicU64) -> (u64, bool) {
+    let count = counter.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+    (count, count.is_power_of_two())
+}
+
+static VALLOC_COMMIT_LIMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PHYS_WHOLE_COMMIT_LIMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PHYS_ALLOC_COMMIT_LIMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Whether the first refused commit of physical pages was said in full
+/// ([`commit`], [`XMemAllocatePhysicalPages`]).
+static COMMIT_LIMIT_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Keep a contiguous range available for the title's 185 MiB graphics heap
 /// during device creation. Driver cache mappings can otherwise fragment the
@@ -297,14 +312,42 @@ pub extern "system" fn XMemVirtualAlloc(
         }) {
         Ok(at) => at,
         Err(error) => {
-            tracing::warn!(
-                size,
-                kind = format_args!("{kind:#x}"),
-                flags = format_args!("{flags:#x}"),
-                constrained,
-                error,
-                "XMemVirtualAlloc: failed"
-            );
+            // At the system's commit limit the title retries this in a loop:
+            // said in full once (the crash log), then at each power of two.
+            // Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later,
+            // same lineage).
+            let os_error = std::io::Error::from_raw_os_error(error as i32);
+            if larp_core::commit::is_commitment_limit(&os_error) {
+                let (refused, say) = commit_limit_hit(&VALLOC_COMMIT_LIMIT);
+                if refused == 1 {
+                    larp_loader::log_crash(&larp_core::commit::format_limit_message(
+                        "XMemVirtualAlloc",
+                        size,
+                        &os_error,
+                        larp_core::commit::system_commit_mib(),
+                    ));
+                }
+                if say {
+                    tracing::warn!(
+                        size,
+                        kind = format_args!("{kind:#x}"),
+                        flags = format_args!("{flags:#x}"),
+                        constrained,
+                        %os_error,
+                        refused,
+                        "XMemVirtualAlloc: refused at the commit limit (said at each power of two)"
+                    );
+                }
+            } else {
+                tracing::warn!(
+                    size,
+                    kind = format_args!("{kind:#x}"),
+                    flags = format_args!("{flags:#x}"),
+                    constrained,
+                    error,
+                    "XMemVirtualAlloc: failed"
+                );
+            }
             // SAFETY: restore the allocation error for the title after logging.
             unsafe { SetLastError(error) };
             return std::ptr::null_mut();
@@ -560,6 +603,10 @@ const PAGE: usize = 64 << 10;
 /// committed when it is mapped.
 struct Section(HANDLE, Box<[std::sync::atomic::AtomicU64]>, usize, Mutex<Places>, bool);
 
+/// Tries of a page's commit the host refused in a fault handler, again,
+/// after a yield each: a free on another thread meanwhile gives commit back.
+const COMMIT_RETRIES: usize = 3;
+
 /// The count of pages the title asks for its alias pool, 0 when not known
 /// ([`alias_pool_pages`]).
 static ALIAS_POOL_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -622,7 +669,24 @@ pub fn alias_pool_pages(count: usize) {
         // The pool's pages are never marked in `Section`'s committed bits
         // (`commit` returns at once for the pool), so none is left unset here
         // for a later `commit` to trust.
-        if unsafe { VirtualAlloc(page as *const c_void, 0x1000, MEM_COMMIT, PAGE_READWRITE) }.is_null() {
+        // Refused (the commit limit): again after a yield, a few times, with
+        // no lock held and nothing allocated; then recorded for the crash
+        // report, which this fault, passed on, ends in.
+        // Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later,
+        // same lineage).
+        let commit_page = || unsafe { VirtualAlloc(page as *const c_void, 0x1000, MEM_COMMIT, PAGE_READWRITE) };
+        let mut done = commit_page();
+        for _ in 0..COMMIT_RETRIES {
+            if !done.is_null() {
+                break;
+            }
+            std::thread::yield_now();
+            done = commit_page();
+        }
+        if done.is_null() {
+            // `raw_os_error` of the last error: a plain code, no allocation.
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            larp_core::commit::record_failure(larp_core::commit::Subsystem::AliasPoolFault, page, 0x1000, code);
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let n = ALIAS_POOL_TOUCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1002,16 +1066,55 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     let whole = !pool && !handle.is_null();
     if !whole && !pool {
         let error = std::io::Error::last_os_error();
-        tracing::warn!(
-            n,
-            %error,
-            "physical pages: a section could not be committed whole, made reserved with its pages committed as they are mapped"
-        );
+        if larp_core::commit::is_commitment_limit(&error) {
+            let (refused, say) = commit_limit_hit(&PHYS_WHOLE_COMMIT_LIMIT);
+            if say {
+                tracing::warn!(
+                    n,
+                    %error,
+                    refused,
+                    "physical pages: a section could not be committed whole at the commit limit, made reserved with its \
+                     pages committed as they are mapped (said at each power of two)"
+                );
+            }
+        } else {
+            tracing::warn!(
+                n,
+                %error,
+                "physical pages: a section could not be committed whole, made reserved with its pages committed as they are mapped"
+            );
+        }
         handle = make(SEC_RESERVE);
     }
     if handle.is_null() {
         let error = std::io::Error::last_os_error();
-        tracing::warn!(n, %error, "XMemAllocatePhysicalPages: failed");
+        if larp_core::commit::is_commitment_limit(&error) {
+            larp_core::commit::record_failure(
+                larp_core::commit::Subsystem::PhysicalPages,
+                0,
+                size,
+                larp_core::commit::ERROR_COMMITMENT_LIMIT,
+            );
+            let (refused, say) = commit_limit_hit(&PHYS_ALLOC_COMMIT_LIMIT);
+            if !COMMIT_LIMIT_SAID.swap(true, Ordering::Relaxed) {
+                larp_loader::log_crash(&larp_core::commit::format_limit_message(
+                    "physical pages",
+                    size,
+                    &error,
+                    larp_core::commit::system_commit_mib(),
+                ));
+            } else if say {
+                tracing::warn!(
+                    n,
+                    size,
+                    %error,
+                    refused,
+                    "XMemAllocatePhysicalPages: refused at the commit limit (said at each power of two)"
+                );
+            }
+        } else {
+            tracing::warn!(n, %error, "XMemAllocatePhysicalPages: failed");
+        }
         // SAFETY: checked non-null.
         unsafe { count.write(0) };
         return 0;
@@ -1941,42 +2044,38 @@ fn commit(base: usize, len: usize, slice: &Slice) -> Result<(), u32> {
     // SAFETY: VirtualAlloc just failed on this thread.
     let code = unsafe { GetLastError() };
     let error = std::io::Error::from_raw_os_error(code as i32);
-    if code == ERROR_COMMITMENT_LIMIT {
-        let mut info = PERFORMANCE_INFORMATION {
-            cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: the buffer and size describe a writable PERFORMANCE_INFORMATION.
-        let queried = unsafe { K32GetPerformanceInfo(&mut info, info.cb) } != 0;
-        larp_loader::log_crash(&commit_limit_message(len, &error, queried.then_some(&info)));
+    // The message and the refusal's record go through the shared
+    // `larp_core::commit` (one format everywhere, the crash report reads it
+    // back). Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later,
+    // same lineage): this port's private copy of the message is replaced.
+    if larp_core::commit::is_commitment_limit(&error) {
+        let n = larp_core::commit::record_failure(
+            larp_core::commit::Subsystem::PhysicalPages,
+            base,
+            len,
+            larp_core::commit::ERROR_COMMITMENT_LIMIT,
+        );
+        // With the title's output once (`log_crash` repeats it each time);
+        // the rest counted, the count in the crash report.
+        if !COMMIT_LIMIT_SAID.swap(true, Ordering::Relaxed) {
+            larp_loader::log_crash(&larp_core::commit::format_limit_message(
+                "physical pages",
+                len,
+                &error,
+                larp_core::commit::system_commit_mib(),
+            ));
+        } else if n.is_power_of_two() {
+            tracing::warn!(
+                len,
+                %error,
+                refused = n,
+                "physical pages: committing refused at the commit limit again (said at each power of two)"
+            );
+        }
     } else {
         tracing::warn!(len, %error, "physical pages: committing failed");
     }
     Err(code)
-}
-
-fn commit_limit_message(
-    len: usize,
-    error: &std::io::Error,
-    info: Option<&PERFORMANCE_INFORMATION>,
-) -> String {
-    let mut message = format!(
-        "larp: Windows commit limit reached while committing {len} bytes of physical pages: {error}.\n"
-    );
-    if let Some(info) = info {
-        use std::fmt::Write;
-
-        let committed = info.CommitTotal * info.PageSize / MIB;
-        let limit = info.CommitLimit * info.PageSize / MIB;
-        let _ = writeln!(
-            message,
-            "System commit: {committed} MiB of {limit} MiB in use."
-        );
-    }
-    message.push_str(
-        "Close other applications or increase the Windows paging file size, then retry.\n",
-    );
-    message
 }
 
 /// Start and end of the bytes whose mapping `unmap(physical, base, len)`
@@ -2244,6 +2343,7 @@ pub(crate) fn module() -> HleModule {
 mod low4g_tests {
     use super::*;
     use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::ERROR_COMMITMENT_LIMIT;
 
     const LOW: u64 = GRAPHICS | ADDRESS_32BIT;
 
@@ -2321,6 +2421,7 @@ mod low4g_tests {
 #[cfg(test)]
 mod joined_mapping_tests {
     use super::*;
+    use windows_sys::Win32::Foundation::ERROR_COMMITMENT_LIMIT;
 
     // Only section identity is used. The static retains the inert handle
     // for the process lifetime, so even Drop makes no host calls.

@@ -86,7 +86,7 @@
 //! loudly ([`breach`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{self, Relaxed}};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::{self, Relaxed}};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -217,6 +217,44 @@ struct PendingBatch {
     _guard: DecommitGuard,
 }
 
+/// Whether the first commit refused at the limit was said ([`commit_refused`]).
+static COMMIT_LIMIT_SAID: AtomicBool = AtomicBool::new(false);
+
+/// A commit of the arena's `[at, at + len)` the host refused with `error`:
+/// said, and recorded for the crash report at the commit limit. The first
+/// refusal at the limit is said in full; the rest are counted in the
+/// per-frame line ([`REFUSED_COMMIT`]).
+/// Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same lineage).
+fn commit_refused(at: usize, len: usize, error: &std::io::Error) -> TakeError {
+    if !larp_core::commit::is_commitment_limit(error) {
+        tracing::error!(
+            at = format_args!("{at:#x}"),
+            len = format_args!("{len:#x}"),
+            error = error.to_string(),
+            "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
+        );
+        return TakeError::NoRoom;
+    }
+    larp_core::commit::record_failure(
+        larp_core::commit::Subsystem::Pager,
+        at,
+        len,
+        larp_core::commit::ERROR_COMMITMENT_LIMIT,
+    );
+    if !COMMIT_LIMIT_SAID.swap(true, Relaxed) {
+        let figures = larp_core::commit::system_commit_mib();
+        tracing::error!(
+            at = format_args!("{at:#x}"),
+            len = format_args!("{len:#x}"),
+            error = error.to_string(),
+            committed_mib = figures.map(|f| f.committed_mib),
+            limit_mib = figures.map(|f| f.limit_mib),
+            "streamed memory: Windows refused to commit pages of the arena at its commit limit; the hand-out is              refused and the title told to evict streamed data. Close other applications, free disk space on the              page file drive, or increase the Windows paging file size (said once; further refusals are counted              in the per-frame line)"
+        );
+    }
+    TakeError::CommitLimit
+}
+
 #[derive(Default)]
 struct WarmPool {
     by_order: [VecDeque<WarmBlock>; MAX_ORDER + 1],
@@ -331,7 +369,18 @@ pub struct Title {
     /// `g_mem_stream_category_budgets`: [`CATEGORIES`] budgets of eight
     /// bytes each.
     pub categories: usize,
+    /// `g_sys_pause_q`, the title's pause reasons (a byte), of which
+    /// [`STREAMING_PAUSE`] is the one the commit-limit starvation goes by;
+    /// 0: none known (a refusal always starves).
+    pub pause: usize,
 }
+
+/// The bit of `g_sys_pause_q` held while the title holds the game until the
+/// streaming around a point is in: the pause a commit-limit refusal must
+/// not starve the pool in (starving it there trips the title's streaming
+/// deadlock break).
+/// Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same lineage).
+pub const STREAMING_PAUSE: u8 = 1 << 1;
 
 /// The title's streaming categories, each with a budget of its own.
 const CATEGORIES: usize = 10;
@@ -637,6 +686,17 @@ impl Locked<'_> {
         // SAFETY: the title's flag, a byte in its image.
         unsafe { (self.0.starved as *mut u8).write_volatile(1) }
     }
+
+    /// Whether the title holds the game until the streaming around a point
+    /// is in ([`STREAMING_PAUSE`] of `g_sys_pause_q`). Adapted from
+    /// larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same lineage).
+    fn streaming_pause(&self) -> bool {
+        // SAFETY: the title's pause reasons, a byte in its image, written
+        // under the title's own lock of its pause requests: a read without
+        // it sees the byte before or after a change, either of which is a
+        // state the title was in.
+        self.0.pause != 0 && unsafe { (self.0.pause as *const u8).read_volatile() } & STREAMING_PAUSE != 0
+    }
     fn peak(&self) {
         let used = self.used();
         // SAFETY: the title's peak, eight bytes in its image.
@@ -789,11 +849,14 @@ struct Attempt {
     used_warm: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum TakeError {
     Budget,
     NoRoom,
     ReclaimAndRetry,
+    /// The host refused the commit at the system's commit limit
+    /// (`larp_core::commit`).
+    CommitLimit,
 }
 
 /// Settles resting blocks in place, keeping the vector's allocation for later waits.
@@ -1009,9 +1072,12 @@ impl State {
             add(WARM_HITS, 1);
             attempt.used_warm = true;
             if committed < needed {
-                if !self.commit(page + committed, needed - committed) {
+                if let Err(why) = self.commit(page + committed, needed - committed) {
                     self.pending_decommits.push(PendingDecommit { page, order: Some(order), committed });
-                    return Err(TakeError::NoRoom);
+                    if why == TakeError::CommitLimit && attempt.allow_reclaim {
+                        return Err(TakeError::ReclaimAndRetry);
+                    }
+                    return Err(why);
                 }
             } else if committed > needed {
                 // Only the tail is decommitted. The buddy still belongs to
@@ -1035,34 +1101,51 @@ impl State {
             }
             return Err(TakeError::NoRoom);
         };
-        if !self.commit(page, needed) {
+        if let Err(why) = self.commit(page, needed) {
             self.buddy.give(page, order);
-            return Err(TakeError::NoRoom);
+            // The warm pool and pending whole-block decommits hold commit a
+            // reclaim would return to the system.
+            let has_reclaimable_commit =
+                attempt.used_warm || self.warm.bytes != 0 || self.pending_decommits.iter().any(|p| p.order.is_some());
+            if why == TakeError::CommitLimit && attempt.allow_reclaim && has_reclaimable_commit {
+                return Err(TakeError::ReclaimAndRetry);
+            }
+            return Err(why);
         }
         Ok(page)
     }
 
-    /// Only called for uncommitted pages, including the tail of a growing block.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    /// Only called for uncommitted pages, including the tail of a growing
+    /// block; the refusal's kind if the host refused ([`commit_refused`]).
+    fn commit(&self, page: u32, pages: u32) -> Result<(), TakeError> {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
         let (at, len) = (self.address(page), pages as usize * PAGE);
+        #[cfg(test)]
+        if let Some(error) = tests::forced_commit_error() {
+            return Err(commit_refused(at, len, &error));
+        }
         // SAFETY: inside the arena's reservation, which is ours.
         let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
+        // Read before anything else can set the thread's last error.
+        let error = done.is_null().then(std::io::Error::last_os_error);
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
-        if done.is_null() {
-            tracing::error!(
-                at = format_args!("{at:#x}"),
-                len = format_args!("{len:#x}"),
-                error = std::io::Error::last_os_error().to_string(),
-                "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
-            );
-            return false;
+        if let Some(error) = error {
+            return Err(commit_refused(at, len, &error));
         }
         add(COMMITS, 1);
         COMMITTED.fetch_add(len as u64, Relaxed);
-        true
+        Ok(())
+    }
+
+    /// Every warm block to the pending decommits: a commit refused at the
+    /// limit drains the warm pool, so its blocks decommit and return their
+    /// commit to the system.
+    /// Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same
+    /// lineage).
+    fn drain_warm_to_pending(&mut self) {
+        self.warm.evict_over(0, &mut self.pending_decommits);
     }
 
     fn decommit_at(base: usize, page: u32, pages: u32) -> bool {
@@ -1656,6 +1739,25 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8, allow
                 refused_any();
             }
             TakeError::Budget => {}
+            TakeError::CommitLimit => {
+                add(REFUSED_COMMIT, 1);
+                refused_any();
+                // The host is at its commit limit: drain the warm pool so
+                // its blocks decommit and return their commit to the
+                // system. Outside the title's streaming pause, tell the
+                // title its pool is starved so its streaming evicts what
+                // it holds and the returned blocks return their commit to
+                // the system. Inside the streaming pause the pool cannot
+                // evict, and starving it for three looks walks the title
+                // into its streaming deadlock break: wait out a transient
+                // limit instead. The arena's room alone does not starve it.
+                // Adapted from larpcity/larp 9704be8d (#6784,
+                // GPL-3.0-or-later, same lineage).
+                st.drain_warm_to_pending();
+                if !t.streaming_pause() {
+                    t.starve();
+                }
+            }
         }
         add(REFUSED_MAPS, 1);
         return Handed::Refused(refusal_kind);
@@ -1832,6 +1934,8 @@ const TRIMS: usize = 13;
 const REFUSED_BUDGET: usize = 14;
 const REFUSED_MAPS: usize = 15;
 const REFUSED_ROOM: usize = 16;
+/// Hand-outs refused at the host's commit limit (`TakeError::CommitLimit`).
+const REFUSED_COMMIT: usize = 17;
 const RESTED: usize = 21;
 const COMMITS: usize = 22;
 const DECOMMITS: usize = 23;
@@ -2020,7 +2124,8 @@ pub(crate) fn line(frames: f64) {
         "streamed memory per frame (the layer's allocator): handed out {:.1} CPU blocks, {:.1} GPU blocks, {:.1} CPU \
          slot runs, {:.1} GPU slot runs ({:.1} new small pages); given back {:.1} CPU blocks, {:.1} GPU blocks, \
          {:.1} CPU slot runs, {:.1} GPU slot runs ({:.1} small pages emptied, {:.2} trims, {:.2} blocks made small \
-         pages); refused {:.2} for the budget, {:.2} maps undone, {:.2} for room in the arena; blocks given back \
+         pages); refused {:.2} for the budget, {:.2} maps undone, {:.2} for room in the arena, {:.2} at the host's \
+         commit limit; blocks given back \
          under a read {:.2} (resting now {}); now in use {:.1} MB by its count, {:.1} MB by the title's \
          (g_mem_stream_pool_used, budget {:.1} MB), arena committed {:.1} MB ({:.1} commits and {:.1} decommits a \
          frame, {:.3} ms in them); warm pool {:.1} MB ({:.1} hits, {:.1} misses, {:.1} evicted); \
@@ -2043,6 +2148,7 @@ pub(crate) fn line(frames: f64) {
         c[REFUSED_BUDGET],
         c[REFUSED_MAPS],
         c[REFUSED_ROOM],
+        c[REFUSED_COMMIT],
         c[RESTED],
         resting,
         mb(counted),
@@ -2099,6 +2205,7 @@ mod tests {
             starved: (&raw mut starved) as usize,
             peak: (&raw mut peak) as usize,
             categories: 0,
+            pause: 0,
         };
         // This isolated pool has no concurrent users and needs no title lock.
         let t = Locked(&title);
@@ -2367,9 +2474,27 @@ mod tests {
     static TEST_TITLE_LOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static TEST_WRITING: AtomicUsize = AtomicUsize::new(0);
     pub(super) static FAIL_DECOMMIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    thread_local! {
+        /// The OS error the next commit of the arena on this thread fails
+        /// with, before the host is asked ([`State::commit`]), once.
+        static COMMIT_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The error a test set for this commit ([`fail_next_commit`]), taken.
+    pub(super) fn forced_commit_error() -> Option<std::io::Error> {
+        COMMIT_ERROR.with(std::cell::Cell::take).map(std::io::Error::from_raw_os_error)
+    }
+
+    /// The next commit of the arena on this thread fails with the OS error
+    /// `code`.
+    fn fail_next_commit(code: i32) {
+        COMMIT_ERROR.with(|c| c.set(Some(code)));
+    }
     static TEST_USED: AtomicU64 = AtomicU64::new(0);
     static TEST_BUDGET: AtomicU64 = AtomicU64::new(0);
     static TEST_STARVED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    static TEST_PAUSE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
     static TEST_PEAK: AtomicU64 = AtomicU64::new(0);
     static TEST_CATEGORIES: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
 
@@ -2397,6 +2522,7 @@ mod tests {
             TEST_USED.store(0, Relaxed);
             TEST_BUDGET.store(budget, Relaxed);
             TEST_STARVED.store(0, Relaxed);
+            TEST_PAUSE.store(0, Relaxed);
             TEST_PEAK.store(0, Relaxed);
             install(
                 Title {
@@ -2408,6 +2534,7 @@ mod tests {
                     starved: TEST_STARVED.as_ptr() as usize,
                     peak: TEST_PEAK.as_ptr() as usize,
                     categories: TEST_CATEGORIES[0].as_ptr() as usize,
+                    pause: TEST_PAUSE.as_ptr() as usize,
                 },
                 |at, len| (at..at + len).contains(&TEST_WRITING.load(Relaxed)),
                 None,
@@ -3340,6 +3467,86 @@ mod tests {
         let waited = waiter.join();
         assert!(waited < Duration::from_secs(1), "notify_freed should wake parked waiter promptly (waited {waited:?})");
         assert_all_waiters_zero();
+    }
+
+    /// A map whose commit the host refuses at its commit limit is refused
+    /// with nothing handed out, counted apart from the arena's room, and
+    /// the title's pool is marked starved, so its streaming evicts and the
+    /// blocks it gives back return their commit to the system. A commit
+    /// refused for another reason starves nothing, and with no refusal the
+    /// same map is handed out.
+    /// Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same
+    /// lineage).
+    #[test]
+    fn a_commit_refused_at_the_limit_starves_the_title_and_is_counted() {
+        use larp_core::commit::{ERROR_COMMITMENT_LIMIT, Subsystem, last_failure};
+        // ERROR_INVALID_ADDRESS (winerror.h): a refusal not for the limit.
+        const OTHER_ERROR: i32 = 487;
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _arena = TestArena::open(4, (4 * PAGE) as u64);
+        reset_refusal_spin();
+        // Only this thread's forced refusals reach this count.
+        let at_limit = || FRAME[REFUSED_COMMIT].load(Relaxed);
+        let before = at_limit();
+        let nothing_handed_out = || state().as_ref().is_some_and(|s| s.blocks.is_empty() && s.small.is_empty());
+
+        // A block's commit refused at the limit.
+        let mut block = single_virtual_map((2 * PAGE) as u64);
+        fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        // SAFETY: a valid 1-virtual-chunk resource map for the call.
+        assert!(!unsafe { alloc_map(block.as_mut_ptr()) });
+        assert!(forced_commit_error().is_none(), "the block's commit took the refusal");
+        assert_eq!(TEST_STARVED.load(Relaxed), 1, "the title is told to evict");
+        assert_eq!(at_limit() - before, 1);
+        assert_eq!(TEST_USED.load(Relaxed), 0);
+        assert!(nothing_handed_out());
+        assert!(last_failure().is_some_and(|f| f.subsystem == Subsystem::Pager && f.os_error == ERROR_COMMITMENT_LIMIT));
+
+        // A new small page's commit refused at the limit.
+        TEST_STARVED.store(0, Relaxed);
+        let mut small = single_virtual_map(SLOT as u64);
+        fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        // SAFETY: as above.
+        assert!(!unsafe { alloc_map(small.as_mut_ptr()) });
+        assert!(forced_commit_error().is_none(), "the small page's commit took the refusal");
+        assert_eq!(TEST_STARVED.load(Relaxed), 1);
+        assert_eq!(at_limit() - before, 2);
+        assert_eq!(TEST_USED.load(Relaxed), 0, "the small page went back uncharged");
+        assert!(nothing_handed_out());
+
+        // Control: inside the title's streaming pause, a commit-limit refusal
+        // is still counted at the limit but must not starve the pool (starving
+        // while paused walks the title into its streaming deadlock break).
+        TEST_STARVED.store(0, Relaxed);
+        TEST_PAUSE.store(STREAMING_PAUSE, Relaxed);
+        fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        // SAFETY: as above.
+        assert!(!unsafe { alloc_map(block.as_mut_ptr()) });
+        assert!(forced_commit_error().is_none(), "the paused block's commit took the refusal");
+        assert_eq!(TEST_STARVED.load(Relaxed), 0, "must not starve during streaming pause");
+        assert_eq!(at_limit() - before, 3);
+        assert!(nothing_handed_out());
+        TEST_PAUSE.store(0, Relaxed);
+
+        // Control: another refusal of the host starves nothing and is not
+        // counted at the limit.
+        TEST_STARVED.store(0, Relaxed);
+        fail_next_commit(OTHER_ERROR);
+        // SAFETY: as above.
+        assert!(!unsafe { alloc_map(block.as_mut_ptr()) });
+        assert!(forced_commit_error().is_none(), "the block's commit took the refusal");
+        assert_eq!(TEST_STARVED.load(Relaxed), 0);
+        assert_eq!(at_limit() - before, 3);
+        assert!(nothing_handed_out());
+
+        // Control: nothing refused, the same map is handed out.
+        // SAFETY: as above.
+        assert!(unsafe { alloc_map(block.as_mut_ptr()) });
+        assert_eq!(TEST_STARVED.load(Relaxed), 0);
+        assert_eq!(TEST_USED.load(Relaxed), 2 * PAGE as u64);
+        // SAFETY: `block` is live.
+        unsafe { free_map(block.as_mut_ptr()) };
+        assert_eq!(TEST_USED.load(Relaxed), 0);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Shared plumbing for every larp crate and tool.
 //!
-//! * [`config`]: where the user's files live (never inside the repository).
+//! * [`commit`]: Windows' commit limit: refusals recorded for the crash
+//!   report, and the messages that say them.
 //! * [`cpu`]: the CPU the process runs on, its instruction sets and its
 //!   hybrid P/E topology, read from CPUID once.
 //! * [`affinity`]: the logical processors the OS gives this process,
@@ -10,6 +11,7 @@
 //! * [`logging`]: one tracing setup for all binaries.
 
 pub mod affinity;
+pub mod commit;
 pub mod config;
 pub mod cpu;
 pub mod logging;
