@@ -512,11 +512,6 @@ fn prepare_command_for_adapter(
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
-    let saved_settings = if paths.data_dir.is_absolute() {
-        settings::load(&paths.data_dir).unwrap_or_default()
-    } else {
-        Values::new()
-    };
     match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
         Ok(Some(mfg)) => {
             child.env("LARP_MFG_UNLOCKER", mfg);
@@ -553,10 +548,19 @@ fn prepare_command_for_adapter(
         child.env("LARP_MIP_BIAS", bias.to_string());
     }
     // GPU crash diagnostics: the engine's device-removed data (DRED) switch,
-    // set only when on. Not managed: a `LARP_D3D12_DRED` a user set by hand
-    // is a diagnostic override and still reaches the game with this off.
-    if launch.gpu_crash_diagnostics {
-        child.env("LARP_D3D12_DRED", "1");
+    // set only when on. `hw` keeps the breadcrumbs and faulting address
+    // without changing how lists are sent; `1` also notes what each command
+    // runs, and stops folding barriers and parking lists. Not managed: a
+    // `LARP_D3D12_DRED` a user set by hand is a diagnostic override and
+    // still reaches the game with this off.
+    match launch.gpu_crash_diagnostics.as_str() {
+        "basic" => {
+            child.env("LARP_D3D12_DRED", "hw");
+        }
+        "detailed" => {
+            child.env("LARP_D3D12_DRED", "1");
+        }
+        _ => {}
     }
     // Auto inherits both overrides, including a disabled HID reader. Native
     // wins over SDL in the runtime, so reset that preference when requesting
@@ -3075,7 +3079,7 @@ mod tests {
         cfg.launch.ultrawide = true;
         cfg.launch.mip_bias = Some(-0.5);
         cfg.launch.ds_input = PlayStationInput::Native;
-        cfg.launch.gpu_crash_diagnostics = true;
+        cfg.launch.gpu_crash_diagnostics = "detailed".into();
         check(
             &cfg,
             &[
@@ -3408,7 +3412,7 @@ mod tests {
         launch.mip_bias = Some(-0.5);
         launch.kept_mips_mb = Some(1024);
         launch.dstorage_cache_gb = Some(4);
-        launch.gpu_crash_diagnostics = true;
+        launch.gpu_crash_diagnostics = "basic".into();
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
         let set: Vec<String> = child
             .get_envs()
@@ -3459,7 +3463,7 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!(!config.launch.gpu_crash_diagnostics, "off by default");
+        assert_eq!(config.launch.gpu_crash_diagnostics, "off", "off by default");
         let launch_env = |child: &Command, name: &str| {
             child
                 .get_envs()
@@ -3473,7 +3477,7 @@ mod tests {
             // No explicit assignment or removal, even when inherited.
             assert!(!child.get_envs().any(|(k, _)| k.eq_ignore_ascii_case(key)));
         }
-        config.launch.gpu_crash_diagnostics = true;
+        config.launch.gpu_crash_diagnostics = "detailed".into();
         for (mode, hid, sdl) in [
             (PlayStationInput::Native, "native", "0"),
             (PlayStationInput::Sdl, "auto", "1"),

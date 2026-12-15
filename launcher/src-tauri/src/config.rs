@@ -75,6 +75,31 @@ mod ds_input {
     }
 }
 
+/// Migrates `gpuCrashDiagnostics` values: this fork earlier stored a bool
+/// (`true` set LARP_D3D12_DRED=1 — what "detailed" means now), and the option
+/// is a three-way string since. A plain string passes through.
+mod gpu_diagnostics {
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Bool(bool),
+            Text(String),
+        }
+        match Saved::deserialize(deserializer)? {
+            Saved::Text(mode) => Ok(mode),
+            Saved::Bool(true) => Ok("detailed".into()),
+            Saved::Bool(false) => Ok("off".into()),
+        }
+    }
+
+    pub fn serialize<S: Serializer>(value: &String, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
@@ -105,7 +130,13 @@ pub struct LaunchOptions {
     pub weather_fix: bool,
     /// Restore missing rainfall during free roam.
     pub rain_fix: bool,
-    pub gpu_crash_diagnostics: bool,
+    /// Off / basic (LARP_D3D12_DRED=hw: auto-breadcrumbs and the page fault) /
+    /// detailed (LARP_D3D12_DRED=1: also notes what each command runs, at the cost
+    /// of barrier folding and list parking — slower, and the timing change can
+    /// hide the crash being chased). Older configs stored this as a bool
+    /// (on meant what detailed means now); the `gpu_diagnostics` module migrates them.
+    #[serde(with = "gpu_diagnostics")]
+    pub gpu_crash_diagnostics: String,
     #[serde(flatten, with = "ds_input")]
     pub ds_input: PlayStationInput,
     pub ds_triggers: bool,
@@ -146,7 +177,7 @@ impl Default for LaunchOptions {
             async_compute: true,
             weather_fix: false,
             rain_fix: false,
-            gpu_crash_diagnostics: false,
+            gpu_crash_diagnostics: "off".into(),
             ds_input: PlayStationInput::Auto,
             ds_triggers: true,
             ds_trigger_strength: "strong".into(),
@@ -375,6 +406,10 @@ impl Config {
             "Choose a ray tracing mode"
         );
         ensure!(
+            matches!(options.gpu_crash_diagnostics.as_str(), "off" | "basic" | "detailed"),
+            "Choose a GPU crash diagnostics mode"
+        );
+        ensure!(
             SUPPORTED_LANGUAGES.contains(&self.language.as_str()),
             "Choose a supported launcher language"
         );
@@ -580,6 +615,28 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_crash_diagnostics_migrates_the_checkbox_and_round_trips_one_choice() {
+        for (json, expected) in [
+            (r#"{}"#, "off"),
+            (r#"{"launch":{}}"#, "off"),
+            (r#"{"launch":{"gpuCrashDiagnostics":false}}"#, "off"),
+            (r#"{"launch":{"gpuCrashDiagnostics":true}}"#, "detailed"),
+            (r#"{"launch":{"gpuCrashDiagnostics":"basic"}}"#, "basic"),
+            (r#"{"launch":{"gpuCrashDiagnostics":"detailed"}}"#, "detailed"),
+        ] {
+            let config: Config = serde_json::from_str(json).unwrap();
+            assert_eq!(config.launch.gpu_crash_diagnostics, expected, "{json}");
+        }
+        // Round-trips as the new selection either way.
+        let mut config = Config::default();
+        config.launch.gpu_crash_diagnostics = "basic".into();
+        let saved = serde_json::to_string(&config).unwrap();
+        assert!(saved.contains("\"gpuCrashDiagnostics\":\"basic\""), "{saved}");
+        let reloaded: Config = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reloaded.launch.gpu_crash_diagnostics, "basic");
+    }
 
     #[test]
     fn runner_check_uses_both_selected_and_resolved_names() {

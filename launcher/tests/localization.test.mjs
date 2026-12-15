@@ -570,7 +570,7 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
   const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
   const refine = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'refineFailureNotice')
   const state = {
-    t, launchFields, config: { launch: { gpuCrashDiagnostics: false, console: 'series-x' } },
+    t, launchFields, config: { launch: { gpuCrashDiagnostics: 'off', console: 'series-x' } },
     setupChecks: [{ title: 'Pagefile', fix: true }], isBulkSetupFix: () => true, settingValue: () => 'default',
   }
   runInNewContext(ts.transpileModule(refine.getText(), {
@@ -593,7 +593,7 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
     }
   }
   await setLanguage('en', null)
-  state.config.launch.gpuCrashDiagnostics = true
+  state.config.launch.gpuCrashDiagnostics = 'basic'
   for (const suffix of ['Check the driver and see launcher.log for details.', 'debug layer: ' + hung + '.',
     hung.replace('0006', '0007') + '.', reset + '. ' + hung + '.']) {
     assert.equal(notice(prefix + suffix).text, 'GPU failure (0x887A0005)')

@@ -15,6 +15,7 @@ import {
   advancedGroup,
   advancedGroups,
   advancedOverrideFields,
+  advancedTroubleshootingFields,
   autoCenterOptions,
   autoPadLayoutControl,
   automaticSwitchOptions,
@@ -520,7 +521,7 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
     const reason = kind === 'play'
       ? /^GPU failure \(0x887A0005\)\. (DXGI_ERROR_DEVICE_HUNG \(0x887A0006\)|DXGI_ERROR_DEVICE_RESET \(0x887A0007\))\.$/.exec(raw)?.[1]
       : undefined
-    const details = kind === 'play' && !config.launch.gpuCrashDiagnostics
+    const details = kind === 'play' && config.launch.gpuCrashDiagnostics === 'off'
       ? launchFields.find(field => field.key === 'gpuCrashDiagnostics') : undefined
     let text = t('GPU failure (0x{0})', gpuCode.toUpperCase())
     if (reason) text += ' · ' + reason
@@ -2496,6 +2497,14 @@ function drawSettingsTabContent(): void {
       <div class="adv-section">
         <h3 class="adv-section-title">${tx('Overrides & Entitlements')}</h3>
         <div class="flat-rows">${overridesHtml}</div>
+      </div>`
+  }
+  const troubleshootingHtml = filterKeys(advancedTroubleshootingFields, 'Troubleshooting', 'troubleshooting crash diagnostics device removed dred')
+  if (troubleshootingHtml) {
+    sections += `
+      <div class="adv-section">
+        <h3 class="adv-section-title">${tx('Troubleshooting')}</h3>
+        <div class="flat-rows">${troubleshootingHtml}</div>
       </div>`
   }
   if (untestedGroupsHtml) {
