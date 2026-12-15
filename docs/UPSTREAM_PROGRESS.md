@@ -6,7 +6,9 @@ Running totals under the upstream PR & issue protocol (brief: 200+ PRs,
 | Session | Date | PRs merged | Issues dispositioned | Notes |
 |---|---|---|---|---|
 | 6 | 2026-12-15 | 10 | 6 | First protocol session. Full triage of all 678 open PRs + 1283 open issues (docs/UPSTREAM_TRIAGE_2026-12-15.md). PRs: 1020, 1324*, 1065*, 895*, 1248, 1321, 1124, 1291, 368, 427 (* = split/re-implemented). Issue verdicts: 299 fixed-by-merge, 244 already-fixed, 308 not-a-code-bug, 122 deferred, 283 not-actionable, 362 in-diagnosis. Skipped: 856 & 1110 duplicate, 1059 excluded (Proton), 2600/2608/2613 blocked |
-| — | — | **10 / 200** | **6 / 100** | Running total |
+| 8 | 2026-12-15 | 2 | 0 | First lane to finish today: #1247 session-watch memory line (cherry-pick d3a3e53, RUNTIME_ONLY both-sides), #1246 sun-shadow rounded point samples (521a5c02, kept fork's classifier_flags form, table 15→16). Plus: 926b76c absorption (latewarp installer half is launcher work outside the PR count), CI-red fix (draw.rs imports), launcher test-suite repair (87/87 + tsc, was silently broken since 5ff48e4), Linux-dxc closes the apps/larp sandbox blind spot. Deferred: #1294/#1250/#1251 (then landed by session 9) |
+| 9 | 2026-12-15 | 8 | 1 | Parallel lane, memory/disk + stability priority: PRs 1273, 2607, 833, 1251, 1294, 1146, 1250, 1270. The 3ab56a9/926b76c absorption and fork fixes were duplicated with session 8 and dropped at rebase. Issue verdicts: 1379 deferred-partial (engine-side cache pruning landed; launcher setting pending) |
+| — | — | **20 / 200** | **7 / 100** | Running total |
 
 Sessions 1–5 (harvest protocol, pre-dating this brief) are recorded in
 HARVEST_REPORT.md; their integrations are not counted toward the 200/100
@@ -16,6 +18,3 @@ Issue disposition categories used: fixed-by-merge, already-fixed
 (baseline), not-a-code-bug, deferred (needs live title/hardware),
 not-actionable, in-diagnosis. Only verified outcomes are counted; no issue
 is closed to hit a number.
-
-| 8 | 2026-12-15 | 2 | 0 | My-lane P1s: #1247 session-watch memory line (cherry-pick d3a3e53, RUNTIME_ONLY both-sides), #1246 sun-shadow rounded point samples (521a5c02, kept fork's classifier_flags form, table 15→16). Plus: 926b76c absorption (see session notes — the latewarp installer half is launcher work outside the PR count), CI-red fix (draw.rs imports), launcher test-suite repair (87/87 + tsc, was silently broken since 5ff48e4), Linux-dxc closes the apps/larp sandbox blind spot. Deferred: #1294/#1250/#1251 (next-session queue) |
-| — | — | **12 / 200** | **6 / 100** | Running total |

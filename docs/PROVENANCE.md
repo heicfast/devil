@@ -177,3 +177,29 @@ Research corpus cloned under `/home/z/research/` (13 repos: xenia, xenia-canary,
 - Deferred: larp-amd hitch.rs/sysreport.rs/vramtrace.rs/frametimes.rs (our
   HITCH_* slots already cover the v0.7.5-era surface; full module needs
   careful submitzones wiring).
+
+## Session 9 — 2026-12-15: memory/disk + stability PR batch (parallel lane)
+
+Ran in parallel with the other lane's session 8 (which landed the v0.7.5
+absorption, #1247 and #1246). This session's Part A (3ab56a9, 926b76c,
+CI-gate fix, launcher repair) duplicated that work and was dropped in the
+rebase; the rows below are the PR landings that survived.
+
+All upstream code is GPL-3.0 from skuza-oss/vodka (same license family as
+this fork). No new third-party files were introduced; the launcher's
+`same-file` dependency was already in the lockfile (notify transitive) and
+is now declared as upstream declares it.
+
+| Fork commit | Source | Mode |
+|---|---|---|
+| b5d8b6b | vodka#1273 (f9be3ca, HungLe17) | cherry-pick -x (PR based on the fork merge-base) |
+| 91712f2 | vodka#2607 (a59204d) | cherry-pick -x; README resolved both-sides |
+| 2ade9aa, d57fbbf, 08b53a2 | vodka#833 (4272bf9, 718bc78, 2634bbf) | cherry-pick ×3; TLS callback bounds fix + 22 tests |
+| 5f556bb | vodka#1251 (19d9369) | cherry-pick + both-sides resolution; `stores_any` field added to the fork's test helpers |
+| 533fa21, a7a78fc | vodka#1294 (16bbe47, 960f3d9) | cherry-pick ×2; `free_tests` dropped (old Free/BLOCK API superseded by the fork's BTreeMap free list) |
+| 4887cee, 928525c | vodka#1146 (5e47513, 8100a2a) | cherry-pick ×2; dead `on_wine()` removed again; env lists combined |
+| 7d2d1a5 | vodka#1250 (795beee) | cherry-pick + resolution; `ffx`/`fsr`/`xess`/`xefg`/`fsrfg` modules excluded from lib.rs; AMD-free wiring |
+| d303c49 | vodka#1270 (02b6ddb) | cherry-pick + resolution; `left_out_on_amd` AMD GLASS-prepass filter dropped; `Variant` adaptation |
+
+Skipped with evidence: a96eef4 (managed-envs rework dep), 9aee551
+(Linux-runner QA2 UX), #1294's `free_tests` (superseded free-list API).
