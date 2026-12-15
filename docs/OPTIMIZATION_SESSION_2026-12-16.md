@@ -97,6 +97,25 @@ dropped as the duplicate), and the launcher test suite's sandbox gap
   lane's be49165 already landed MVFG as the vendor-neutral choice after
   this session's audit of it.
 
+## Addendum: the xmem CI-red repair (cross-lane)
+
+The first Windows run that survived the push race (684bb02) failed three
+late-commit tests of the xmem lane's 9be9c6c graft — landed unexercised,
+like every test in the cancelled runs before it. This lane root-caused
+all three (the walk's span coalescing vs the injector's per-page fault;
+the console's size-0 MEM_RELEASE against the host's placeholder extent;
+the missing forget of a reused span) and prepared a repair — which the
+xmem lane's own repair (504405a + 3932aa8) then collided with at
+rebase. Per the house rule the duplicate was dropped, theirs kept; two
+impl completions their own assertions still needed were re-landed on
+top (`fix(xmem): complete the late-commit repair`): the walk's
+reuse-rejection branch now forgets the stale records over what it saw
+(the `forgotten` their test asserts), and the free hook translates the
+console's size-0 to the placeholder's own extent for the host's
+PRESERVE form (the translation their commit message itself diagnoses).
+The third item (the injector span keying) their test rework replaces
+with upstream's joined-gap shape.
+
 ## Next-session candidates (this lane)
 
 - `LARP_JOIN_WAKE=report` needs a hardware run on the retail build to
