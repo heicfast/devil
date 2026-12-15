@@ -545,7 +545,12 @@ fn load_from_with_exe(
     // Read it through the read-only catalog mapping so a warm manifest of
     // many entries keeps the file out of private memory.
     let valid_len = |bytes: &[u8]| decode_whole(bytes, &identity);
+    // Catalog::open maps a missing file to an empty catalog; here that is no
+    // manifest at all rather than an invalid one, while an empty-but-present
+    // or damaged file stays an invalid manifest (a torn tail is rebuilt).
+    let missing = path.symlink_metadata().is_err();
     let read = match Catalog::open(&path, valid_len) {
+        Ok(_catalog) if missing => Err("none"),
         Ok(catalog) => decode(catalog.bytes(), &identity).ok_or("invalid manifest"),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err("none"),
         Err(e) => {
