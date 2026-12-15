@@ -534,8 +534,21 @@ fn prepare_command_for_adapter(
             .env("LARP_DLSS_INT8", &launch.dlss_int8)
             .env("LARP_DLSS_INT8_DIR", dir);
     }
+    // An explicit LARP_RT=off/hardware from the environment reaches both
+    // Play and shader preparation (vodka #1590, #1570): diagnostics for the
+    // ray-tracing path (#1568). The managed-keys clear above removed the
+    // inherited value, so this reads the launcher's own environment; other
+    // values keep the default (and the manifest identity with it).
+    let rt = match std::env::var("LARP_RT").as_deref() {
+        Ok(mode) => match mode.trim() {
+            m if m.eq_ignore_ascii_case("off") => Some("off"),
+            m if m.eq_ignore_ascii_case("hardware") => Some("hardware"),
+            _ => None,
+        },
+        _ => None,
+    };
     child
-        .env("LARP_RT", "hardware")
+        .env("LARP_RT", rt.unwrap_or("hardware"))
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.
@@ -3035,6 +3048,59 @@ mod tests {
         }
         assert!(!cfg.paths.data_dir.exists());
         assert!(!cfg.paths.game_dir.join("bindings.ini").exists());
+    }
+
+    /// Env-var mutation is process-global: the value-setting tests hold
+    /// this lock while a variable is set, and the variable is removed when
+    /// the guard drops.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn test_env_guard(name: &'static str, value: &str) -> EnvGuard<'static> {
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: every value-setting test holds ENV_LOCK, so no other
+        // thread of the test binary reads the environment while it is set;
+        // the guard removes the variable before the lock is released.
+        unsafe { std::env::set_var(name, value) };
+        EnvGuard { name, _lock: guard }
+    }
+
+    struct EnvGuard<'a> {
+        name: &'static str,
+        _lock: std::sync::MutexGuard<'a, ()>,
+    }
+
+    impl Drop for EnvGuard<'_> {
+        fn drop(&mut self) {
+            // SAFETY: as above, under ENV_LOCK.
+            unsafe { std::env::remove_var(self.name) };
+        }
+    }
+
+    #[test]
+    fn ray_tracing_override_reaches_shader_preparation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cfg = shader_config(root);
+        // The value is normalized; anything but off/hardware keeps the
+        // hardware default that the warm manifest identity hashes.
+        for (input, mode) in [
+            (Some(" off "), "off"),
+            (Some("OFF"), "off"),
+            (Some("Hardware"), "hardware"),
+            (Some(""), "hardware"),
+            (Some("invalid"), "hardware"),
+            (None, "hardware"),
+        ] {
+            let guard = input.map(|v| test_env_guard("LARP_RT", v));
+            let child =
+                prepare_command_for_adapter(&cfg, root, Kind::Shaders, None).unwrap();
+            assert_eq!(
+                child_env(&child, "LARP_RT").and_then(|v| v.to_str()),
+                Some(mode),
+                "{input:?}"
+            );
+            drop(guard);
+        }
     }
 
     #[test]
