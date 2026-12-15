@@ -258,3 +258,33 @@ is the only real CI verdict (ci-watch.sh in scripts/ polls for one); the
 llvm-mingw toolchain needs the `-posix` name symlinks for the current
 win-check.sh; and target/debug (4.3G incremental) is safe to delete when
 the disk fills.
+
+
+## Session 14 (2026-12-15, later): the xmem late-commit port (larp #6901)
+
+Our xmem.rs had no machinery for a fixed-address `MEM_COMMIT` inside a
+64 KiB-page reservation (the placeholder the physical pages map into
+later): the request fell through to the host VirtualAlloc2, which a
+placeholder refuses — the old code's own comment called it a shortcut
+("the title's 23 calls never do"). Titles that commit part of such a
+reservation got ERROR_INVALID_ADDRESS and their own failure path ran.
+
+Ported larp's #6901 machinery onto our structures (commit `9be9c6c`):
+the placeholder walk (gaps become write-watched private pages, private
+spans recommit or re-protect with PriorState rollback, views commit
+through the section), replace_placeholder reusing our join/join_split,
+Physical gaining private_commits/reports_placeholders/forget_range, the
+XMemVirtualAlloc dispatch, and the title_virtual_free release hook that
+keeps the placeholder records true across the title's own VirtualFree
+(`release_module`). Six adapted late-commit tests.
+
+Adaptations (documented in PROVENANCE): our host_alloc/
+allocate_with_cushion path and process-wide WorkingSet statistics kept;
+the title-memory walk and RESERVATIONS recording not carried. Validated:
+Windows-target check --tests zero warnings, workspace win-check green,
+clippy --lib -D warnings clean.
+
+Assessment note for the record: this session began by re-reading what
+looked like our tree already carrying the machinery — that was larp's
+file, read from the harvest repo after a cwd reset. The gap was real,
+the port was real, and it is now on main behind CI.
