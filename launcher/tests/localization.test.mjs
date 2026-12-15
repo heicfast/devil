@@ -159,6 +159,28 @@ test('Frame Warp and reach stay localized for the F10-facing strings and runtime
   // settings.ini, see the settings.rs contract), so there is no launcher
   // title-setting row to render. What the launcher does owe the user:
   // localized descriptions, tab ordering, and the latewarp runtime entry.
+
+test('Perf Alerts follows overlay size and localizes the native F11 hint and all three modes', async () => {
+  const key = 'perf_alerts'
+  assert.equal(graphicsTabFields[graphicsTabFields.indexOf('panel_scale') + 1], key)
+  const settings = read('../../crates/larp-game/src/settings.rs')
+  const [, label, about] = settings.match(/key: "perf_alerts",\s*page: Page::Picture,\s*label: "([^"]+)",\s*about: "([^"]+)"/)
+  const options = segmentedTitleControls[key]
+  assert.deepEqual(options.map(o => o.value), ['auto', 'always', 'off'])
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.notEqual(t(label), label, code)
+    assert.notEqual(t(about), about, code)
+    assert.ok(t(about).includes('F11'), code)
+    for (const current of ['default', 'auto', 'always', 'off']) {
+      const html = renderChoices('setting', key, label, current, options)
+      const checked = [...html.matchAll(/data-seg-value="([^"]+)"\s+aria-checked="true"/g)]
+      assert.deepEqual(checked.map(m => m[1]), [current === 'default' ? 'auto' : current], code)
+    }
+  }
+})
+
+test('Frame Warp and reach show localized requirements and preserve degree choices', async () => {
   const warp = { key: 'frame_warp', label: 'Reflex 2 Frame Warp' }
   const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach' }
   assert.equal(upscalingTabFields[upscalingTabFields.indexOf(warp.key) + 1], reach.key)
