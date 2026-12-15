@@ -74,3 +74,29 @@ Windows-target `cargo check --tests` and clippy on larp-shader/larp-gpu:
 zero errors, zero new warnings. larp-shader's host tests cannot link on
 Linux (validator.rs's Windows APIs, pre-existing); its tests run on
 Windows CI, which was the final gate for `986db94`.
+
+## Addendum — the CI-red repairs (4349a49)
+
+The one Windows run that executed the suite on the session's commits
+(db85c87's, later cancelled by a newer push) showed **1124 passed, 2
+failed**; both failures were deterministic and both are repaired:
+
+- mine: the pre-tail trace test wrote its entry directly to `path_for`'s
+  path, whose directory the store makes when it writes — NotFound on
+  Windows. The parent is made first now.
+- the parallel lane's: `trim_decision` held its interval for a clock that
+  went backwards, contradicting the working-set trim's own test (a
+  backwards clock says nothing about the time since the last trim; the
+  trim is the safe side under a RAM floor). All ten of the test's
+  assertions verified standalone after the fix.
+
+The repairs' validating run kept being superseded by the parallel lanes'
+continuous pushes (the last-tip-wins pattern of the day); they ride the
+next completing run. Local gates — Windows-target `cargo check --tests`
+and clippy, larp-shader and larp-gpu — are green on every commit of this
+session.
+
+Also landed after the session record above: `577f14c` —
+`LARP_UNBOUNDED_TRACE` is itself a translation audit, so the warm
+manifest must not hash it (the parallel lane's `6bea89` fix for its own
+audit switches, extended to mine before it bit anyone).
