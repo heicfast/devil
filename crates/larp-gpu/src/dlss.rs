@@ -233,6 +233,20 @@ pub fn not_used(why: &str) {
     let _ = NOT_USED.set(why.to_owned());
 }
 
+/// `Not there: {why}.` naming the upscaler whose runtime reported the
+/// error, when the asked-for one has a recorded detail (vodka a99e7d9's
+/// `unavailable`, reduced to this fork's single-DLSS MISSING table).
+fn unavailable(asked: u32, why: &str) -> String {
+    let detail = asked
+        .checked_sub(1)
+        .and_then(|i| MISSING.get(i as usize))
+        .and_then(|slot| slot.get());
+    match detail {
+        Some(error) => format!("Not there: {why}. {}: {error}.", name(asked)),
+        None => format!("Not there: {why}."),
+    }
+}
+
 /// What is asked for is taken while the title runs.
 pub fn live() -> bool {
     NOT_USED.get().is_none() && RESET_REQUEST.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
@@ -243,7 +257,7 @@ pub fn live() -> bool {
 /// when what is asked is taken; empty with nothing to say.
 pub fn status() -> String {
     if let Some(why) = NOT_USED.get() {
-        return format!("Not there: {why}.");
+        return unavailable(ASKED_UPSCALER.load(Relaxed), why);
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
@@ -2033,6 +2047,18 @@ mod tests {
         Console, DLSS, OWN, QUALITY, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
+
+    #[test]
+    fn unavailable_names_the_asked_upscalers_recorded_error_only() {
+        // vodka a99e7d9's unavailable test, reduced to this fork's
+        // single-runtime MISSING table: a recorded detail is appended for
+        // the DLSS slot; anything else stays the plain "Not there" line.
+        let detail = super::OnceLock::from("driver too old".to_owned());
+        let saved = std::mem::replace(&mut super::MISSING[0], detail);
+        assert_eq!(super::unavailable(DLSS, "none"), "Not there: none. DLSS: driver too old.");
+        assert_eq!(super::unavailable(super::DEFAULT, "none"), "Not there: none.");
+        let _ = std::mem::replace(&mut super::MISSING[0], saved);
+    }
 
     #[test]
     fn frame_history_forwards_the_evaluated_reset_across_gaps_and_switches() {
