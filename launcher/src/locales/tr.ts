@@ -242,6 +242,7 @@ export default {
   "D-Right": "Sağ yön tuşu",
   "D-Up": "Yukarı yön tuşu",
   "DLAA is unavailable with these settings. Using Quality.": "Bu ayarlarla DLAA kullanılamıyor. Kalite modu kullanılıyor.",
+  "Auto selects Quality on Series S and Performance on Series X.": "Otomatik mod, Series S için Kalite ve Series X için Performans seçer.",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "Series S’te DLAA için DLSS ve en fazla 2560×1440 çözünürlük gerekir.",
   "DLSS Frame Gen + Reflex": "DLSS Kare Oluşturma + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "DLSS INT8 hızlandırma (RTX 20/30)",

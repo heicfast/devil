@@ -273,6 +273,7 @@ export default {
   "Save import": "Import von Spielständen",
   "Scripts": "Skripte",
   "Scripts require vise-luau.asi.": "Skripte benötigen vise-luau.asi.",
+  "Auto selects Quality on Series S and Performance on Series X.": "Auto wählt auf der Series S Qualität und auf der Series X Leistung.",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "DLAA auf Series S erfordert DLSS und eine Auflösung bis 2560×1440.",
   "DLSS Frame Gen + Reflex": "DLSS Frame Gen + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "DLSS-INT8-Beschleunigung (RTX 20/30)",

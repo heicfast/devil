@@ -276,6 +276,7 @@ export default {
   "D-Right": "Крестовина →",
   "D-Up": "Крестовина ↑",
   "DLAA is unavailable with these settings. Using Quality.": "При этих настройках DLAA недоступен. Выбран режим «Качество».",
+  "Auto selects Quality on Series S and Performance on Series X.": "В режиме «Авто» на Series S выбирается «Качество», а на Series X выбирается «Производительность».",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "Для DLAA на Series S нужен DLSS и разрешение не выше 2560×1440.",
   "DLSS Frame Gen + Reflex": "Генерация кадров DLSS + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "Ускорение DLSS INT8 (RTX 20/30)",

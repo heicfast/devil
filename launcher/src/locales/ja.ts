@@ -464,6 +464,7 @@ export default {
   "D-Right": "十字キー右",
   "D-Up": "十字キー上",
   "DLAA is unavailable with these settings. Using Quality.": "この設定では DLAA を使用できません。「品質」を使います。",
+  "Auto selects Quality on Series S and Performance on Series X.": "自動では、Series S は「品質」、Series X は「パフォーマンス」が選択されます。",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "Series S で DLAA を使うには、DLSS と 2560×1440 以下の解像度が必要です。",
   "DLSS Frame Gen + Reflex": "DLSS フレーム生成 + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "DLSS INT8 アクセラレーション (RTX 20/30)",

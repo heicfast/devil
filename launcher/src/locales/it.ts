@@ -273,6 +273,7 @@ export default {
   "Save import": "Importazione salvataggi",
   "Scripts": "Script",
   "Scripts require vise-luau.asi.": "Gli script richiedono vise-luau.asi.",
+  "Auto selects Quality on Series S and Performance on Series X.": "Auto seleziona Qualità su Series S e Prestazioni su Series X.",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "Su Series S, DLAA richiede DLSS e una risoluzione fino a 2560×1440.",
   "DLSS Frame Gen + Reflex": "DLSS Frame Gen + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "Accelerazione DLSS INT8 (RTX 20/30)",

@@ -553,11 +553,19 @@ export const advancedTroubleshootingFields: string[] = ['gpuCrashDiagnostics']
 export const friendlyDescriptions: Record<string, string> = {
   rain_fix: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.',
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
+<<<<<<< HEAD
   hdr: 'Turn on HDR in Windows first. Restart the game to apply.',
   resolution: 'Higher resolutions look sharper and use more video memory.',
   frame_rate: 'Limits FPS for steadier motion.',
   upscaler: 'Boosts FPS by rendering fewer pixels.',
   upscaler_mode: 'Choose Quality for detail, Performance for speed or DLAA for native resolution.',
+=======
+  hdr: 'Turn on HDR in your display settings first.',
+  resolution: '',
+  frame_rate: '',
+  upscaler: '',
+  upscaler_mode: 'Auto selects Quality on Series S and Performance on Series X.',
+>>>>>>> 8792e78 (Default Series S upscaler mode to Quality (2/3 scale))
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame\'s own render. Lower keeps less fine detail.',
@@ -761,15 +769,25 @@ export function allowsNative(profile: string, resolution: string, upscaler: stri
 }
 
 const renderScales = new Map([
-  ['default', 0.5], ['native', 1], ['ultra quality', 0.77], ['quality', 2 / 3],
+  ['native', 1], ['ultra quality', 0.77], ['quality', 2 / 3],
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],
 ])
+
+export function defaultUpscalerMode(profile: string): string {
+  return profile === 'series-s' ? 'quality' : 'performance'
+}
 
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
   const output = outputSize(profile, resolution)
+<<<<<<< HEAD
   const backend = upscaler === 'default' ? 'dlss' : upscaler
   const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
+=======
+  const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
+  const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode(profile)
+    : mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
+>>>>>>> 8792e78 (Default Series S upscaler mode to Quality (2/3 scale))
   const scale = renderScales.get(effective)
   if (!scale || !/^\d+x\d+$/.test(output) || backend !== 'dlss') return ''
   const unit = backend === 'dlss' && scale === 1 ? 1 : 16

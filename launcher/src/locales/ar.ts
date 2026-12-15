@@ -242,6 +242,7 @@ export default {
   "D-Right": "يمين لوحة الاتجاهات",
   "D-Up": "أعلى لوحة الاتجاهات",
   "DLAA is unavailable with these settings. Using Quality.": "لا يتوفر DLAA بهذه الإعدادات. سيُستخدم وضع «الجودة».",
+  "Auto selects Quality on Series S and Performance on Series X.": "يختار الوضع التلقائي الجودة على Series S والأداء على Series X.",
   "Series S DLAA requires DLSS and a resolution up to 2560×1440.": "يتطلب DLAA على Series S تفعيل DLSS ودقة لا تتجاوز 2560×1440.",
   "DLSS Frame Gen + Reflex": "توليد الإطارات بتقنية DLSS + Reflex",
   "DLSS INT8 Acceleration (RTX 20/30)": "تسريع DLSS بتقنية INT8 ‏(RTX 20/30)",
