@@ -201,6 +201,10 @@ struct File {
     views: Vec<View>,
     /// Its `.views` file has a `heap` line: it picks structures from the view heap.
     heap: bool,
+    /// The `heap-2097152/` build of the same source, for the host whose
+    /// view heap holds 2M views (`LARP_UNCAPPED_VIEWS=1`): `None` when the
+    /// folder has none, and the program's shader is used instead.
+    wide: Option<Box<File>>,
     /// Native root CBVs declared by `<hash>.<stage>.cbvs`: `(b_reg, table_slot, entry)`.
     cbvs: Vec<(u8, u8, u32)>,
     /// Native root SRVs declared by `<hash>.<stage>.srvs`: `(t_reg, table_slot, entry, max_bytes)`.
@@ -422,7 +426,32 @@ struct Interface {
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let key = (ReplacementHash::parse(hash)?, stage);
-    files().active(key, crate::host::shadow_od())
+    let active = files().active(key, crate::host::shadow_od())?;
+    pick_for_heap(wide_heap(), hash, stage, active)
+}
+
+/// Whether the host's view heap is the wide one (2M views,
+/// `LARP_UNCAPPED_VIEWS=1`): the null slot ends at 2M-1 rather than 1M-1.
+fn wide_heap() -> bool {
+    larp_shader::emit::view_heap_limit() == (1 << 21) - 1
+}
+
+/// The build to use for `base` on a heap known to be wide or not: a
+/// source that takes the view heap layout has a `heap-2097152/` build
+/// beside it for the wide heap, and without one the program's own shader is
+/// used rather than a replacement reading the wrong slots.
+fn pick_for_heap<'a>(wide: bool, hash: &str, stage: &str, base: &'a File) -> Option<&'a File> {
+    if wide {
+        if base.wide.is_none() {
+            tracing::debug!(
+                hash, stage,
+                "shader replacement: no wide-heap build of it, the translation is used"
+            );
+            return None;
+        }
+        return base.wide.as_deref();
+    }
+    Some(base)
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -468,17 +497,31 @@ impl Replacements {
     /// All lookups (including untranslated programs) and the warm manifest
     /// must agree. A missing or refused sidecar never falls back to -O3.
     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
+        self.active_for_heap(wide_heap(), key, use_od)
+    }
+
+    /// [`active`] with the heap known: the base (or its -Od sidecar) with
+    /// the wide-heap build standing in when the host heap is wide.
+    fn active_for_heap(&self, wide: bool, key: ReplacementKey, use_od: bool) -> Option<&File> {
         let base = self.files.get(&key)?;
         if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
             return None;
         }
         if !self.needs_sidecar(key, use_od) {
-            return Some(base);
+            // A wide host reads the wide build; without one the program's
+            // own shader is used instead of a replacement with the wrong
+            // slot math (`pick_for_heap`).
+            return pick_for_heap(wide, &key.0.to_string(), key.1, base);
         }
         self.shadow_od
             .get_or_init(|| {
-                let path = base.path.parent()?.join("nvidia-od").join(base.path.file_name()?);
-                match load(&path) {
+                // On a wide host the -Od build too must be the wide one,
+                // or its slot math reads the wrong view slots. A package
+                // built before the wide variants has only nvidia-od/: fall
+                // back to it rather than nothing.
+                let name = base.path.file_name()?.to_owned();
+                let parent = base.path.parent()?;
+                let pick = |path: PathBuf| match load(&path) {
                     Ok((_, mut od)) if od.bytes != base.bytes => {
                         od.views.clone_from(&base.views);
                         od.interface.clone_from(&base.interface);
@@ -491,6 +534,12 @@ impl Replacements {
                         tracing::warn!(file = %path.display(), %why, "Blackwell 616-620: skipping shadow replacement");
                         None
                     }
+                };
+                if wide {
+                    pick(parent.join("nvidia-od").join("heap-2097152").join(&name))
+                        .or_else(|| pick(parent.join("nvidia-od").join(&name)))
+                } else {
+                    pick(parent.join("nvidia-od").join(&name))
                 }
             })
             .as_ref()
@@ -500,10 +549,13 @@ impl Replacements {
         let mut hash = blake3::Hasher::new();
         // A replacement for another adapter must not change even the file
         // count. A missing required sidecar still needs its refusal marker.
+        // The wide-heap pick enters here too (through `active_for_heap`),
+        // so a manifest made on one heap size is not reused on the other.
+        let wide = wide_heap();
         let mut selected = Vec::with_capacity(self.files.len());
         for &key in self.files.keys() {
-            let file = self.active(key, use_od);
-            let guarded = self.needs_sidecar(key, use_od);
+            let file = self.active_for_heap(wide, key, use_od);
+            let guarded = self.needs_sidecar(key, use_od) || (wide && self.files[&key].wide.is_none());
             if file.is_some() || guarded {
                 selected.push((key, file, guarded));
             }
@@ -815,16 +867,53 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         );
         false
     });
+    attach_wide_variants(dir, &mut files, &mut refused);
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
         usable = files.len(),
         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
+        with_wide_heap_build = files.values().filter(|f| f.wide.is_some()).count(),
         refused,
         "shader replacements: folder read"
     );
     Ok(Replacements { files, shadow_od: OnceLock::new() })
+}
+
+/// A variant file of `path`, carrying the base's declarations (its
+/// `.views` lines, `.interface` and `heap` flag) so it can stand in for it
+/// without re-deriving them. `None` without the file, and refused (counted)
+/// when it does not load.
+fn load_variant(path: &Path, base: &File, label: &str, refused: &mut u64) -> Option<File> {
+    if !path.is_file() {
+        return None;
+    }
+    match load_file(path, false) {
+        Ok((_, mut variant)) => {
+            variant.views.clone_from(&base.views);
+            variant.interface.clone_from(&base.interface);
+            variant.heap = base.heap;
+            Some(variant)
+        }
+        Err(why) => {
+            *refused += 1;
+            tracing::warn!(file = %path.display(), "{label} shader replacement refused: {why}");
+            None
+        }
+    }
+}
+
+/// Attach each file's `heap-2097152/` build to it: a source built for the
+/// portable heap's layout reads the wrong slots on a host that took the
+/// larger one. Variants inherit the portable file's declarations, so
+/// removing one removes its variant with it.
+fn attach_wide_variants(dir: &Path, files: &mut HashMap<ReplacementKey, File>, refused: &mut u64) {
+    for file in files.values_mut() {
+        let Some(fname) = file.path.file_name().and_then(|n| n.to_str()) else { continue };
+        file.wide =
+            load_variant(&dir.join("heap-2097152").join(fname), file, "wide", refused).map(Box::new);
+    }
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -1196,6 +1285,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
         bindings,
         views: Vec::new(),
         heap: false,
+        wide: None,
         cbvs: Vec::new(),
         srvs: Vec::new(),
         srv_shift_dword: None,
@@ -1805,6 +1895,7 @@ mod tests {
             bindings: vec![],
             views: vec![],
             heap: false,
+            wide: None,
             cbvs: Vec::new(),
             srvs: Vec::new(),
             srv_shift_dword: None,
@@ -2049,6 +2140,7 @@ mod tests {
             views: Vec::new(),
             interface: None,
             heap: false,
+            wide: None,
             cbvs,
             srvs: Vec::new(),
             srv_shift_dword: None,
@@ -2097,5 +2189,55 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{hash}.tuavs: {e}"));
             assert!(!cbvs.is_empty() && !srvs.is_empty() && !tsrvs.is_empty() && !tuavs.is_empty());
         }
+    }
+
+    #[test]
+    fn a_wide_heap_build_is_picked_on_the_wide_host_and_refused_without_one() {
+        // pick_for_heap: the wide build stands in for the base on the wide
+        // host, and a replacement with no wide build of it is bypassed
+        // rather than reading the wrong slots.
+        let base = test_file(1);
+        let mut wide = test_file(2);
+        wide.views = base.views.clone();
+        let with_wide = super::File { wide: Some(Box::new(wide)), ..test_file(1) };
+        let hash = "0aa7934094794dbf";
+        assert!(super::pick_for_heap(false, hash, "compute", &base).is_some());
+        assert!(super::pick_for_heap(true, hash, "compute", &base).is_none());
+        let picked = super::pick_for_heap(true, hash, "compute", &with_wide).unwrap();
+        assert_eq!(picked.bytes, vec![2]);
+        // The variant carries the base's declarations.
+        assert_eq!(picked.views, with_wide.views);
+    }
+
+    #[test]
+    fn a_missing_wide_variant_is_none_and_a_present_one_is_attached() {
+        // attach_wide_variants: a file with no heap-2097152/ build keeps
+        // `wide: None`; one with a build (validated by load()) is attached
+        // with the base's declarations. A variant that does not load is
+        // refused, not fatal.
+        let dir = std::env::temp_dir().join(format!(
+            "larp-wide-attach-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files: std::collections::HashMap<super::ReplacementKey, super::File> =
+            std::collections::HashMap::new();
+        let key: super::ReplacementKey = (ReplacementHash(0x0aa7_9340_9479_4dbf), "compute");
+        files.insert(key, test_file(1));
+        let mut refused = 0u64;
+        super::attach_wide_variants(&dir, &mut files, &mut refused);
+        assert_eq!(refused, 0);
+        let attached = files.get(&key).unwrap();
+        assert!(attached.wide.is_none());
+        // A broken wide file (not a container) is refused: counted, logged,
+        // and the base stays usable.
+        std::fs::create_dir_all(dir.join("heap-2097152")).unwrap();
+        std::fs::write(dir.join("heap-2097152").join("0aa7934094794dbf.compute.dxil"), b"not a container").unwrap();
+        let mut refused = 0u64;
+        super::attach_wide_variants(&dir, &mut files, &mut refused);
+        assert_eq!(refused, 1);
+        assert!(files.get(&key).unwrap().wide.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

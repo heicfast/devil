@@ -104,10 +104,23 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
+fn compile(
+    dxc: &Path,
+    from: &Path,
+    to: &Path,
+    profile: &str,
+    opt: &str,
+    heap_size: Option<u32>,
+) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
-    let run = Command::new(dxc)
-        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
+    let mut command = Command::new(dxc);
+    command.args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"]);
+    if let Some(size) = heap_size {
+        // The replacement sources read the heap's fixed slots through
+        // view_heap_layout.hlsli; a build for another size must carry it.
+        command.arg(format!("-DLARP_VIEW_HEAP_SIZE={size}u"));
+    }
+    let run = command
         .arg(from)
         .arg("-Fo")
         .arg(&part)
@@ -143,9 +156,32 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
         true
     };
     if stage(&dir, built) {
-        let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
-        if sidecar.is_file() {
-            stage(&dir.join("nvidia-od"), &[sidecar]);
+        // The variant subfolders: their files are staged beside the same
+        // names in their own folder, so a wide-heap or -Od pick finds them.
+        let subfolders = ["heap-2097152", "nvidia-od"];
+        for sub in subfolders {
+            let from = out.join(sub);
+            let Ok(entries) = std::fs::read_dir(&from) else { continue };
+            let files: Vec<PathBuf> = entries
+                .into_iter()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            if !files.is_empty() {
+                stage(&dir.join(sub), &files);
+            }
+            let nested = from.join("heap-2097152");
+            let Ok(entries) = std::fs::read_dir(&nested) else { continue };
+            let files: Vec<PathBuf> = entries
+                .into_iter()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            if !files.is_empty() {
+                stage(&dir.join(sub).join("heap-2097152"), &files);
+            }
         }
     }
 }
@@ -153,7 +189,7 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
 // The output directory is locked across builds. Within a build every job
 // owns a distinct destination (and staging file). Limit parallel DXC memory
 // use even on large machines, and keep cargo -j1 serial.
-fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<String>) {
+fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, Option<u32>, &str)>, failed: &mut Vec<String>) {
     if jobs.is_empty() {
         return;
     }
@@ -167,7 +203,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
     let queue = std::sync::Mutex::new(jobs.into_iter());
     let worker = || {
         std::iter::from_fn(|| queue.lock().unwrap().next())
-            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, opt).err())
+            .filter_map(|(from, to, profile, heap, opt)| compile(&compiler, from, &to, profile, opt, heap).err())
             .collect::<Vec<_>>()
     };
     std::thread::scope(|scope| {
@@ -232,16 +268,37 @@ fn replacements() {
             continue;
         }
         let fresh = |to: &Path| modified(to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
-        if !fresh(&to) {
-            jobs.push((path.as_path(), to, profile, "-O3"));
-        }
-        if name == "191ecaed66eea3b1.compute" {
-            let dir = out.join("nvidia-od");
+        // A source that includes view_heap_layout.hlsli reads the heap's
+        // fixed slots, and the host heap can be the wide one
+        // (`LARP_UNCAPPED_VIEWS=1`, 2M views): every such source is built
+        // twice, once with the portable size (1M, the default in the
+        // include) and once with -DLARP_VIEW_HEAP_SIZE=2097152u into
+        // heap-2097152/, which `shader_replace` picks on a wide host.
+        let source = std::fs::read_to_string(path).unwrap_or_default();
+        let uses_layout = source.lines().any(|line| {
+            line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
+        });
+        // (destination, -DLARP_VIEW_HEAP_SIZE, optimization flag)
+        let variants: Vec<(PathBuf, Option<u32>, &str)> = {
+            let mut all = vec![(out.clone(), uses_layout.then_some(1_000_000), "-O3")];
+            if uses_layout {
+                all.push((out.join("heap-2097152"), Some(2_097_152), "-O3"));
+            }
+            if name == "191ecaed66eea3b1.compute" {
+                all.push((out.join("nvidia-od"), uses_layout.then_some(1_000_000), "-Od"));
+                if uses_layout {
+                    all.push((out.join("nvidia-od").join("heap-2097152"), Some(2_097_152), "-Od"));
+                }
+            }
+            all
+        };
+        for (dir, heap, opt) in variants {
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             println!("cargo:rerun-if-changed={}", dir.display());
-            let od = dir.join(format!("{name}.dxil"));
-            if !fresh(&od) {
-                jobs.push((path.as_path(), od, profile, "-Od"));
+            let at = dir.join(format!("{name}.dxil"));
+            built.push(at.clone());
+            if !fresh(&at) {
+                jobs.push((path.as_path(), at, profile, heap, opt));
             }
         }
     }
