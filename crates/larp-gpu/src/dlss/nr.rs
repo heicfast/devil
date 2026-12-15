@@ -243,7 +243,13 @@ fn work_size(size: [u32; 2], scale: f32) -> [u32; 2] {
 /// the render can reach the output. A side of zero says the frame did not
 /// say, and the model's 64-pixel minimum is kept.
 fn bounded_work(work: [u32; 2], render: [u32; 2]) -> [u32; 2] {
-    let side = |w: u32, r: u32| if r == 0 || r >= w { w } else { ((w.min(r)) & !1).max(64.min(w)) };
+    let side = |w: u32, r: u32| {
+        if r == 0 || r >= w {
+            w
+        } else {
+            ((w.min(r)) & !1).max(64.min(w))
+        }
+    };
     [side(work[0], render[0]), side(work[1], render[1])]
 }
 
@@ -251,7 +257,9 @@ fn bounded_work(work: [u32; 2], render: [u32; 2]) -> [u32; 2] {
 fn work_ratio(work: [u32; 2], size: [u32; 2]) -> f32 {
     let part = u64::from(work[0]) * u64::from(work[1]);
     let whole = u64::from(size[0]) * u64::from(size[1]);
-    if whole == 0 { return 1.0; }
+    if whole == 0 {
+        return 1.0;
+    }
     (part as f32 / whole as f32).clamp(0.25, 1.0)
 }
 
@@ -1578,7 +1586,10 @@ mod tests {
         assert!(!valid_surface(&desc, [1280, 720], PROXY_FORMAT, kind));
         assert!(!valid_surface(&desc, size, DXGI_FORMAT(24), kind));
         for height in [0, 1, 63] {
-            let tiny = D3D12_RESOURCE_DESC { Height: height, ..desc };
+            let tiny = D3D12_RESOURCE_DESC {
+                Height: height,
+                ..desc
+            };
             assert!(!valid_surface(&tiny, [1920, height], PROXY_FORMAT, kind));
         }
         desc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
@@ -1685,11 +1696,22 @@ mod tests {
 
     #[test]
     fn the_reported_ratio_never_overstates_the_working_size() {
-        assert_eq!(work_ratio([1280, 720], [1920, 1080]), 1280.0 * 720.0 / (1920.0 * 1080.0));
+        assert_eq!(
+            work_ratio([1280, 720], [1920, 1080]),
+            1280.0 * 720.0 / (1920.0 * 1080.0)
+        );
         assert_eq!(work_ratio([1920, 1080], [1920, 1080]), 1.0);
         assert_eq!(work_ratio([960, 540], [3840, 2160]), 0.0625);
-        assert_eq!(work_ratio([480, 270], [3840, 2160]), 0.25, "the scale ladder's floor");
-        assert_eq!(work_ratio([64, 64], [0, 0]), 1.0, "no picture says no ratio");
+        assert_eq!(
+            work_ratio([480, 270], [3840, 2160]),
+            0.25,
+            "the scale ladder's floor"
+        );
+        assert_eq!(
+            work_ratio([64, 64], [0, 0]),
+            1.0,
+            "no picture says no ratio"
+        );
     }
 
     #[test]
@@ -1699,20 +1721,50 @@ mod tests {
         // The first ask applies without a settle.
         assert_eq!(r.update([1920, 1080], t), [1920, 1080]);
         assert_eq!(r.update([1440, 810], t), [1920, 1080]);
-        assert_eq!(r.update([960, 540], t + Duration::from_millis(100)), [1920, 1080]);
-        assert_eq!(r.update([960, 540], t + Duration::from_millis(349)), [1920, 1080]);
-        assert_eq!(r.update([960, 540], t + Duration::from_millis(350)), [960, 540]);
+        assert_eq!(
+            r.update([960, 540], t + Duration::from_millis(100)),
+            [1920, 1080]
+        );
+        assert_eq!(
+            r.update([960, 540], t + Duration::from_millis(349)),
+            [1920, 1080]
+        );
+        assert_eq!(
+            r.update([960, 540], t + Duration::from_millis(350)),
+            [960, 540]
+        );
         // An ask that goes back cancels the settle.
-        assert_eq!(r.update([1920, 1080], t + Duration::from_millis(400)), [960, 540]);
-        assert_eq!(r.update([960, 540], t + Duration::from_millis(500)), [960, 540]);
+        assert_eq!(
+            r.update([1920, 1080], t + Duration::from_millis(400)),
+            [960, 540]
+        );
+        assert_eq!(
+            r.update([960, 540], t + Duration::from_millis(500)),
+            [960, 540]
+        );
         // A moving render size (a dynamic-resolution title) never settles
         // into a remake.
-        assert_eq!(r.update([1440, 810], t + Duration::from_millis(600)), [960, 540]);
-        assert_eq!(r.update([1180, 664], t + Duration::from_millis(700)), [960, 540]);
-        assert_eq!(r.update([960, 540], t + Duration::from_millis(800)), [960, 540]);
+        assert_eq!(
+            r.update([1440, 810], t + Duration::from_millis(600)),
+            [960, 540]
+        );
+        assert_eq!(
+            r.update([1180, 664], t + Duration::from_millis(700)),
+            [960, 540]
+        );
+        assert_eq!(
+            r.update([960, 540], t + Duration::from_millis(800)),
+            [960, 540]
+        );
         // One that stays does.
-        assert_eq!(r.update([720, 404], t + Duration::from_millis(1000)), [960, 540]);
-        assert_eq!(r.update([720, 404], t + Duration::from_millis(1250)), [720, 404]);
+        assert_eq!(
+            r.update([720, 404], t + Duration::from_millis(1000)),
+            [960, 540]
+        );
+        assert_eq!(
+            r.update([720, 404], t + Duration::from_millis(1250)),
+            [720, 404]
+        );
     }
 
     #[test]
@@ -1736,11 +1788,16 @@ mod tests {
 
     #[test]
     fn auto_and_zero_and_absent_asks_resolve_by_runtime_route() {
+        let _lock = held(&SETTINGS_LOCK);
         let was = ASKED_SCALE.load(Relaxed);
         // Nothing asked, an explicit 0, a negative and a NaN all mean auto.
         ASKED_SCALE.store(AUTO_BITS, Relaxed);
         assert!(auto_asked());
-        assert_eq!(scale(), 1.0, "the signed NGX core before any runtime is selected");
+        assert_eq!(
+            scale(),
+            1.0,
+            "the signed NGX core before any runtime is selected"
+        );
         ask_scale(None);
         assert!(auto_asked());
         ask_scale(Some(0.0));
@@ -1760,6 +1817,9 @@ mod tests {
 
     #[test]
     fn the_f10_row_stays_within_its_columns_whatever_is_active() {
+        let _lock = held(&SETTINGS_LOCK);
+        let epoch_was = EPOCH.load(Relaxed);
+        EPOCH.store(PENDING + 1, Relaxed);
         let applied = ACTIVE_SCALE.swap(0.667_f32.to_bits(), Relaxed);
         let capped = ACTIVE_CAPPED.swap(1, Relaxed);
         let asked = ASKED_SCALE.swap(AUTO_BITS, Relaxed);
@@ -1769,11 +1829,15 @@ mod tests {
         ASKED_SCALE.store(1.0_f32.to_bits(), Relaxed);
         ACTIVE_CAPPED.store(0, Relaxed);
         let said = status();
-        assert_eq!(said, "Active at 67% resolution. Pending 100%.", "unsettled without a bound");
+        assert_eq!(
+            said, "Active at 67% resolution. Pending 100%.",
+            "unsettled without a bound"
+        );
         assert!(said.chars().count() <= 74);
         ACTIVE_SCALE.store(applied, Relaxed);
         ACTIVE_CAPPED.store(capped, Relaxed);
         ASKED_SCALE.store(asked, Relaxed);
+        EPOCH.store(epoch_was, Relaxed);
     }
 
     #[test]
@@ -1805,8 +1869,13 @@ mod tests {
         assert_eq!(scale_or_one(1920.0), 1920.0);
     }
 
+    /// NR's settings live in process-wide statics; the tests that flip them
+    /// serialize on this lock so parallel runs stay deterministic.
+    static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn disabled_by_default_and_reset_does_not_request_guides() {
+        let _lock = held(&SETTINGS_LOCK);
         assert!(!asked());
         assert_eq!(scale(), 1.0);
         assert_eq!(epoch(), 0);
@@ -1822,5 +1891,274 @@ mod tests {
         ask(None);
         assert!(!asked());
         assert_eq!(epoch(), 0);
+    }
+
+    /// Parameterized sweep: the bound holds for every output the F10 menu
+    /// offers, every scale, and renders finer, coarser, absent and odd.
+    #[test]
+    fn the_bound_holds_across_the_whole_ladder_of_scales_and_renders() {
+        const PICTURES: [[u32; 2]; 7] = [
+            [64, 64],
+            [320, 180],
+            [1280, 720],
+            [1366, 768],
+            [1920, 1080],
+            [2560, 1440],
+            [3840, 2160],
+        ];
+        const RENDERS: [[u32; 2]; 6] = [
+            [0, 0],       // the frame did not say
+            [640, 360],   // half of 720p
+            [854, 480],   // two thirds
+            [1280, 720],  // #2564's session
+            [1920, 1080], // equal to the largest common picture
+            [3840, 2160], // finer than any working size
+        ];
+        for size in PICTURES {
+            for scale in SCALES {
+                let work = work_size(size, scale);
+                for render in RENDERS {
+                    let bounded = bounded_work(work, render);
+                    assert!(
+                        bounded[0] <= work[0] && bounded[1] <= work[1],
+                        "{size:?} at {scale} with {render:?}: the bound only shrinks"
+                    );
+                    assert!(
+                        bounded[0] % 2 == 0 && bounded[1] % 2 == 0,
+                        "{size:?} at {scale} with {render:?}: sides stay even"
+                    );
+                    for (side, (render_side, work_side)) in
+                        bounded.iter().zip(render.iter().zip(work.iter()))
+                    {
+                        if *render_side == 0 || *render_side >= *work_side {
+                            assert_eq!(
+                                *side, *work_side,
+                                "{size:?} at {scale} with {render:?}: nothing to cap"
+                            );
+                        } else {
+                            assert_eq!(
+                                *side,
+                                (work_side.min(render_side) & !1).max(64.min(*work_side)),
+                                "{size:?} at {scale} with {render:?}: the spec"
+                            );
+                        }
+                    }
+                    // The ratio the F10 row would report stays honest.
+                    let ratio = work_ratio(bounded, size);
+                    assert!((0.25..=1.0).contains(&ratio), "{bounded:?} of {size:?}");
+                    // Whatever fits unbounded fits bounded (the budget
+                    // check only gets easier).
+                    let pixels = |s: [u32; 2]| u64::from(s[0]) * u64::from(s[1]);
+                    let budget = pixels(size)
+                        .saturating_mul(4)
+                        .saturating_add(pixels(work).saturating_mul(8));
+                    assert!(
+                        fits_budget(Some([budget, 0, 0, 0]), size, bounded),
+                        "the bound never costs more memory"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Parameterized sweep of the scale ladder: every ask lands on the
+    /// offered scale nearest to it.
+    #[test]
+    fn every_ask_lands_on_the_nearest_offered_scale() {
+        let mut asked = 0.0f32;
+        while asked <= 2.0 {
+            let nearest = nearest_scale(asked);
+            assert!(SCALES.contains(&nearest), "{asked}");
+            let distance = (nearest - asked).abs();
+            for offered in SCALES {
+                assert!(
+                    distance <= (offered - asked).abs() + f32::EPSILON,
+                    "{asked}: {nearest} is the nearest, not {offered}"
+                );
+            }
+            assert_eq!(nearest_scale(nearest), nearest, "the ladder is idempotent");
+            asked += 1.0 / 64.0;
+        }
+        for (asked, expected) in [
+            (0.1, 0.25),
+            (0.4, 0.5),
+            (0.6, 0.5),
+            (0.8, 0.75),
+            (1.2, 1.0),
+            (1.9, 1.0),
+        ] {
+            assert_eq!(nearest_scale(asked), expected, "{asked}");
+        }
+    }
+
+    /// The settle state machine: a scripted walk with the invariants that
+    /// keep a moving render from remaking the feature.
+    #[test]
+    fn the_settle_only_applies_what_stays_asked_for() {
+        let t = Instant::now();
+        let mut r = Resolution::new();
+        assert_eq!(
+            r.update([1920, 1080], t),
+            [1920, 1080],
+            "the first ask applies"
+        );
+        let mut applied = [1920, 1080];
+        // A deterministic walk of asks: stable bursts, oscillations and
+        // single-frame spikes. A change can only follow 250 ms of the same
+        // ask in a row.
+        let asks: [[u32; 2]; 24] = [
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [1180, 664],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [960, 540],
+            [960, 540],
+            [1920, 1080],
+            [960, 540],
+            [960, 540],
+            [960, 540],
+            [960, 540],
+            [960, 540],
+            [960, 540],
+            [960, 540],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+            [1280, 720],
+        ];
+        for (i, ask) in asks.iter().enumerate() {
+            let now = t + Duration::from_millis(u64::from(i as u32) * 100);
+            let decided = r.update(*ask, now);
+            assert!(
+                decided == applied || {
+                    // A change only lands when the ask held for the settle.
+                    let stable = asks[i.saturating_sub(1)] == *ask
+                        && (i >= 3 && asks[i.saturating_sub(2)] == *ask);
+                    stable && {
+                        applied = decided;
+                        true
+                    }
+                },
+                "frame {i}: {applied:?} -> {decided:?} after {ask:?}"
+            );
+            applied = decided;
+        }
+        // The last burst held long enough to land.
+        assert_eq!(applied, [1280, 720]);
+    }
+
+    /// The F10 row keeps one line for every active state and ask.
+    #[test]
+    fn the_f10_row_fits_every_state_and_ask_together() {
+        let _lock = held(&SETTINGS_LOCK);
+        let epoch_was = EPOCH.load(Relaxed);
+        EPOCH.store(PENDING + 1, Relaxed);
+        let applied = ACTIVE_SCALE.swap(0.5_f32.to_bits(), Relaxed);
+        let capped = ACTIVE_CAPPED.swap(0, Relaxed);
+        let asked_bits = ASKED_SCALE.load(Relaxed);
+        for ratio in [0.25_f32, 0.5, 0.667, 0.75, 1.0] {
+            ACTIVE_SCALE.store(ratio.to_bits(), Relaxed);
+            for capped in [0_u32, 1] {
+                ACTIVE_CAPPED.store(capped, Relaxed);
+                for ask in [
+                    AUTO_BITS,
+                    0.25_f32.to_bits(),
+                    0.5_f32.to_bits(),
+                    0.75_f32.to_bits(),
+                    1.0_f32.to_bits(),
+                ] {
+                    ASKED_SCALE.store(ask, Relaxed);
+                    let said = status();
+                    assert!(said.chars().count() <= 74, "{said}");
+                    assert!(said.starts_with("Active at "), "{said}");
+                    if capped == 1 {
+                        assert!(said.contains("render-bounded"), "{said}");
+                    } else if f32::from_bits(ask) != ratio && ask != AUTO_BITS {
+                        assert!(said.contains("Pending"), "{said}");
+                    }
+                }
+            }
+        }
+        // Restore the rows the other tests read.
+        ASKED_SCALE.store(asked_bits, Relaxed);
+        ACTIVE_SCALE.store(applied, Relaxed);
+        ACTIVE_CAPPED.store(capped, Relaxed);
+        EPOCH.store(epoch_was, Relaxed);
+    }
+
+    /// `auto` resolves by the runtime route on both sides of the memo.
+    #[test]
+    fn auto_resolves_by_the_runtime_route_memo() {
+        let _lock = held(&SETTINGS_LOCK);
+        let was = ASKED_SCALE.load(Relaxed);
+        ASKED_SCALE.store(AUTO_BITS, Relaxed);
+        runtime::set_compat_route_for_test(false);
+        assert_eq!(auto_scale(), 1.0, "the signed NGX core");
+        assert_eq!(scale(), 1.0);
+        runtime::set_compat_route_for_test(true);
+        assert_eq!(auto_scale(), 0.5, "the openNR compat route");
+        assert_eq!(scale(), 0.5);
+        runtime::set_compat_route_for_test(false);
+        ASKED_SCALE.store(was, Relaxed);
+    }
+
+    /// The view ring: slots free exactly one ring behind the fence.
+    #[test]
+    fn the_view_ring_frees_exactly_one_ring_behind_the_fence() {
+        assert!(slot_available(0, 0));
+        assert!(
+            !slot_available(u64::from(VIEW_RING) + 1, 0),
+            "the ring is full"
+        );
+        assert!(
+            slot_available(u64::from(VIEW_RING), 0),
+            "the oldest slot is free again"
+        );
+        assert!(slot_available(
+            u64::MAX,
+            u64::MAX - u64::from(VIEW_RING) + 1
+        ));
+        assert!(!slot_available(
+            u64::MAX - u64::from(VIEW_RING) / 2,
+            u64::MAX - u64::from(VIEW_RING)
+        ));
+        assert!(
+            slot_available(0, u64::MAX),
+            "a removed device answers nothing"
+        );
+        for next in 0..=u64::from(VIEW_RING) * 2 {
+            for finished in [
+                0,
+                1,
+                u64::from(VIEW_RING),
+                next.saturating_sub(u64::from(VIEW_RING)),
+            ] {
+                assert_eq!(
+                    slot_available(next, finished),
+                    next.saturating_sub(u64::from(VIEW_RING)) <= finished,
+                    "next {next} behind {finished}"
+                );
+            }
+        }
+    }
+
+    /// Fresh guides: a dispatch is evaluated once and a live one twice.
+    #[test]
+    fn guides_are_fresh_exactly_once_per_dispatch() {
+        assert!(!fresh_dispatch(0, 0), "the null dispatch");
+        assert!(!fresh_dispatch(1, 0), "a dispatch after none");
+        assert!(fresh_dispatch(7, 0));
+        assert!(fresh_dispatch(7, 1));
+        assert!(!fresh_dispatch(7, 7), "the same dispatch again");
+        assert!(fresh_dispatch(8, 7));
+        assert!(!fresh_dispatch(u64::MAX, u64::MAX));
+        assert!(fresh_dispatch(u64::MAX, u64::MAX - 1));
+        assert!(fresh_dispatch(1, u64::MAX), "the serial wraps");
     }
 }

@@ -319,6 +319,13 @@ pub(super) fn compat_route() -> bool {
     COMPAT_ROUTE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The route memo's test hook: the discovery that sets it needs a live
+/// host, which unit tests do not have.
+#[cfg(test)]
+pub(super) fn set_compat_route_for_test(compat: bool) {
+    COMPAT_ROUTE.store(compat, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn select(
     card: Card,
     signed: bool,
