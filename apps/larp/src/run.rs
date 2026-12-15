@@ -296,6 +296,15 @@ pub fn run(
             tracing::warn!("parachute mission guard unavailable for this title image");
         }
     }
+    // Vodka #3042: the language selector's null row lookup. On by default
+    // for the retail image (byte-verified, read-only); `0` opts out.
+    if std::env::var_os("LARP_LANGUAGE_GUARD").is_none_or(|value| value != "0") {
+        if larp_loader::enable_language_guard(&hash, image.base()) {
+            tracing::info!("language guard enabled");
+        } else {
+            tracing::debug!("language guard: not this image, not armed");
+        }
+    }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::modules::kernel::save_pipelines_on_console_close();
