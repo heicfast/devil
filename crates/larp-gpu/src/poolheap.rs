@@ -288,9 +288,12 @@ pub(crate) fn refused() {
 /// `resource`, placed in `heap`, holds it until the host destroys it.
 /// `false` where it cannot be made to (said once): the caller lets the
 /// resource go and makes the copy on its own.
+/// The private-data key under which a placed resource holds its heap
+/// ([`hold`]): `pooled` asks a resource for it again.
+// {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
+const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
+
 pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
-    // {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
-    const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own to the heap and releases it when it destroys the resource.
     match unsafe { resource.SetPrivateDataInterface(&KEY, heap) } {
@@ -301,6 +304,18 @@ pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
             false
         }
     }
+}
+
+/// Whether host resource `resource` was placed in a pool's heap ([`hold`]):
+/// its memory is other members' too, so what it held before the title took
+/// it into use again is not what it was left with. Ported from larpcity/larp
+/// #6271 (GPL-3.0-or-later, same license family as this fork).
+pub(crate) fn pooled(resource: &ID3D12Resource) -> bool {
+    let mut size = 0u32;
+    // SAFETY: a plain query on a live object; no data is asked for, only the
+    // size of what `hold` stored (an interface pointer: 8 in, never 0).
+    let asked = unsafe { resource.GetPrivateData(&KEY, &mut size, None) };
+    asked.is_ok() && size > 0
 }
 
 /// The description of a host buffer of `size` bytes, as
@@ -625,6 +640,34 @@ impl AliasPolicy {
 
 /// Which heap a resource of `desc` goes in on a host whose heaps hold one
 /// kind: targets, other textures, buffers.
+/// On a host whose heaps hold one kind, a member with the render target
+/// flag added to its unordered access goes to the targets' heap
+/// (larpcity/larp #6604, adapted).
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAGS,
+    };
+
+    fn texture(flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
+        D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Flags: flags, ..Default::default() }
+    }
+
+    #[test]
+    fn a_member_with_the_render_target_flag_goes_to_the_targets_heap() {
+        let unordered = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        assert_eq!(kind(&texture(unordered)), 1);
+        assert_eq!(
+            kind(&texture(D3D12_RESOURCE_FLAGS(
+                unordered.0 | windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+            ))),
+            0
+        );
+        assert_eq!(kind(&buffer_desc(1 << 16)), 2);
+    }
+}
+
 fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
     if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
         2
