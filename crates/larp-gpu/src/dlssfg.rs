@@ -507,6 +507,8 @@ static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
+/// Presents of the title after a stall or hitch ([`crate::fgcadence`]).
+static UNSTEADY: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
 static COPIED: AtomicU64 = AtomicU64::new(0);
 static UNSUBMITTED: AtomicU64 = AtomicU64::new(0);
@@ -1038,9 +1040,14 @@ struct Presenting {
     /// less than a step.
     anchor: Option<(u64, Instant)>,
     /// The time between the title's last two presents.
+    step: Duration,
+    /// The pace the waiting pictures are shown at ([`crate::fgcadence`]).
     interval: Duration,
     /// The title's last present, until the next.
     last: Option<Instant>,
+    /// The present cadence a stall or hitch is not generated to
+    /// ([`crate::fgcadence`]).
+    cadence: crate::fgcadence::Cadence,
     /// The next generation starts anew: the frame before it was not given
     /// to the generator.
     anew: bool,
@@ -1081,8 +1088,10 @@ impl Presenting {
             window: None,
             waiting: VecDeque::new(),
             anchor: None,
+            step: Duration::ZERO,
             interval: Duration::ZERO,
             last: None,
+            cadence: crate::fgcadence::Cadence::default(),
             anew: true,
             earlier: None,
             mvfg: None,
@@ -1574,7 +1583,8 @@ fn own_frame(
     if count == 0 {
         return false;
     }
-    if count != MVFG_EACH.swap(count, Relaxed) {
+    let changed = count != MVFG_EACH.swap(count, Relaxed);
+    if changed {
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Mvfg.index() as u32 + 1, Relaxed);
         tracing::info!(
@@ -1594,6 +1604,11 @@ fn own_frame(
         });
     }
     let Some(p) = presenting.as_mut() else { return false };
+    if changed {
+        // The generation starts anew, and its cadence with it.
+        p.cadence = crate::fgcadence::Cadence::default();
+        p.last = None;
+    }
     if p.swap_chain.as_ref() != Some(swap_chain) {
         p.swap_chain = Some(swap_chain.clone());
     }
@@ -1601,12 +1616,22 @@ fn own_frame(
     // What still waits is shown in the window as it was when it was made.
     p.catch_up(host);
     let now = Instant::now();
-    if let Some(last) = p.last.replace(now) {
-        // Half the last step and half the one before: one long frame does
-        // not double the next few frames' steps.
-        let step = now.duration_since(last).clamp(Duration::from_millis(4), Duration::from_millis(160));
-        p.interval = (p.interval + step) / 2;
-    }
+    // The pace: the mean of the last step and the one before, never longer
+    // than the last; a stall or a hitch is not generated to
+    // ([`crate::fgcadence`]).
+    let steady = match p.last.replace(now) {
+        Some(last) => {
+            p.step = now.duration_since(last);
+            match p.cadence.observe(p.step) {
+                Some(interval) => {
+                    p.interval = crate::fgcadence::clamp_step(interval);
+                    true
+                }
+                None => false,
+            }
+        }
+        None => true,
+    };
     let aside = |p: &mut Presenting, counter: &AtomicU64| -> bool {
         counter.fetch_add(1, Relaxed);
         p.anew = true;
@@ -1615,6 +1640,18 @@ fn own_frame(
     };
     if surface.plain {
         return aside(p, &STEPPED_ASIDE);
+    }
+    if !steady {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!(
+                step_ms = p.step.as_secs_f64() * 1000.0,
+                paced_ms = p.interval.as_secs_f64() * 1000.0,
+                "MVFG frame generation: a stall or hitch in the title's presents; such frames are presented as they \
+                 are and the generation starts anew after (said once; counted)"
+            );
+        }
+        return aside(p, &UNSTEADY);
     }
     let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -1884,6 +1921,10 @@ pub(crate) fn present(
 /// shown by us.
 static SL_EACH: AtomicU32 = AtomicU32::new(0);
 static SL_EARLIER: Mutex<Option<View>> = Mutex::new(None);
+/// Streamline's present cadence ([`crate::fgcadence`]): a stall or a hitch
+/// is not generated to; the pause lasts the frame alone.
+static SL_PACE: Mutex<(Option<Instant>, crate::fgcadence::Cadence)> =
+    Mutex::new((None, crate::fgcadence::Cadence::new()));
 static SL_SIDE: Mutex<Option<Presenting>> = Mutex::new(None);
 
 // The presentation thread keeps the last eight valid Streamline counts, one
@@ -2004,6 +2045,7 @@ fn streamline_frame(
             return false;
         }
         SL_PRESENTS.store(0, Relaxed);
+        *held(&SL_PACE) = (None, crate::fgcadence::Cadence::default());
         SL_EACH.store(count, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
@@ -2018,6 +2060,16 @@ fn streamline_frame(
         return false;
     }
     TITLE_FRAMES.fetch_add(1, Relaxed);
+    // The pace of the title's presents ([`crate::fgcadence`]): a stall or
+    // a hitch is not generated to, and the pause lasts the frame alone.
+    let steady = {
+        let (last, cadence) = &mut *held(&SL_PACE);
+        let now = Instant::now();
+        match last.replace(now) {
+            Some(previous) => cadence.observe(now.duration_since(previous)).is_some(),
+            None => true,
+        }
+    };
     let inputs = take_submitted();
     let frame = crate::reflex::presenting_frame();
     let mut earlier = held(&SL_EARLIER);
@@ -2038,6 +2090,16 @@ fn streamline_frame(
     };
     if surface.plain {
         return off(&mut earlier, &STEPPED_ASIDE, "plain");
+    }
+    if !steady {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!(
+                "DLSS frame generation: a stall or hitch in the title's presents; such frames are presented as they \
+                 are and the generation starts anew after (said once; counted)"
+            );
+        }
+        return off(&mut earlier, &UNSTEADY, "unsteady");
     }
     let Some(inputs) = inputs else { return off(&mut earlier, &NO_INPUTS, "no_inputs") };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -2521,10 +2583,12 @@ pub(crate) fn report(frames: f64) {
     if GENERATED[mvfg].load(Relaxed) > 0 || FAILED[mvfg].load(Relaxed) > 0 {
         tracing::debug!(
             "  frame generation by the layer's own generator: per second {:.1} frames generated, \
-             per frame of the title {:.2} failed (generation or list), {:.2} of its own pictures \
-             shown late, {:.2} generated pictures let go superseded",
+             per frame of the title {:.2} failed (generation or list), {:.2} unsteady presents not \
+             generated to, {:.2} of its own pictures shown late, {:.2} generated pictures let go \
+             superseded",
             per_second(take(&GENERATED[mvfg])),
             take(&FAILED[mvfg]) / frames,
+            take(&UNSTEADY) / frames,
             take(&LATE) / frames,
             take(&DROPPED) / frames,
         );

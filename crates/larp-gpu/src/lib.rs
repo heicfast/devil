@@ -63,6 +63,7 @@ pub mod framewarp;
 mod presenthook;
 pub mod rr;
 pub(crate) mod mip_bias;
+mod fgcadence;
 mod fgwires;
 mod mvfg;
 pub mod capture;
