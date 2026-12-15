@@ -555,3 +555,14 @@ Issue verdicts from the newest cluster (632 since 12-14):
 runtime copy on the NGX search path on the reporter's disk — now
 nameable from the next log); #3027/#2766 addressed by #2807's opt-in
 cap; #3030/#2984/#3003 excluded (AMD / Linux).
+
+
+## Session 16 (2026-12-15, later)
+
+- `crates/larp-gpu/src/host.rs` (+18) — the lock-free fast-skip for
+  `take_open_uses` and `ends_at_write` reads (two AtomicBool may-have
+  flags, the file's existing gpu_work idiom), from Krighz/DarlingLucia @
+  437e6cd (GPL-3.0-or-later, same license as this tree). The commit's
+  rt::put half was assessed as already this tree's architecture (gone()
+  returns the displaced structure; ended/retire run outside the map
+  guard). Commit: 7a74a3e.
