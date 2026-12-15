@@ -470,20 +470,20 @@ impl Shader {
                          with their quad"
                     );
                 }
-                if sampler_audit_on() {
-                    if let Ok(t) = &done {
-                        let audit = larp_shader::emit::SamplerAudit::of(&t.host.samplers);
-                        if audit.divergent() {
-                            tracing::warn!(
-                                stage = self.stage,
-                                hash = %self.hash,
-                                samplers = audit.samplers,
-                                custom_border = audit.custom_border,
-                                half_border = audit.half_border,
-                                aniso_capped = audit.aniso_capped,
-                                "sampler audit: a static sampler asks for what the D3D12 form cannot carry exactly"
-                            );
-                        }
+                if sampler_audit_on()
+                    && let Ok(t) = &done
+                {
+                    let audit = larp_shader::emit::SamplerAudit::of(&t.host.samplers);
+                    if audit.divergent() {
+                        tracing::warn!(
+                            stage = self.stage,
+                            hash = %self.hash,
+                            samplers = audit.samplers,
+                            custom_border = audit.custom_border,
+                            half_border = audit.half_border,
+                            aniso_capped = audit.aniso_capped,
+                            "sampler audit: a static sampler asks for what the D3D12 form cannot carry exactly"
+                        );
                     }
                 }
                 // Taken once, called unconditionally so a program that did not reach the tail
