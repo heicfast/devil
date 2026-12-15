@@ -693,6 +693,13 @@ pub(crate) struct State {
     /// The blocks the list handed out to the title (`list.rs`,
     /// `allocate_upload`) since its reset.
     upload_blocks: Vec<UploadBlock>,
+    /// The bounds of every `upload_blocks` entry — `[lo, hi)` — so an
+    /// address outside them needs no scan (vodka #2115).
+    upload_bounds: [u64; 2],
+    /// The most recently allocated or bound `upload_blocks` entry: the one
+    /// a root view or a raw buffer view asks for far more often than an
+    /// older one (vodka #2115).
+    upload_recent: usize,
     /// The host lists the recording was continued on (cuts at waits).
     part: u64,
     /// Vectors a bind fills and empties again ([`Scratch`]).
@@ -4183,6 +4190,8 @@ impl State {
             last_sig,
             tables_gone,
             upload_blocks,
+            upload_bounds,
+            upload_recent,
             part,
             scratch,
             memo,
@@ -4283,6 +4292,11 @@ impl State {
         *last_sig = (0, 0, None);
         *tables_gone = false;
         upload_blocks.reuse();
+        // (vodka #2115: bounds and the recent block reset with the blocks.)
+        *upload_bounds = [u64::MAX, 0];
+        *upload_recent = 0;
+            *upload_bounds = [u64::MAX, 0];
+            *upload_recent = 0;
         *part = 0;
         scratch.clear();
         memo.clear();
@@ -4338,20 +4352,48 @@ impl State {
     /// `allocate_upload`).
     pub(crate) fn upload_block(&mut self, at: u64, len: u64) {
         if len > 0 {
+            // The bounds span every block (vodka #2115): an address outside
+            // them needs no scan, in either direction.
+            self.upload_bounds[0] = self.upload_bounds[0].min(at);
+            self.upload_bounds[1] = self.upload_bounds[1].max(at.saturating_add(len));
+            self.upload_recent = self.upload_blocks.len();
             self.upload_blocks.push(UploadBlock { start: at, len, copy: None });
         }
     }
 
+    /// The index of the block holding `address`, the most recently allocated
+    /// or bound first (vodka #2115): a root view or a raw buffer view asks
+    /// for the block it was just given far more often than an older one.
+    /// `None` outside the blocks' bounds.
+    fn upload_block_of(&self, address: u64) -> Option<usize> {
+        if self.upload_blocks.is_empty() {
+            return None;
+        }
+        let (lo, hi) = (self.upload_bounds[0], self.upload_bounds[1]);
+        if address < lo || address >= hi {
+            return None;
+        }
+        let holds = |b: &UploadBlock| b.start <= address && address - b.start < b.len;
+        if let Some(b) = self.upload_blocks.get(self.upload_recent)
+            && holds(b)
+        {
+            return Some(self.upload_recent);
+        }
+        self.upload_blocks.iter().position(holds)
+    }
+
     /// Whether `address` lies in a block the list handed out.
     fn in_upload_block(&self, address: u64) -> bool {
-        self.upload_blocks.iter().any(|b| b.start <= address && address - b.start < b.len)
+        self.upload_block_of(address).is_some()
     }
 
     /// For a root view at `address` inside a block the list handed out:
     /// the address's offset and GPU address in the host list's upload
     /// memory. The list fills the bytes at submission, once per block.
     fn upload_view(&mut self, list: &HostList, address: u64) -> Option<(u64, u64)> {
-        let block = self.upload_blocks.iter_mut().find(|b| b.start <= address && address - b.start < b.len)?;
+        let at = self.upload_block_of(address)?;
+        let block = &mut self.upload_blocks[at];
+        self.upload_recent = at;
         if block.copy.is_none() {
             let (buffer, offset, gpu, to) = list.scratch_view(block.len)?;
             list.defer_fill(to, block.start as *const u8, block.len as usize, crate::host::StepFrom::FillUpload);
@@ -4370,7 +4412,9 @@ impl State {
     /// Same as [`Self::upload_view`], also returning how many bytes remain in
     /// the upload block starting at `address`.
     fn upload_view_left(&mut self, list: &HostList, address: u64) -> Option<(u64, u64, u64)> {
-        let block = self.upload_blocks.iter_mut().find(|b| b.start <= address && address - b.start < b.len)?;
+        let at = self.upload_block_of(address)?;
+        let block = &mut self.upload_blocks[at];
+        self.upload_recent = at;
         if block.copy.is_none() {
             let (buffer, offset, gpu, to) = list.scratch_view(block.len)?;
             list.defer_fill(to, block.start as *const u8, block.len as usize, crate::host::StepFrom::FillUpload);
@@ -4390,7 +4434,9 @@ impl State {
     /// Same as [`Self::upload_view_left`], returning `(buffer, offset, left)` so
     /// a raw SRV descriptor can be created directly over the upload block.
     fn upload_view_resource(&mut self, list: &HostList, address: u64) -> Option<(ID3D12Resource, u64, u64)> {
-        let block = self.upload_blocks.iter_mut().find(|b| b.start <= address && address - b.start < b.len)?;
+        let at = self.upload_block_of(address)?;
+        let block = &mut self.upload_blocks[at];
+        self.upload_recent = at;
         if block.copy.is_none() {
             let (buffer, offset, gpu, to) = list.scratch_view(block.len)?;
             list.defer_fill(to, block.start as *const u8, block.len as usize, crate::host::StepFrom::FillUpload);
@@ -11928,6 +11974,27 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn upload_blocks_are_found_recent_first_and_rejected_outside_their_bounds() {
+        // vodka #2115: the bounds of every block, and the most recent one
+        // first.
+        let mut state = State::default();
+        state.upload_block(0x1000, 0x100);
+        state.upload_block(0x5000, 0x80);
+        assert_eq!(state.upload_block_of(0x5040), Some(1), "the recent block");
+        assert_eq!(state.upload_block_of(0x10ff), Some(0), "an older block");
+        assert_eq!(state.upload_block_of(0x1000 + 0x100), None, "past the first");
+        assert_eq!(state.upload_block_of(0x4fff), None, "before the second");
+        assert_eq!(state.upload_block_of(0x5100), None, "past the last");
+        assert!(!state.in_upload_block(0x2000), "a gap between blocks");
+        // A bind moves the recent one.
+        state.upload_recent = 0;
+        assert_eq!(state.upload_block_of(0x1004), Some(0));
+        // The bounds reset with the blocks.
+        state.clear();
+        assert_eq!(state.upload_block_of(0x5040), None, "empty after clear");
+    }
     use super::*;
 
     #[test]
