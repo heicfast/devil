@@ -225,6 +225,38 @@ pub fn structure_freed(at: u64) -> bool {
     crate::rt::freed(at)
 }
 
+/// The console's structure builder object as the layer makes it
+/// ([`construct`]): the four hooked member functions take its address and
+/// ignore it — the host's structures need no state of the title's — but the
+/// title constructs the object through the DLL's constructor import before
+/// it calls any of them, and its destructor on the address the constructor
+/// returned (vodka #1442: an unbound constructor import aborted the launch
+/// once the title reached it).
+static OBJECT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `XboxBvhBuilder::XboxBvhBuilder(ID3D12Device11*, bool)` (the `??0...`
+/// import): returns the address of the layer's stand-in object — the same
+/// one for every construction — so the title stores and later passes a
+/// non-null `this` the four members ignore.
+pub extern "system" fn construct(_this: usize, _device: usize, _prefer_compute: bool) -> usize {
+    const SINGLE: usize = 8;
+    let made = OBJECT.load(Ordering::Relaxed);
+    if made != 0 {
+        return made;
+    }
+    // SAFETY: eight bytes of the process's own heap, leaked for the run:
+    // the title never frees the object through the layer (its free goes to
+    // the hooked memory functions), and the destructor import, if the title
+    // binds one, is bound to `destruct`, which does nothing.
+    let made = unsafe { windows_sys::Win32::System::Memory::LocalAlloc(0, SINGLE) } as usize;
+    OBJECT.store(made, Ordering::Relaxed);
+    made
+}
+
+/// The builder's destructor (`??1...`), if the title binds one: the object
+/// is the layer's single stand-in, freed with the process.
+pub extern "system" fn destruct(_this: usize) {}
+
 /// The hooks are in place (`apps/larp` detoured the two memory functions, then wrote the
 /// title's imports); `console_prebuild` is what the prebuild's import was bound to, called when
 /// the host has no ray tracing. Before this, the detoured memory functions run as they were.

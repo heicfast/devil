@@ -390,11 +390,19 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
         ("?BuildRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", bvh::build as *const () as usize),
         ("?RehydrateRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", bvh::rehydrate as *const () as usize),
         ("?CopyRaytracingAccelerationStructure@XboxBvhBuilder@@", bvh::copy as *const () as usize),
+        // The constructor the title calls before any member (vodka #1442):
+        // an unbound one reached the unimplemented-import trap and aborted
+        // the launch. Bound wherever the title imports it; a destructor, if
+        // imported, is bound too (the object is the layer's own).
+        ("??0XboxBvhBuilder@@QEAA@PEAUID3D12Device11@@_N@Z", bvh::construct as *const () as usize),
+        ("??1XboxBvhBuilder@@QEAA@XZ", bvh::destruct as *const () as usize),
     ];
-    // All four first: one missing, or bound to nothing (the prebuild's is called without host
-    // ray tracing), leaves every slot as it was.
+    // All four members first: one missing, or bound to nothing (the prebuild's is called
+    // without host ray tracing), leaves every slot as it was. The constructor and destructor
+    // are extras: bound only where the title imports them (vodka #1442's title imports the
+    // constructor), never required.
     let bound = |symbol: &str| image.bound_import(DLL, symbol).is_some_and(|(_, at)| at != 0);
-    if let Some((missing, _)) = imports.iter().find(|(symbol, _)| !bound(symbol)) {
+    if let Some((missing, _)) = imports[..4].iter().find(|(symbol, _)| !bound(symbol)) {
         tracing::warn!("hook: none for the ray-tracing structure builder: no bound import {missing}");
         return Ok(());
     }
@@ -404,6 +412,9 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     }
     let mut console_prebuild = 0;
     for (symbol, entry) in imports {
+        if !bound(symbol) {
+            continue;
+        }
         let original = image.hook_import(DLL, symbol, entry)?;
         if symbol == PREBUILD {
             console_prebuild = original.unwrap_or(0);
