@@ -329,3 +329,117 @@ pub(crate) const SUBRENDER: Subrender = Subrender {
     // apart would share an element.
     added: &[21, 22, 23, 24, 25],
 };
+
+/// The copies in `built` reach beyond the original objects even before the
+/// title starts its recording threads: grow every allocation and sized free
+/// first, then install the copy hooks (larpcity/larp #6860,
+/// GPL-3.0-or-later, same family as this crate).
+pub fn place_viewports(
+    s: &Subrender,
+    mut grow: impl FnMut(&Site, u32) -> Result<(), String>,
+    mut hook: impl FnMut(usize, &Built) -> Result<(), String>,
+) -> Result<(), String> {
+    for (site, size) in s.grown {
+        grow(site, *size)?;
+    }
+    for (k, b) in s.built.iter().enumerate() {
+        hook(k, b)?;
+    }
+    Ok(())
+}
+
+/// Publishes `live` into `published` only after `place` has succeeded on
+/// it: the callbacks that read the published state must never observe a
+/// partially placed installation (larpcity/larp #6860, GPL-3.0-or-later,
+/// same family as this crate).
+pub fn install<T>(
+    published: &std::sync::OnceLock<T>,
+    live: T,
+    place: impl FnOnce(&T) -> Result<(), String>,
+) -> Result<(), String> {
+    place(&live)?;
+    published.set(live).map_err(|_| "the callback state is already installed. Restart the application.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::OnceLock;
+
+    fn subrender_table() -> &'static Subrender {
+        crate::KNOWN_BUILDS
+            .iter()
+            .filter_map(|build| crate::hooks::hooks(build.blake3))
+            .find_map(|hooks| hooks.subrender)
+            .expect("a build with recording thread hooks")
+    }
+
+    // larpcity/larp #6860 (GPL-3.0-or-later, same family as this crate),
+    // ported: every allocation and sized free must grow before any copy hook
+    // is installed, and a failure mid-way installs no hook.
+    #[test]
+    fn viewport_hooks_require_every_allocation_and_sized_free() {
+        let s = subrender_table();
+        assert_eq!(s.grown.len(), 8, "allocation and sized free for each of four objects");
+        assert!(s.built.len() >= 2);
+        for fail in 0..=s.grown.len() {
+            let mut grown = 0;
+            let mut hooks = Vec::new();
+            let result = place_viewports(
+                s,
+                |_, _| {
+                    if grown == fail {
+                        return Err("size patch failed".into());
+                    }
+                    grown += 1;
+                    Ok(())
+                },
+                |k, b| {
+                    hooks.push((k, b.call.rva));
+                    Ok(())
+                },
+            );
+            assert_eq!(grown, fail);
+            if fail < s.grown.len() {
+                assert!(result.unwrap_err().contains("size patch"));
+                assert!(hooks.is_empty(), "installed hooks after only {fail} size patches");
+            } else {
+                result.unwrap();
+                assert_eq!(hooks, s.built.iter().enumerate().map(|(k, b)| (k, b.call.rva)).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn partial_placement_returns_an_error_without_publishing_callbacks() {
+        let s = subrender_table();
+        // A private OnceLock lets the success case publish without affecting other tests.
+        let published = OnceLock::new();
+        for (fail_size, expected) in [(true, "sized free failed"), (false, "second hook failed")] {
+            let result = install(&published, (), |_| {
+                assert!(published.get().is_none(), "callbacks active before placement finished");
+                place_viewports(
+                    s,
+                    |site, _| {
+                        if fail_size && site.rva == s.grown[1].0.rva {
+                            return Err("sized free failed".into());
+                        }
+                        Ok(())
+                    },
+                    |k, _| {
+                        if k == 1 {
+                            return Err("second hook failed".into());
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            let error = result.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert!(published.get().is_none(), "callbacks active after {expected}");
+        }
+
+        install(&published, (), |_| place_viewports(s, |_, _| Ok(()), |_, _| Ok(()))).unwrap();
+        assert!(published.get().is_some(), "callbacks inactive after placement");
+    }
+}

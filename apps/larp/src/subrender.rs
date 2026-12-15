@@ -47,8 +47,7 @@
 //! track slots for all its contexts (the render thread's and five threads'
 //! two each are eleven).
 //!
-//! After the arrays are moved, a step that fails leaves the title's count
-//! at five: the moved arrays alone change nothing it does.
+//! Once installation may have changed the image, a failure stops startup.
 
 use std::cell::{Cell, UnsafeCell};
 use std::collections::HashMap;
@@ -4367,21 +4366,21 @@ fn asked(most: usize) -> Option<usize> {
 /// [`asked`] says, if it is a build we have the table
 /// for. Call before any other hook is placed (a detour's moved
 /// instructions would keep an address this aims elsewhere) and before the
-/// title runs.
-pub fn recording_threads(blake3_hex: &str, base: usize) {
+/// title runs. On error the image may be partially patched and must not run.
+pub fn recording_threads(blake3_hex: &str, base: usize) -> Result<(), String> {
     let Some(s) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.subrender) else {
         tracing::warn!("hook: none for this build (recording threads); the title keeps its {BUILT}");
-        return;
+        return Ok(());
     };
     // Eight at most: a recording thread's context takes a bit of a byte.
     let Some(threads) = asked((BUILT + s.added.len().min(larp_loader::MAX_ADDED)).min(8)) else {
         install_lpt_scheduler(blake3_hex, s, base, BUILT);
-        return;
+        return Ok(());
     };
     let added = &s.added[..threads - BUILT];
     let Some(tls) = larp_loader::title_tls_index() else {
         tracing::warn!("recording threads: the title's TLS index is not known; the title keeps its {BUILT}");
-        return;
+        return Ok(());
     };
     let highest = *s.added.iter().max().unwrap_or(&0);
 
@@ -4395,14 +4394,19 @@ pub fn recording_threads(blake3_hex: &str, base: usize) {
     // `base`; no title code has run and no hook is placed.
     let homes = match unsafe { larp_loader::move_data(base, &moved) } {
         Ok(homes) => homes,
+        // For `Protect` the image may already be partly patched — earlier
+        // sections may point at the moved arrays (larpcity/larp #6860,
+        // GPL-3.0-or-later, same family as this fork): a failure from here
+        // on stops startup instead of leaving a half-installed hook set.
+        Err(e @ larp_loader::MoveError::Protect(_)) => return Err(incomplete_installation(e)),
         Err(e) => {
             tracing::warn!("recording threads: the title's arrays not moved: {e}; the title keeps its {BUILT}");
-            return;
+            return Ok(());
         }
     };
     let sites: u32 = s.tables.iter().map(|t| t.sites).sum();
     tracing::debug!("hook: recording threads: {} arrays moved, {sites} instructions aimed at them", s.tables.len());
-    let live = LIVE.get_or_init(|| Live { table: s, base, homes, added });
+    let live = Live { table: s, base, homes, added };
     for (i, t) in s.tables.iter().enumerate() {
         if t.fill == Fill::Ones {
             // SAFETY: elements of an array of ours.
@@ -4410,20 +4414,27 @@ pub fn recording_threads(blake3_hex: &str, base: usize) {
         }
     }
 
-    match place(s, base, tls, threads) {
-        Ok(replayed) => {
-            install_lpt_scheduler(blake3_hex, s, base, threads);
-            tracing::info!(
-                "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
-            );
-        }
-        Err(e) => tracing::warn!("recording threads: {e}; the title keeps its {BUILT}"),
-    }
+    install(&LIVE, live, |live| place(live, tls)).map_err(incomplete_installation)?;
+    install_lpt_scheduler(blake3_hex, s, base, threads);
+    let replayed = s.replay.len();
+    tracing::info!(
+        "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
+    );
+    Ok(())
 }
 
-/// Steps 3 to 5, the count last: with any of them missing the title keeps
-/// its five threads.
-fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result<usize, String> {
+fn incomplete_installation(error: impl std::fmt::Display) -> String {
+    format!("recording threads: {error}. Installation incomplete. Restart with LARP_SUBRENDER_WORKERS={BUILT}.")
+}
+
+/// Steps 3 to 5, the count last. Individual patches cannot undo earlier
+/// ones (larpcity/larp #6860, GPL-3.0-or-later, same family as this fork:
+/// a failure now stops startup, and the callback state is published only
+/// after every patch has succeeded).
+fn place(live: &Live, tls: u32) -> Result<(), String> {
+    let s = live.table;
+    let base = live.base;
+    let threads = BUILT + live.added.len();
     // SAFETY (every call below): the table is for this exact image (its
     // hash), mapped at `base`; each patch compares the bytes it replaces,
     // each detour decodes the function it is placed in, and no title code
@@ -4452,7 +4463,7 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
 
     // 3. The setters.
     larp_loader::replay_bytes(tls, s.flag_at, s.index_at);
-    let dirty = LIVE.get().map_or(0, |live| live.homes[s.dirty_words]);
+    let dirty = live.homes[s.dirty_words];
     larp_loader::replay_dirty(std::array::from_fn(|row| dirty + s.tables[s.dirty_words].rows[row]));
     let starts: Vec<usize> = s.replay.iter().map(|&(start, _)| start).collect();
     let functions: Vec<(usize, usize, u32)> = ends(&starts)?.iter().zip(s.replay).map(|(&(start, end), &(_, dirty))| (start, end, dirty)).collect();
@@ -4476,13 +4487,20 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     patch("the async queue's size", q.free.rva, q.free.old, &with_last(&q.free, &size))?;
     unsafe { larp_loader::call_site(base + q.construct.rva, &q.construct.bytes, async_queue as *const () as usize) }
         .map_err(|e| format!("the async queue's constructor call not replaced: {e}"))?;
-    for (k, b) in s.built.iter().enumerate() {
-        unsafe { larp_loader::call_after(base + b.call.rva, &b.call.bytes, built, k) }
-            .map_err(|e| format!("the call at title+{:#x} not replaced: {e}", b.call.rva))?;
-    }
-    for (site, size) in s.grown {
-        patch("an object's size", site.rva, site.old, &with_last(site, &size.to_le_bytes()))?;
-    }
+    // The copies in `built` reach beyond the original objects even before
+    // the title starts its recording threads. Grow every allocation and free
+    // first (larpcity/larp #6860): a copy hook placed before its object grew
+    // writes past the old size.
+    place_viewports(
+        s,
+        |site, size| patch("an object's size", site.rva, site.old, &with_last(site, &size.to_le_bytes())),
+        |k, b| {
+            // SAFETY: the build table identifies this direct call and its returning callee.
+            // No title thread runs during installation.
+            unsafe { larp_loader::call_after(base + b.call.rva, &b.call.bytes, built, k) }
+                .map_err(|e| format!("the call at title+{:#x} not replaced: {e}", b.call.rva))
+        },
+    )?;
     detour("the slot viewports' maker", s.slot_viewports.create, viewports_create as *const () as usize, &VIEWPORTS_CREATE)?;
     detour("the slot viewports' refresh", s.slot_viewports.refresh, viewports_refresh as *const () as usize, &VIEWPORTS_REFRESH)?;
     detour("the reset of an array", s.reset.0, reset as *const () as usize, &RESET)?;
@@ -4527,5 +4545,7 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     detour("frame_run_render_phases", s.run_phases, run_phases as *const () as usize, &RUN_PHASES)?;
     patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
-    Ok(s.replay.len())
+    Ok(())
 }
+
+use larp_game::subrender::{install, place_viewports};
