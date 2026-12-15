@@ -2463,6 +2463,7 @@ mod tests {
             cull: false,
             container: std::borrow::Cow::Owned(Vec::new()),
             builder_spilled: OnceLock::new(),
+            unpromoted: Default::default(),
             compile_started: Default::default(),
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),
