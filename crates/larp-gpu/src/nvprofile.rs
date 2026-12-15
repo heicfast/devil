@@ -12,10 +12,14 @@
 //! NVAPI's driver settings calls, before the host device is made:
 //!
 //! - The profile is the one the driver has for this program's path
-//!   (`NvAPI_DRS_FindApplicationByName`): one a user made by hand is kept
-//!   and used. With none, the program's file name is put into a profile of
-//!   our own ([`PROFILE`]), made if it is not there, so a renamed program
-//!   gets its own entry in the same profile.
+//!   (`NvAPI_DRS_FindApplicationByName`): a user's own profile for this
+//!   executable by that name is kept and used. A profile of another
+//!   program the executable is in is not written — the setting would
+//!   change every program in that profile — unless the command opts in
+//!   with `--allow-existing-profile` (larpcity/larp #6808, GPL-3.0-or-later,
+//!   same family as this crate). With none, the program's file name is put
+//!   into a profile of our own ([`PROFILE`]), made if it is not there, so a
+//!   renamed program gets its own entry in the same profile.
 //! - At each start the heap is made no smaller than [`NEEDED`]; a larger one
 //!   (larp's `nv-profile --mb 2048`, or an earlier `nvprofile --mb`) is kept.
 //!   `nvprofile --mb` sets the size it names. The database is saved only
@@ -51,6 +55,7 @@ const LOAD_SETTINGS: u32 = 0x375D_BD6B;
 const SAVE_SETTINGS: u32 = 0xFCBC_7E14;
 const CREATE_PROFILE: u32 = 0xCC17_6068;
 const FIND_PROFILE_BY_NAME: u32 = 0x7E4A_9A0B;
+const GET_PROFILE_INFO: u32 = 0x61CD_6FD6;
 const CREATE_APPLICATION: u32 = 0x4347_A9DE;
 const FIND_APPLICATION_BY_NAME: u32 = 0xEEE5_66B2;
 const SET_SETTING: u32 = 0x577D_D202;
@@ -71,6 +76,19 @@ const SETTING_NOT_FOUND: i32 = -160;
 const PROFILE_NOT_FOUND: i32 = -163;
 const EXECUTABLE_NOT_FOUND: i32 = -166;
 const INVALID_USER_PRIVILEGE: i32 = -137;
+
+/// The marker `Refused::status` of the refusal to write an NVIDIA profile of
+/// another program that the executable is in: not an NVAPI status (those are
+/// negative); its value is the command's exit code for it. A write is opted
+/// into with `--allow-existing-profile` (larpcity/larp #6808,
+/// GPL-3.0-or-later, same family as this crate).
+const EXISTING_PROFILE: i32 = 4;
+
+/// Whose profile a profile name names: only this layer's own ([`PROFILE`])
+/// is written without the command's opt-in.
+fn profile_is_ours(name: &str) -> bool {
+    name == PROFILE
+}
 
 /// `NvAPI_UnicodeString`.
 type Text = [u16; 2048];
@@ -134,6 +152,7 @@ struct Api {
     save_settings: unsafe extern "C" fn(Handle) -> i32,
     create_profile: unsafe extern "C" fn(Handle, *mut Profile, *mut Handle) -> i32,
     find_profile_by_name: unsafe extern "C" fn(Handle, *mut u16, *mut Handle) -> i32,
+    get_profile_info: unsafe extern "C" fn(Handle, Handle, *mut Profile) -> i32,
     create_application: unsafe extern "C" fn(Handle, Handle, *mut Application) -> i32,
     find_application_by_name: unsafe extern "C" fn(Handle, *mut u16, *mut Handle, *mut Application) -> i32,
     set_setting: unsafe extern "C" fn(Handle, Handle, *mut Setting) -> i32,
@@ -233,6 +252,10 @@ fn load() -> Result<Api, String> {
                 *mut c_void,
                 unsafe extern "C" fn(Handle, *mut u16, *mut Handle) -> i32,
             >(find(FIND_PROFILE_BY_NAME, "NvAPI_DRS_FindProfileByName")?),
+            get_profile_info: std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(Handle, Handle, *mut Profile) -> i32,
+            >(find(GET_PROFILE_INFO, "NvAPI_DRS_GetProfileInfo")?),
             create_application: std::mem::transmute::<
                 *mut c_void,
                 unsafe extern "C" fn(Handle, Handle, *mut Application) -> i32,
@@ -259,8 +282,11 @@ fn ok(status: i32, call: &str) -> Result<(), Refused> {
 }
 
 /// Gives the setting of this program's profile (the module's comment) the
-/// heap that `wanted` names for the value it has, through `api`.
-fn write(api: &Api, wanted: impl FnOnce(u32) -> u32) -> Result<Done, Refused> {
+/// heap that `wanted` names for the value it has, through `api`. A profile
+/// of another program that the executable is in is written only when
+/// `allow_existing` opts in (the command's `--allow-existing-profile`; the
+/// start never does).
+fn write(api: &Api, wanted: impl FnOnce(u32) -> u32, allow_existing: bool) -> Result<Done, Refused> {
     let path = std::env::current_exe().map_err(|e| format!("the program's path: {e}"))?;
     let file = path.file_name().and_then(|n| n.to_str()).ok_or("the program's file name is not text")?;
     let mut full = path.to_str().and_then(text).ok_or("the program's path does not fit an NVAPI string")?;
@@ -283,6 +309,29 @@ fn write(api: &Api, wanted: impl FnOnce(u32) -> u32) -> Result<Done, Refused> {
     let found =
         unsafe { (api.find_application_by_name)(session.handle, full.as_mut_ptr(), &mut profile, &mut *application) };
     let added = found == EXECUTABLE_NOT_FOUND;
+    if !added {
+        ok(found, "NvAPI_DRS_FindApplicationByName")?;
+        // Whose profile the driver has the program in (larpcity/larp #6808,
+        // GPL-3.0-or-later, same family as this crate): ours is written; a
+        // profile of another program is not without the command's opt-in —
+        // the setting would change every program in that profile.
+        let mut info = zeroed::<Profile>();
+        info.version = crate::reflex::version::<Profile>();
+        // SAFETY: the session, the profile handle and an out structure.
+        ok(unsafe { (api.get_profile_info)(session.handle, profile, &mut *info) }, "NvAPI_DRS_GetProfileInfo")?;
+        let end = info.name.iter().position(|&c| c == 0).unwrap_or(info.name.len());
+        let theirs = String::from_utf16_lossy(&info.name[..end]);
+        if !profile_is_ours(&theirs) && !allow_existing {
+            return Err(Refused {
+                why: format!(
+                    "the program is in NVIDIA profile \"{theirs}\", not this layer's \"{PROFILE}\": writing it would change every \
+                     program in that profile, and it cannot be undone from here; take the program out of that profile \
+                     (NVIDIA Profile Inspector) or pass --allow-existing-profile"
+                ),
+                status: EXISTING_PROFILE,
+            });
+        }
+    }
     if added {
         let mut ours = text(PROFILE).expect("a short name");
         // SAFETY: the session, a terminated string and an out pointer.
@@ -342,6 +391,12 @@ pub enum Outcome {
     Set(u32),
     /// The heap was written.
     Written(Done),
+    /// The executable is in an NVIDIA profile of another program, by its
+    /// name: the heap is not written — the setting would change every
+    /// program in that profile. The command opts in with
+    /// `--allow-existing-profile`; the start never does (larpcity/larp
+    /// #6808). `why` says the profile and the way out.
+    Existing { why: String },
     /// A step failed: why, and whether it was refused for want of
     /// administrator rights.
     Refused { why: String, needs_administrator: bool },
@@ -355,7 +410,7 @@ pub fn ensure() -> Outcome {
     if cfg!(test) {
         return Outcome::NotHere("driver profile changes disabled in GPU tests".to_owned());
     }
-    ensure_with(|before| heap_wanted(before, None))
+    ensure_with(|before| heap_wanted(before, None), false)
 }
 
 /// The heap the profile is given for the value `before` it has: the size
@@ -368,14 +423,17 @@ fn heap_wanted(before: u32, mb: Option<u32>) -> u32 {
 }
 
 /// [`ensure`] with the heap `wanted` names for the value the profile has.
-fn ensure_with(wanted: impl FnOnce(u32) -> u32) -> Outcome {
+/// A profile of another program is written only when `allow_existing` opts
+/// in (the command's `--allow-existing-profile`).
+fn ensure_with(wanted: impl FnOnce(u32) -> u32, allow_existing: bool) -> Outcome {
     let api = match load() {
         Ok(api) => api,
         Err(why) => return Outcome::NotHere(why),
     };
-    match write(&api, wanted) {
+    match write(&api, wanted, allow_existing) {
         Ok(Done { added: false, before, now }) if before == now => Outcome::Set(now),
         Ok(done) => Outcome::Written(done),
+        Err(Refused { why, status: EXISTING_PROFILE }) => Outcome::Existing { why },
         Err(Refused { why, status }) => Outcome::Refused { why, needs_administrator: status == INVALID_USER_PRIVILEGE },
     }
 }
@@ -383,6 +441,19 @@ fn ensure_with(wanted: impl FnOnce(u32) -> u32) -> Outcome {
 #[test]
 fn gpu_tests_leave_the_driver_profile_alone() {
     assert!(matches!(ensure(), Outcome::NotHere(why) if why == "driver profile changes disabled in GPU tests"));
+}
+
+#[test]
+fn only_the_layers_own_profile_is_written_without_the_opt_in() {
+    // larpcity/larp #6808 (GPL-3.0-or-later, same family as this crate):
+    // another program's profile is refused, ours and our own spelling of it
+    // are not. NVAPI's names are case-sensitive; the driver's own profiles
+    // ("Base Profile" and the like) never spell as ours.
+    assert!(profile_is_ours(PROFILE));
+    assert!(profile_is_ours("larp"));
+    for theirs in ["Base Profile", "nvidia", "LARP", "some game", ""] {
+        assert!(!profile_is_ours(theirs), "{theirs:?}");
+    }
 }
 
 #[test]
@@ -425,6 +496,15 @@ pub(crate) fn apply() {
             "NVIDIA driver profile: the shader heap setting was written for this program; the driver may have read \
              the profile before this, the next start has it for certain"
         ),
+        Outcome::Existing { why } => tracing::warn!(
+            %setting,
+            needed_mb = NEEDED >> 20,
+            why,
+            "NVIDIA driver profile: the shader heap setting is not set: this executable is in a profile of another \
+             program, and writing it would change every program in that profile. Take the executable out of that profile \
+             (NVIDIA Profile Inspector) and run `larp nvprofile` as administrator once, or run it with \
+             `--allow-existing-profile`"
+        ),
         Outcome::Refused { why, needs_administrator: true } => tracing::warn!(
             %setting,
             needed_mb = NEEDED >> 20,
@@ -443,14 +523,18 @@ pub(crate) fn apply() {
     }
 }
 
-/// `larp nvprofile [--mb MB]`: [`ensure`], said in one line on standard
-/// output; with `--mb`, the heap is `MB` MiB instead, set to that size
-/// whether the profile has less or more. The exit code: 0 the setting is set
-/// (now or before), 1 a step failed, 2 the write needs administrator rights,
-/// 3 nothing to do here (no NVIDIA driver settings).
-pub fn command(mb: Option<u32>) -> i32 {
+/// `larp nvprofile [--mb MB] [--allow-existing-profile]`: [`ensure`], said
+/// in one line on standard output; with `--mb`, the heap is `MB` MiB
+/// instead, set to that size whether the profile has less or more. With
+/// `--allow-existing-profile` the write is made even where the executable
+/// is in an NVIDIA profile of another program (which changes every program
+/// in that profile). The exit code: 0 the setting is set (now or before),
+/// 1 a step failed, 2 the write needs administrator rights, 3 nothing to
+/// do here (no NVIDIA driver settings), 4 the executable is in a profile of
+/// another program and the opt-in was not given.
+pub fn command(mb: Option<u32>, allow_existing: bool) -> i32 {
     let path = std::env::current_exe().map_or_else(|_| "this program".to_owned(), |p| p.display().to_string());
-    match ensure_with(|before| heap_wanted(before, mb)) {
+    match ensure_with(|before| heap_wanted(before, mb), allow_existing) {
         Outcome::NotHere(why) => {
             println!("NVIDIA driver profile: nothing to set here ({why})");
             3
@@ -466,6 +550,10 @@ pub fn command(mb: Option<u32>) -> i32 {
                  {before:#010x} -> {now:#010x})"
             );
             0
+        }
+        Outcome::Existing { why } => {
+            println!("NVIDIA driver profile: {why}");
+            4
         }
         Outcome::Refused { why, needs_administrator } => {
             if needs_administrator {

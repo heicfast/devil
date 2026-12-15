@@ -234,7 +234,8 @@ enum Command {
     Cpu,
     /// Put NVIDIA's shader heap setting into this program's driver profile
     /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
-    /// administrator rights, 3 nothing to do here.
+    /// administrator rights, 3 nothing to do here, 4 the executable is in a
+    /// profile of another program and the opt-in was not given.
     // VILauncher reports the hyphenated spelling (#668).
     #[command(visible_alias = "nv-profile")]
     Nvprofile {
@@ -243,6 +244,11 @@ enum Command {
         /// 512; larp's `nv-profile --mb 2048` writes 2048.
         #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u32).range(256..=4095))]
         mb: Option<u32>,
+        /// Write even where the executable is in an NVIDIA profile of another
+        /// program: that changes every program in that profile, and it cannot
+        /// be undone from here (larpcity/larp #6808).
+        #[arg(long)]
+        allow_existing_profile: bool,
     },
 }
 
@@ -358,7 +364,7 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::Cpu => show_cpu(),
-        Command::Nvprofile { mb } => std::process::exit(larp_hle::nvprofile::command(mb)),
+        Command::Nvprofile { mb, allow_existing_profile } => std::process::exit(larp_hle::nvprofile::command(mb, allow_existing_profile)),
     }
 }
 
@@ -443,12 +449,26 @@ mod tests {
     #[test]
     fn nvprofile_mb_is_optional_and_bounded() {
         let parse = |args: &[&str]| Cli::try_parse_from(["vodka", "nvprofile"].into_iter().chain(args.iter().copied()));
-        assert!(matches!(parse(&[]).unwrap().command, Command::Nvprofile { mb: None }));
-        assert!(matches!(parse(&["--mb", "2048"]).unwrap().command, Command::Nvprofile { mb: Some(2048) }));
-        assert!(matches!(parse(&["--mb=512"]).unwrap().command, Command::Nvprofile { mb: Some(512) }));
+        assert!(matches!(parse(&[]).unwrap().command, Command::Nvprofile { mb: None, .. }));
+        assert!(matches!(parse(&["--mb", "2048"]).unwrap().command, Command::Nvprofile { mb: Some(2048), .. }));
+        assert!(matches!(parse(&["--mb=512"]).unwrap().command, Command::Nvprofile { mb: Some(512), .. }));
         for size in ["255", "4096", "two"] {
             assert!(parse(&["--mb", size]).is_err(), "--mb {size}");
         }
+    }
+
+    #[test]
+    fn nvprofile_existing_profile_opt_in_is_a_flag() {
+        // larpcity/larp #6808: the opt-in to write a profile of another
+        // program is a flag, off by default, and parses with `--mb`.
+        let parse = |args: &[&str]| Cli::try_parse_from(["vodka", "nvprofile"].into_iter().chain(args.iter().copied()));
+        assert!(matches!(parse(&[]).unwrap().command, Command::Nvprofile { allow_existing_profile: false, .. }));
+        assert!(matches!(parse(&["--allow-existing-profile"]).unwrap().command, Command::Nvprofile { allow_existing_profile: true, .. }));
+        assert!(matches!(
+            parse(&["--allow-existing-profile", "--mb", "2048"]).unwrap().command,
+            Command::Nvprofile { mb: Some(2048), allow_existing_profile: true }
+        ));
+        assert!(Cli::try_parse_from(["vodka", "nvprofile", "--allow-existing-profile=true"]).is_err());
     }
 
     #[test]
