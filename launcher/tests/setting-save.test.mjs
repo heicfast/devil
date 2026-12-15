@@ -65,9 +65,9 @@ function detecting(tab, saved) {
       return key === 'frame_generator' ? (disabled ? 'generator-disabled' : 'generator-enabled') : ''
     },
     icons: {}, friendlyDescriptions: {}, esc: String, tx: String, isTitleModified: () => true,
-    displayChoice: app.settingValue, renderResolutionSelectHtml: () => '', renderUpscalerModeSelectHtml: () => '',
+    percentageKeys: new Set(), displayChoice: app.settingValue, renderResolutionSelectHtml: () => '', renderUpscalerModeSelectHtml: () => '',
     renderMfgBannerOnPlay: () => '',
-  })
+    renderPresetRow: () => ({ hint: '', control: '' }), runtimeNote: () => '', renderFitHint: () => '',  })
   if (tab === 'Play') app.updateQuickGraphics()
   else app.drawSettingsTabContent()
   app.done = app.detectHardware()

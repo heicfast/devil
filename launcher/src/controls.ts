@@ -761,9 +761,25 @@ export const icons = {
 // verified memory budgets for the output that the game actually creates.
 const seriesSNative = new Set(['1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440'])
 
-function outputSize(profile: string, resolution: string): string {
+export function outputSize(profile: string, resolution: string): string {
   if (resolution !== 'default') return resolution
   return profile === 'series-s' ? '1920x1080' : '3840x2160'
+}
+
+export function fitBadges(key: string, launch: LaunchOptions): string[] {
+  switch (key) {
+    case 'ray_reconstruction':
+    case 'neural_rendering': return ['Experimental', 'Heavy VRAM']
+    case 'frame_warp': return ['Experimental']
+    case 'dlssPreset': return ['M', 'L'].includes(launch.dlssPreset) ? ['Experimental'] : []
+    case 'frame_generation': return ['Heavy VRAM']
+    case 'console': return launch.console === 'series-x' ? ['Heavy VRAM'] : []
+    case 'resolution': {
+      const [w, h] = outputSize(launch.console, launch.resolution).split('x').map(Number)
+      return h >= 1440 || w * h >= 2560 * 1440 ? ['Heavy VRAM'] : []
+    }
+    default: return []
+  }
 }
 
 export function allowsNative(profile: string, resolution: string, upscaler: string, nvidia: boolean): boolean {
@@ -776,6 +792,12 @@ const renderScales = new Map([
   ['default', 0.5], ['native', 1], ['ultra quality', 0.77], ['quality', 2 / 3],
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],
 ])
+
+// The console profile's default upscaler mode (vodka 8792e78): the Series S
+// target starts at Quality (2/3 scale) and the Series X at Performance.
+export function defaultUpscalerMode(profile: string): string {
+  return profile === 'series-s' ? 'quality' : 'performance'
+}
 
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
