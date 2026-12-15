@@ -194,6 +194,9 @@ pub(crate) struct OnList {
     /// A title query is open on the list: its draws are told
     /// ([`drawn`]).
     open: std::sync::atomic::AtomicBool,
+    /// Any query state was touched since the last [`reset`], so `close` and
+    /// `reset` skip locking `state` on the 95%+ of command lists without queries.
+    used: std::sync::atomic::AtomicBool,
 }
 
 impl OnList {
@@ -202,6 +205,7 @@ impl OnList {
     }
     /// The list's steps name `answers` (a resolve's): held until its reset.
     pub(crate) fn hold(&self, answers: Arc<Answers>) {
+        self.used.store(true, Ordering::Relaxed);
         self.state().hold(&answers);
     }
     fn state(&self) -> std::sync::MutexGuard<'_, Queries> {
@@ -416,6 +420,7 @@ pub(crate) fn begin(list: &crate::host::HostList, heap: This, kind: u32, index: 
         return;
     }
     let Some(heap) = occlusion(heap, index) else { return };
+    list.queries().used.store(true, Ordering::Relaxed);
     let mut q = list.queries().state();
     q.hold(&heap.answers);
     q.end_segment(list);
@@ -457,6 +462,7 @@ pub(crate) fn end(list: &crate::host::HostList, heap: This, kind: u32, index: u3
         return;
     }
     let Some(heap) = occlusion(heap, index) else { return };
+    list.queries().used.store(true, Ordering::Relaxed);
     let mut q = list.queries().state();
     q.hold(&heap.answers);
     match q.open.iter().position(|o| Arc::ptr_eq(&o.answers, &heap.answers) && o.index == index) {
@@ -526,6 +532,9 @@ pub(crate) fn outside(list: &crate::host::HostList, work: impl FnOnce()) {
 /// (`crate::list` `cut`): the open segment ends there, and the open
 /// queries go on in the next part ([`take_over`]).
 pub(crate) fn hand_over(list: &crate::host::HostList) -> Vec<Open> {
+    if !list.queries().used.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     let mut q = list.queries().state();
     q.end_segment(list);
     list.queries().open.store(false, Ordering::Relaxed);
@@ -542,6 +551,7 @@ pub(crate) fn take_over(list: &crate::host::HostList, open: Vec<Open>) {
     if open.is_empty() {
         return;
     }
+    list.queries().used.store(true, Ordering::Relaxed);
     let mut q = list.queries().state();
     for o in &open {
         q.hold(&o.answers);
@@ -562,6 +572,9 @@ fn drain_open<T>(open: &mut Vec<T>, mut finish: impl FnMut(T)) {
 /// old answer, and the counts are resolved into the chunks' buffers.
 pub(crate) fn close(list: &crate::host::HostList) {
     use windows::Win32::Graphics::Direct3D12::D3D12_QUERY_TYPE_OCCLUSION;
+    if !list.queries().used.load(Ordering::Relaxed) {
+        return;
+    }
     let mut q = list.queries().state();
     if q.used == 0 && q.open.is_empty() {
         return;
@@ -593,6 +606,9 @@ pub(crate) fn close(list: &crate::host::HostList) {
 
 /// `list` is reset: its slots are free, the answers it held let go.
 pub(crate) fn reset(list: &crate::host::HostList) {
+    if !list.queries().used.swap(false, Ordering::Relaxed) {
+        return;
+    }
     let mut q = list.queries().state();
     q.used = 0;
     q.segment = None;
@@ -730,7 +746,8 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod close_tests {
-    use super::drain_open;
+    use super::{Answers, OnList, Ordering, drain_open};
+    use std::sync::Arc;
 
     #[test]
     fn draining_open_queries_keeps_the_vector_allocation() {
@@ -746,5 +763,19 @@ mod close_tests {
         assert!(open.is_empty());
         assert_eq!(open.as_ptr(), allocation);
         assert_eq!(open.capacity(), capacity);
+    }
+
+    #[test]
+    fn on_list_used_flag_tracks_query_activity() {
+        let on = OnList::default();
+        assert!(!on.used.load(Ordering::Relaxed));
+        let answers = Arc::new(Answers {
+            words: vec![[std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]]
+                .into_boxed_slice(),
+        });
+        on.hold(answers);
+        assert!(on.used.load(Ordering::Relaxed));
+        assert!(on.used.swap(false, Ordering::Relaxed));
+        assert!(!on.used.load(Ordering::Relaxed));
     }
 }
