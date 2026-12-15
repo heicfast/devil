@@ -620,3 +620,14 @@ cap; #3030/#2984/#3003 excluded (AMD / Linux).
   lessons) (GPL-3.0-or-later, same license as this tree). Commit:
   56db654. Also repaired the parallel lane's 3135323 clippy-gate red
   (then_some) in the same commit.
+
+## Optimization session (Session 13, this lane — 2026-12-15/16)
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `21dfeaa` | `crates/larp-gpu/src/copyback/buffers.rs` | xenia-canary `command_processor.h:215` (`kMaxReadbackBuffers` 64 / `kReadbackBufferEvictionAgeFrames` 60; Vulkan CP swap-side eviction, `vulkan_command_processor.cc:4673`) | BSD-3-Clause (idea only, no code copied) | `Kept` gains a `used` frame stamp (set at each ask and at each copy sent); `sweep_stale`, behind the next ask when the texture's buffer is gone, takes back buffers idle 60 frames with no copy in the air and one copy run — released through the same `release()` path as `forget`, remade zeroed on the next ask. Akin to Xenia's map-side age eviction, adapted to this layer's by-resource keying and ask-thread cadence |
+
+Ledger reconciliation: the pcsx2 host-texture recycle pool and xenia arena-retention
+candidates from earlier gap analyses are now superseded by the parallel lanes'
+`cc55d3f` (fence-tracked recycled upload arenas for pieces) and `b4073f3` (60 s
+spare-arena retention) — recorded, not re-implemented.
