@@ -1167,6 +1167,33 @@ pub struct SpatialAudioInit {
     pub force_stereo_rva: usize,
 }
 
+/// The task-graph join wake (`LARP_JOIN_WAKE`): offsets of the title's
+/// task-graph wait, its job-pool wake loop, the pool maker and the
+/// queue-empty test (both verified by their entries as a layout check),
+/// and the pool array. Ported from VGLALALA/vodka-rdna `joinwake.rs`,
+/// first written by MrEikka/jaxe & VictoryX-dev/Revive#106
+/// (GPL-3.0-or-later).
+#[derive(Debug, Clone, Copy)]
+pub struct JoinWake {
+    /// `TaskGraph_WaitAndReset(graph)`: the wait of the title's frame
+    /// loop for its task graph (entry hooked).
+    pub wait_reset: Function,
+    /// `Job_PoolWakeWorkers(pool, workers)`: the title's own wake loop,
+    /// called with the pool and how many workers to ask for.
+    pub wake_workers: Function,
+    /// `Job_PoolCreate(...)`: its entry is a layout check only.
+    pub create_pool: Function,
+    /// `JobQueue_Empty(queue)`: its entry is a layout check only.
+    pub queue_empty: Function,
+    /// Offset in the image of the two job pools (0 and 1).
+    pub pools: usize,
+    /// Bytes between two pools in the pool array.
+    pub pool_stride: usize,
+    /// The main thread's return from its first join (the join site in the
+    /// title's frame loop), identifying it among the threads that join.
+    pub main_join_ret: u64,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1279,6 +1306,7 @@ pub struct Hooks {
     /// The aim and speed vignette's two blocks (`apps/larp` `hooks.rs` `aim_vignette`).
     pub aim_vignette: Option<AimVignette>,
     pub population: Option<Population>,
+    pub join_wake: Option<JoinWake>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -2174,6 +2202,35 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[4],
         },
     }),
+    join_wake: Some(JoinWake {
+        // push rsi; sub rsp, 20h.
+        wait_reset: Function {
+            rva: 0x509_8940,
+            entry: &[0x56, 0x48, 0x83, 0xEC, 0x20],
+            rip_relative: &[],
+        },
+        // push r14; push rsi; push rdi; push rbp; push rbx; sub rsp, 20h.
+        wake_workers: Function {
+            rva: 0x4DA_4240,
+            entry: &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20],
+            rip_relative: &[],
+        },
+        // mov eax, ecx; mov r8, rdx; mov edx, ecx (the pool maker).
+        create_pool: Function {
+            rva: 0x582_CAB0,
+            entry: &[0x89, 0xC8, 0x49, 0x89, 0xD0, 0x89, 0xCA],
+            rip_relative: &[],
+        },
+        // mov eax, [rcx]; mov ecx, [rcx+4]; cmp eax, ecx (the queue-empty test).
+        queue_empty: Function {
+            rva: 0x4D9_DA50,
+            entry: &[0x8B, 0x01, 0x8B, 0x49, 0x04, 0x39, 0xC8],
+            rip_relative: &[],
+        },
+        pools: 0x71B_FD00,
+        pool_stride: 0x40,
+        main_join_ret: 0x0067_B779,
+    }),
 }];
 
 /// The title's first-person view, which no control of its reaches
@@ -2460,5 +2517,26 @@ mod tests {
         assert_eq!(r.watermark, r.capacity + 0x12);
         assert_eq!(r.head_a, r.capacity + 0x14);
         assert_eq!(r.head_b, r.capacity + 0x16);
+    }
+    #[test]
+    fn join_wake_offsets_and_entries_stay_pinned() {
+        let j = retail().join_wake.expect("join wake for the retail build");
+        assert_eq!(j.wait_reset.rva, 0x509_8940);
+        assert_eq!(j.wait_reset.entry, [0x56, 0x48, 0x83, 0xEC, 0x20]);
+        assert_eq!(j.wake_workers.rva, 0x4DA_4240);
+        assert_eq!(
+            j.wake_workers.entry,
+            [0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20]
+        );
+        assert_eq!(j.create_pool.rva, 0x582_CAB0);
+        assert_eq!(j.create_pool.entry, [0x89, 0xC8, 0x49, 0x89, 0xD0, 0x89, 0xCA]);
+        assert_eq!(j.queue_empty.rva, 0x4D9_DA50);
+        assert_eq!(j.queue_empty.entry, [0x8B, 0x01, 0x8B, 0x49, 0x04, 0x39, 0xC8]);
+        assert_eq!(j.pools, 0x71B_FD00);
+        assert_eq!(j.pool_stride, 0x40);
+        assert_eq!(j.main_join_ret, 0x0067_B779);
+        for f in [j.wait_reset, j.wake_workers, j.create_pool, j.queue_empty] {
+            assert!(f.rip_relative.is_empty());
+        }
     }
 }

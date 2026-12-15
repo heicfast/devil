@@ -220,6 +220,12 @@ pub(crate) fn unmapped(base: usize) {
 
 /// `DisableThreadLibraryCalls` for a title image; `None` if `base` is not
 /// one. Fails, as on Windows, for an image with static TLS.
+/// The calling thread's Windows thread id (a plain query).
+pub fn current_thread_id() -> u32 {
+    // SAFETY: a plain query of the calling thread.
+    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+}
+
 pub fn disable_thread_calls(base: usize) -> Option<bool> {
     let mut images = images();
     let m = images.iter_mut().find(|m| m.image.base() == base)?;

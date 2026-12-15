@@ -3373,3 +3373,235 @@ mod capacity_tests {
         assert!(X_PAGES < ALIAS_PAGES);
     }
 }
+
+/// The task-graph join wake's mode (`LARP_JOIN_WAKE`): off by default,
+/// `report` counts joins that could be helped without waking anyone,
+/// `1`/`on` asks the title's own wake loop for the sleeping workers
+/// behind queued work, `all` asks for every worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinWakeMode {
+    Off,
+    Report,
+    Queued,
+    All,
+}
+
+fn parse_join_wake(raw: Option<&str>) -> Result<JoinWakeMode, String> {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("0" | "off" | "false" | "no") => Ok(JoinWakeMode::Off),
+        Some("report") => Ok(JoinWakeMode::Report),
+        Some("1" | "on" | "true" | "yes") => Ok(JoinWakeMode::Queued),
+        Some("all") => Ok(JoinWakeMode::All),
+        Some(other) => Err(other.to_owned()),
+    }
+}
+
+/// The mapped image, its base (the pool array is read through it).
+static JOIN_WAKE: std::sync::OnceLock<(larp_game::hooks::JoinWake, usize)> =
+    std::sync::OnceLock::new();
+static JOIN_WAKE_MODE: AtomicUsize = AtomicUsize::new(0);
+static JOIN_WAKE_MAIN_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Joins seen, joins with work queued while a worker slept, wake calls, workers asked.
+static JOIN_WAKE_COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Reads pool `i`: (workers, busy, queued), when its layout is the one
+/// the build's table was made against.
+fn join_wake_pool(jw: &larp_game::hooks::JoinWake, base: usize, i: usize) -> Option<(u32, u32, u32)> {
+    let p = base + jw.pools + i * jw.pool_stride;
+    // SAFETY: the pool objects are in the image's data (the maker's and
+    // the queue test's entries were checked at install); the arrays they
+    // point to are made once at start and kept.
+    unsafe {
+        let workers = (p as *const usize).read_volatile();
+        let queues = ((p + 8) as *const usize).read_volatile();
+        let index = ((p + 0x10) as *const u32).read_volatile();
+        let n = ((p + 0x14) as *const u32).read_volatile();
+        let levels = ((p + 0x18) as *const i32).read_volatile();
+        if workers == 0
+            || queues == 0
+            || index as usize != i
+            || !(1..=64).contains(&n)
+            || !(0..16).contains(&levels)
+        {
+            return None;
+        }
+        // A worker is busy when its state word is non-zero.
+        let busy = (0..n as usize)
+            .map(|k| ((workers + k * 0x40 + 0x10) as *const u32).read_volatile().min(1))
+            .sum();
+        // Each level's queue: the pushes minus the pops, junk filtered.
+        let queued = (0..=levels as usize)
+            .map(|l| {
+                let q = queues + l * 0x6008;
+                let (push, pop) =
+                    ((q as *const u32).read_volatile(), ((q + 4) as *const u32).read_volatile());
+                push.wrapping_sub(pop)
+            })
+            .filter(|&d| d <= 2048)
+            .sum();
+        Some((n, busy, queued))
+    }
+}
+
+/// At the task-graph join: the title's own wake loop is asked for the
+/// workers sleeping behind queued work, instead of waiting for whatever
+/// next signals them.
+unsafe extern "C" fn join_wake_entered(regs: *mut larp_loader::callhook::Regs) {
+    // SAFETY: `callhook`'s saved registers.
+    let (graph, ret) = unsafe { ((*regs).rcx, (*regs).ret) };
+    if graph == 0 {
+        return;
+    }
+    let Some((jw, base)) = JOIN_WAKE.get().copied() else { return };
+    // SAFETY: a plain query.
+    let tid = larp_loader::current_thread_id();
+    let main = JOIN_WAKE_MAIN_TID.load(Ordering::Relaxed);
+    if main == 0 {
+        // The first join from the frame loop's return address is the
+        // main thread's; other threads join through other call sites.
+        if ret.wrapping_sub(base as u64) != jw.main_join_ret {
+            return;
+        }
+        JOIN_WAKE_MAIN_TID.store(tid, Ordering::Relaxed);
+    } else if main != tid {
+        return;
+    }
+    // SAFETY: the graph the title is about to read +0x48 of; +0xb0 is in
+    // the same object.
+    let (count, nodes) = unsafe {
+        (
+            ((graph + 0x48) as *const u32).read_volatile(),
+            ((graph + 0xb0) as *const u32).read_volatile(),
+        )
+    };
+    if count == 0 || nodes == 0 {
+        return;
+    }
+    JOIN_WAKE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+    let mode = JOIN_WAKE_MODE.load(Ordering::Relaxed);
+    let mut helped = false;
+    for i in 0..2 {
+        let Some((n, busy, queued)) = join_wake_pool(&jw, base, i) else { continue };
+        if queued > 0 && busy < n {
+            helped = true;
+        }
+        let ask = if mode == 3 { n } else { (busy + queued).min(n) };
+        if (mode == 2 || mode == 3) && ask > busy {
+            JOIN_WAKE_COUNTS[2].fetch_add(1, Ordering::Relaxed);
+            JOIN_WAKE_COUNTS[3].fetch_add(u64::from(ask - busy), Ordering::Relaxed);
+            type Wake = unsafe extern "C" fn(u64, u32);
+            // SAFETY: the wake loop's entry was verified whole at install;
+            // the pool was just read as made.
+            unsafe {
+                let wake: Wake =
+                    std::mem::transmute::<usize, Wake>(base + jw.wake_workers.rva);
+                wake((base + jw.pools + i * jw.pool_stride) as u64, ask);
+            }
+        }
+    }
+    if helped {
+        JOIN_WAKE_COUNTS[1].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Installs the task-graph join wake (`LARP_JOIN_WAKE`, opt-in, default
+/// off) on the build the table knows: at the title's join, its own wake
+/// loop is asked for the workers sleeping behind queued work. The pool
+/// maker's and the queue test's entries are verified first, so a build
+/// the table does not match changes nothing. Ported from
+/// VGLALALA/vodka-rdna `joinwake.rs` (first by MrEikka/jaxe and
+/// VictoryX-dev/Revive#106, GPL-3.0-or-later), keyed through this tree's
+/// hooks table instead of its own hash check. Call before the title runs.
+pub fn join_wake(blake3_hex: &str, base: usize) {
+    let mode = match parse_join_wake(std::env::var("LARP_JOIN_WAKE").ok().as_deref()) {
+        Ok(JoinWakeMode::Off) => return,
+        Ok(m) => m,
+        Err(other) => {
+            tracing::warn!("join wake (LARP_JOIN_WAKE={other}): not 0, report, 1 or all; nothing placed");
+            return;
+        }
+    };
+    let Some(jw) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.join_wake) else {
+        return;
+    };
+    let refused = |why: String| tracing::warn!("join wake (LARP_JOIN_WAKE): refused: {why}; nothing placed");
+    // A layout check beyond the hash: the three functions the wake reads
+    // through must still be the ones the table was made against.
+    for (what, f) in [
+        ("the pool maker", jw.create_pool),
+        ("the queue-empty test", jw.queue_empty),
+        ("the wake loop", jw.wake_workers),
+    ] {
+        // SAFETY: inside the mapped image for this build's hash.
+        let found = unsafe { std::slice::from_raw_parts((base + f.rva) as *const u8, f.entry.len()) };
+        if found != f.entry {
+            return refused(format!("{what} at title+{:#x} is not the known entry", f.rva));
+        }
+    }
+    if JOIN_WAKE.set((jw, base)).is_err() {
+        return;
+    }
+    JOIN_WAKE_MODE.store(
+        match mode {
+            JoinWakeMode::Off => 0,
+            JoinWakeMode::Report => 1,
+            JoinWakeMode::Queued => 2,
+            JoinWakeMode::All => 3,
+        },
+        Ordering::Relaxed,
+    );
+    // SAFETY: the join's entry for this build, before the title runs.
+    match unsafe {
+        larp_loader::callhook::hook_entry(base + jw.wait_reset.rva, jw.wait_reset.entry, join_wake_entered)
+    } {
+        Ok(()) => tracing::info!(
+            mode = match mode {
+                JoinWakeMode::Report => "report",
+                JoinWakeMode::Queued => "1",
+                JoinWakeMode::All => "all",
+                JoinWakeMode::Off => unreachable!("returned above"),
+            },
+            "join wake (LARP_JOIN_WAKE): placed at the title's task-graph join (0 disables)"
+        ),
+        Err(e) => {
+            JOIN_WAKE_MODE.store(0, Ordering::Relaxed);
+            tracing::warn!("join wake (LARP_JOIN_WAKE): the join's entry not hooked: {e}")
+        }
+    }
+    if mode == JoinWakeMode::Report {
+        let _ = std::thread::Builder::new().name("larp-join-wake".into()).spawn(|| {
+            let mut before = [0u64; 4];
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let now: [u64; 4] = std::array::from_fn(|i| JOIN_WAKE_COUNTS[i].load(Ordering::Relaxed));
+                let d: [u64; 4] = std::array::from_fn(|i| now[i].wrapping_sub(before[i]));
+                before = now;
+                tracing::info!(
+                    "join wake: main-thread joins with the graph not done {} (work queued while a worker slept in {}); would wake {}, workers asked {}",
+                    d[0],
+                    d[1],
+                    d[2],
+                    d[3],
+                );
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod join_wake_tests {
+    use super::{JoinWakeMode, parse_join_wake};
+
+    #[test]
+    fn join_wake_defaults_off_and_honors_overrides() {
+        assert_eq!(parse_join_wake(None), Ok(JoinWakeMode::Off));
+        assert_eq!(parse_join_wake(Some("")), Ok(JoinWakeMode::Off));
+        assert_eq!(parse_join_wake(Some("0")), Ok(JoinWakeMode::Off));
+        assert_eq!(parse_join_wake(Some(" off ")), Ok(JoinWakeMode::Off));
+        assert_eq!(parse_join_wake(Some("1")), Ok(JoinWakeMode::Queued));
+        assert_eq!(parse_join_wake(Some("ON")), Ok(JoinWakeMode::Queued));
+        assert_eq!(parse_join_wake(Some("report")), Ok(JoinWakeMode::Report));
+        assert_eq!(parse_join_wake(Some("all")), Ok(JoinWakeMode::All));
+        assert!(parse_join_wake(Some("bogus")).is_err());
+    }
+}
