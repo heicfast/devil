@@ -288,3 +288,22 @@ Assessment note for the record: this session began by re-reading what
 looked like our tree already carrying the machinery — that was larp's
 file, read from the harvest repo after a cwd reset. The gap was real,
 the port was real, and it is now on main behind CI.
+
+
+## Session 15 (2026-12-15, latest): CI-red chain watch continued
+
+Watched the combined head (my xmem port + the parallel lane's MVFG and
+PR ports). One red run (8677659) was diagnosed and closed within minutes:
+- The mvfg pace test: anchor_deadlines only even-anchored a full
+  three-picture queue; a shorter queue's deadlines were shifted past
+  their own. Root-caused here; the parallel lane's 03d50d5 (clamp each
+  deadline at the kept picture's) reached main first — same diagnosis,
+  convergent fix; mine was dropped as redundant.
+- The clippy gate: the lane's sampler audit landed with an if-in-if
+  the -D warnings gate refuses. Collapsed with a let-chain (044429d),
+  pushed, clippy clean.
+- The xmem late-commit port's six tests passed in the CI run (the
+  1131-pass run includes them; larp-hle cannot run on Linux).
+
+Runs since: all cancelled-by-newer-push (the lanes push faster than a
+Windows build completes) — no failure among the completed ones.
