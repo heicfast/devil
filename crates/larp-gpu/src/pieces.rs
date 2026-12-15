@@ -303,10 +303,15 @@ enum Rest {
     Own(u32),
 }
 
+/// One upload arena. Rewinds once nothing waits in it and the highest
+/// submission that took a piece of it has finished (the staging arenas'
+/// rule, `crate::staging`; larp a6e488f's recycling for pieces).
 struct Upload {
     buffer: ID3D12Resource,
     data: *mut u8,
+    /// Bytes cut since it was last (re)started.
     used: u64,
+    usage: Usage,
 }
 
 /// A submission can take queued copies while another thread is still
@@ -316,6 +321,10 @@ struct PendingUploads<R = ID3D12Resource> {
     preparing: u64,
     queued: u64,
     copies: Vec<crate::host::CopyUp<R>>,
+    /// The upload arena of each queued copy, in step with `copies`: the
+    /// submission that takes them marks each arena (the staging arenas'
+    /// `taken`).
+    arenas: Vec<Option<usize>>,
 }
 
 impl<R> Default for PendingUploads<R> {
@@ -324,6 +333,7 @@ impl<R> Default for PendingUploads<R> {
             preparing: 0,
             queued: 0,
             copies: Vec::new(),
+            arenas: Vec::new(),
         }
     }
 }
@@ -346,17 +356,43 @@ impl<R> PendingUploads<R> {
         self.preparing -= len;
     }
 
-    fn push(&mut self, copy: crate::host::CopyUp<R>) {
+    fn push(&mut self, copy: crate::host::CopyUp<R>, arena: Option<usize>) {
         self.preparing -= copy.len;
         self.queued += copy.len;
+        self.arenas.push(arena);
         self.copies.push(copy);
     }
 
-    fn take(&mut self) -> Vec<crate::host::CopyUp<R>> {
+    fn take(&mut self) -> (Vec<crate::host::CopyUp<R>>, Vec<Option<usize>>) {
         self.queued = 0;
-        std::mem::take(&mut self.copies)
+        (std::mem::take(&mut self.copies), std::mem::take(&mut self.arenas))
     }
 }
+
+#[derive(Default)]
+struct Usage {
+    /// Pieces cut and not yet taken by a submission.
+    waiting: u32,
+    /// The highest submission that took a piece of it: it can rewind
+    /// once that one has finished and nothing waits in it.
+    sent_in: u64,
+    idle_since: Option<u64>,
+}
+
+impl Usage {
+    fn reusable(&self, finished: u64) -> bool {
+        self.waiting == 0 && self.sent_in <= finished
+    }
+
+    fn expired(&self, finished: u64, now: u64) -> bool {
+        self.reusable(finished) && now.saturating_sub(self.idle_since.unwrap_or(now)) >= IDLE_MS
+    }
+}
+
+/// Upload arenas kept past a full frame (spares for a burst; the staging
+/// arenas' bound) and how long an unused spare is kept.
+const MAX_IDLE_ARENAS: usize = 2;
+const IDLE_MS: u64 = 60_000;
 
 #[derive(Default)]
 struct State {
@@ -373,7 +409,9 @@ struct State {
     by_object: HashMap<usize, u64>,
     resting: VecDeque<(u64, Rest)>,
     pending: PendingUploads,
-    upload: Option<Upload>,
+    /// The upload arenas; `current` is the one pieces are cut from.
+    uploads: Vec<Option<Upload>>,
+    current: Option<usize>,
     next_id: u64,
     large_made: u64,
     /// Large buffers made whole that went for standing empty.
@@ -515,6 +553,12 @@ impl State {
     /// What waited for submissions that have now finished is free again.
     fn settle(&mut self) {
         let finished = crate::host::submissions().1;
+        // The upload arenas' rewind and idle trim (the staging arenas'
+        // rule): the buffers let go are dropped with the lock held here —
+        // D3D12 release is free-threaded, and pieces are few.
+        for buffer in self.trim_uploads(finished, crate::host::now_us() / 1000) {
+            drop(buffer);
+        }
         while self.resting.front().is_some_and(|r| r.0 <= finished) {
             let Some((_, rest)) = self.resting.pop_front() else { break };
             add(SETTLED, 1);
@@ -723,33 +767,97 @@ impl State {
         self.resting.push_back((started, rest));
     }
 
-    /// `len` bytes of upload memory, cut from the current upload buffer, or
-    /// what must be made first. `made`, memory made for an earlier `Want`
-    /// of the same `len`: a buffer of its own is taken; an upload buffer
-    /// replaces the current one only if that still lacks room. What is not
-    /// used any more (the made buffer, or the one it replaced) is handed
-    /// back, to be let go after the lock.
-    fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
+    /// `len` bytes of upload memory, cut from an arena that has room — the
+    /// current one, or a reusable one rewound (the staging arenas' rule; a
+    /// submission must have finished with the old pieces first) — or what
+    /// must be made first. `made`, memory made for an earlier `Want` of the
+    /// same `len`: a buffer of its own is taken; an upload arena is added.
+    /// What is not used any more is handed back, to be let go after the
+    /// lock. The cut names its arena so the submission can mark it taken.
+    fn cut(&mut self, len: u64, mut made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
         if len > OWN_UPLOAD {
             return match made {
-                Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),
+                Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data, None), None)),
                 _ => Err(Want::Own(len)),
             };
         }
         let len16 = len.next_multiple_of(16);
-        let spare = if self.upload.as_ref().is_none_or(|a| a.used + len16 > UPLOAD) {
-            match made {
-                Some(Made::Upload(a)) => self.upload.replace(a).map(Made::Upload),
+        let finished = crate::host::submissions().1;
+        // The current arena has room, or a reusable one is rewound for the
+        // piece (the first, as the staging arenas' tail search is not worth
+        // the second scan here: pieces are large and few).
+        if !self.current.is_some_and(|i| {
+            self.uploads[i].as_ref().is_some_and(|a| a.used + len16 <= UPLOAD)
+        }) {
+            let rewound = self
+                .uploads
+                .iter()
+                .position(|slot| slot.as_ref().is_some_and(|a| a.usage.reusable(finished) && a.used + len16 <= UPLOAD));
+            if let Some(i) = rewound {
+                if let Some(a) = self.uploads[i].as_mut() {
+                    a.used = 0;
+                    a.usage.idle_since = None;
+                }
+                self.current = Some(i);
+            } else {
+                self.current = None;
+            }
+        }
+        if self.current.is_none() {
+            match made.take() {
+                Some(Made::Upload(a)) => {
+                    let i = self.uploads.len();
+                    self.uploads.push(Some(a));
+                    self.current = Some(i);
+                }
                 _ => return Err(Want::Upload),
             }
-        } else {
-            made
-        };
-        let a = self.upload.as_mut().ok_or(Want::Upload)?;
+        }
+        let i = self.current.unwrap();
+        let a = self.uploads[i].as_mut().ok_or(Want::Upload)?;
         let at = a.used;
         a.used += len16;
+        a.usage.waiting += 1;
+        a.usage.idle_since = None;
         // SAFETY: inside the upload buffer's mapping (`UPLOAD` bytes).
-        Ok(((a.buffer.clone(), at, unsafe { a.data.add(at as usize) }), spare))
+        Ok(((a.buffer.clone(), at, unsafe { a.data.add(at as usize) }, Some(i)), made))
+    }
+
+    /// Submission `number` takes one piece of `arena` (the staging arenas'
+    /// `taken`): only the highest submission's completion, with no waiting
+    /// pieces, permits a rewind.
+    fn taken(&mut self, arena: Option<usize>, number: u64) {
+        if let Some(i) = arena
+            && let Some(a) = self.uploads[i].as_mut()
+        {
+            a.usage.waiting = a.usage.waiting.saturating_sub(1);
+            a.usage.sent_in = a.usage.sent_in.max(number);
+        }
+    }
+
+    /// Rewinds reusable arenas' bytes and lets spare arenas go past the idle
+    /// window (the staging arenas' trim; called from `settle`, which knows
+    /// the finished submission). Returns the buffers to drop outside the
+    /// lock.
+    fn trim_uploads(&mut self, finished: u64, now: u64) -> Vec<ID3D12Resource> {
+        let mut idle = 0usize;
+        let mut released = Vec::new();
+        for (i, slot) in self.uploads.iter_mut().enumerate() {
+            if Some(i) == self.current {
+                continue;
+            }
+            let Some(a) = slot.as_mut() else { continue };
+            if a.usage.reusable(finished) {
+                if a.usage.expired(finished, now) || idle >= MAX_IDLE_ARENAS {
+                    released.push(slot.take().unwrap().buffer);
+                } else {
+                    a.used = 0;
+                    a.usage.idle_since.get_or_insert(now);
+                    idle += 1;
+                }
+            }
+        }
+        released
     }
 }
 
@@ -768,7 +876,7 @@ enum Made {
 
 /// A cut of upload memory: the buffer, the offset in it, where the CPU
 /// writes the bytes.
-type Cut = (ID3D12Resource, u64, *mut u8);
+type Cut = (ID3D12Resource, u64, *mut u8, Option<usize>);
 
 /// The upload memory `want` asks for. Called with no lock held: a creation
 /// is a driver call.
@@ -782,7 +890,7 @@ fn make_upload(want: Want) -> Option<Made> {
         Want::Upload => {
             let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, UPLOAD)?;
             crate::host::name(&buffer, || "the pieces' upload memory".into());
-            Made::Upload(Upload { buffer, data, used: 0 })
+            Made::Upload(Upload { buffer, data, used: 0, usage: Usage::default() })
         }
     })
 }
@@ -979,7 +1087,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     }
     wait_for_room(len as u64);
     let upload = upload(len as u64);
-    let Some((buffer, offset, data)) = upload else {
+    let Some((buffer, offset, data, arena)) = upload else {
         add(NO_UPLOAD, 1);
         said_once(&SAID_UPLOAD, "pieces: no upload memory; a piece's bytes did not go up (said once; counted)");
         release_room(state(), len as u64);
@@ -1005,7 +1113,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
         offset,
         at: offset_in + at,
         len: len as u64,
-    });
+    }, arena);
 }
 
 /// Reserve `len` bytes before dropping the lock to prepare the upload.
@@ -1042,7 +1150,11 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     let mut g = state();
     let Some(s) = g.as_mut() else { return Vec::new() };
     s.settle();
-    let copies = s.pending.take();
+    let number = crate::host::submissions().0;
+    let (copies, arenas) = s.pending.take();
+    for arena in &arenas {
+        s.taken(*arena, number);
+    }
     drop(g);
     if !copies.is_empty() {
         DRAINED.notify_all();
@@ -1073,18 +1185,18 @@ mod upload_tests {
         pending.reserve(slow);
         assert!(!pending.busy(fast));
         pending.reserve(fast);
-        pending.push(copy(fast));
+        pending.push(copy(fast), None);
         assert!(pending.busy(1));
 
-        assert_eq!(pending.take()[0].len, fast);
-        assert!(pending.take().is_empty());
+        assert_eq!(pending.take().0[0].len, fast);
+        assert!(pending.take().0.is_empty());
         assert_eq!(pending.waiting(), slow);
         assert!(!pending.busy(fast));
         assert!(pending.busy(fast + 1));
 
-        pending.push(copy(slow));
+        pending.push(copy(slow), None);
         assert_eq!(pending.waiting(), slow);
-        assert_eq!(pending.take()[0].len, slow);
+        assert_eq!(pending.take().0[0].len, slow);
         assert_eq!(pending.waiting(), 0);
     }
 
@@ -1092,14 +1204,14 @@ mod upload_tests {
     fn cancellation_after_a_drain_keeps_later_copies_charged() {
         let mut pending = PendingUploads::default();
         pending.reserve(MOST);
-        assert!(pending.take().is_empty());
+        assert!(pending.take().0.is_empty());
         // A second producer can still proceed after the one-second timeout.
         pending.reserve(1);
-        pending.push(copy(1));
+        pending.push(copy(1), None);
         pending.cancel(MOST);
         assert!(pending.busy(MOST));
         assert_eq!(pending.waiting(), 1);
-        assert_eq!(pending.take().len(), 1);
+        assert_eq!(pending.take().0.len(), 1);
         assert!(!pending.busy(MOST + 1));
     }
 }
@@ -1873,6 +1985,29 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod raised_tests {
+    use super::{Usage, IDLE_MS};
+
+    #[test]
+    fn an_upload_arena_rewinds_only_after_its_submission_finished() {
+        // The staging arenas' rule, for pieces (crate::staging's Usage):
+        // a cut holds its arena until the submission that took it
+        // finished, and nothing waits in it.
+        let mut u = Usage::default();
+        u.waiting += 1;
+        assert!(!u.reusable(u64::MAX), "a waiting piece holds the arena");
+        u.waiting = 0;
+        assert!(u.reusable(0), "nothing waiting, nothing sent");
+        u.sent_in = 3;
+        assert!(!u.reusable(2), "submission 3 not finished");
+        assert!(u.reusable(3), "finished");
+        // The trim's idle window: a reusable spare expires after IDLE_MS.
+        u.idle_since = Some(1_000);
+        assert!(!u.expired(3, 1_000 + IDLE_MS - 1));
+        assert!(u.expired(3, 1_000 + IDLE_MS));
+    }
+
+
+
     use windows::Win32::System::Threading::{
         GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL,
         THREAD_PRIORITY_IDLE, THREAD_PRIORITY_TIME_CRITICAL,
