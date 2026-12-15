@@ -203,3 +203,23 @@ is now declared as upstream declares it.
 
 Skipped with evidence: a96eef4 (managed-envs rework dep), 9aee551
 (Linux-runner QA2 UX), #1294's `free_tests` (superseded free-list API).
+
+## Session 10 — 2026-12-15: optimization lane (this session)
+
+The optimization/graphics lane of the session (PRs and issues were the
+parallel lanes'). Two commits on top of 2c9163c; the sandbox had been
+recycled again (fresh toolchain: rustup 1.98.1 + windows-gnu target +
+Debian mingw-w64 debs extracted user-space with gcc/g++ shim names,
+mingw-w64-common for the real d3d12.h).
+
+| Fork commit | Source | Mode |
+|---|---|---|
+| fee1813 | iceboerg00/larp-amd `sysreport.rs`/`frametimes.rs`/`vramtrace.rs`/`hitch.rs` (GPL-3.0-or-later) | adapted: the diagnostics batch session 8 deferred — AMD DxcCache → NVIDIA DXCache/GLCache; Ffx site → NGX feature creation; the larp-amd per-What hitch accounting dropped (the fork's HITCH_US set is finer and stays), only the 17-stage submit tracking taken, wired to submitzones::to/submission/Drop and said as the `submissions` field of the fork's own long-frame line; alive_host() counters added to pipeline/host.rs; health() carried by the fork's frame line beside the fork's session watch |
+| fa438d1 | larpcity/larp #6849 (790e494), #6885 (1867825), #6865's pressure part (3bd1b4b) — all GPL-3.0-or-later | adapted per item (see the commit message for the per-item detail and the evaluated-not-taken list: #6845's commit guard, #6863's MVFG, #6894's guards (already here), #6887's RT revalidation, catalog mmap (landed by session 8 as 5b96cb3 instead)) |
+
+Validation: Windows-target check + clippy -D warnings clean on larp-gpu
+(lib and tests; the 20 pre-existing mingw-target test-lint errors in
+untouched files remain, as on the base); Linux: core 33/33, formats
+99/99, game 71/71 (larp-shader's Linux-host test link breaks on this
+fresh sandbox at the clean base too — raw-dylib stubs; Windows CI is its
+arbiter). Excluded-token gate: clean.
