@@ -3514,18 +3514,15 @@ impl<T> Picks<T> {
         self.slots.insert(slot, picked);
     }
 
-    /// A held descriptor still reads its old span. Skip the sweep check
-    /// as well as the update until the drain publishes the slot's removal.
     fn refresh(
         &mut self,
         slot: u32,
         mirrored: Mirrored,
         inspect: impl FnOnce(&Self, Option<View>) -> Option<Picked<T>>,
     ) {
-        if let Mirrored::Resolved(view) = mirrored {
-            let now = inspect(self, view);
-            self.update(slot, now);
-        }
+        let Mirrored::Resolved(view) = mirrored;
+        let now = inspect(self, view);
+        self.update(slot, now);
     }
 
     /// Updates `slot` to `now`, skipping all index/span mutations when nothing
@@ -7668,7 +7665,6 @@ impl State {
                 }
             }
             let _ = list;
-            return;
         }
         #[cfg(feature = "diagnostics")]
         for u in used {
@@ -7716,7 +7712,6 @@ impl State {
                 }
             }
             let _ = list;
-            return;
         }
         // (The plan's entries read through tables.)
         #[cfg(feature = "diagnostics")]
@@ -8052,7 +8047,7 @@ impl State {
             && self.in_upload_block(address)
             && let Some((offset, gpu, block_left)) = self.upload_view_left(list, address)
         {
-            let view_len = u64::from(len);
+            let view_len = len;
             let bias = (offset & 15) as u32;
             if view_len >= need && block_left >= need && offset >= u64::from(bias) && gpu >= u64::from(bias) {
                 let ans = (gpu - u64::from(bias), bias);
@@ -8338,12 +8333,11 @@ impl State {
                     inc_promoted_more(BUNDLE_HIT, 1);
                     Some(first)
                 }
-                None => self.bundle_run(heap_key, host, count as u32).map(|first| {
-                    host.copy_bundle(first, &slots[..count]);
+                None => self.bundle_run(heap_key, host, count as u32).inspect(|first| {
+                    host.copy_bundle(*first, &slots[..count]);
                     inc_promoted_more(BUNDLE_MADE, 1);
                     inc_promoted_more(BUNDLE_VIEWS, count as u64);
-                    self.bundle_cache.insert(slots.clone(), first);
-                    first
+                    self.bundle_cache.insert(slots.clone(), *first);
                 }),
             }
         } else {
@@ -8645,7 +8639,7 @@ impl State {
                 && let Some((buf, offset, block_left)) = self.upload_view_resource(list, address)
             {
                 let bias = (offset & 15) as u32;
-                let avail = u64::from(len).min(block_left);
+                let avail = len.min(block_left);
                 if offset >= u64::from(bias) && avail >= 4 {
                     let slot = self.single(heap_key, host)?;
                     host.raw_at(slot, &buf, offset - u64::from(bias), avail + u64::from(bias));

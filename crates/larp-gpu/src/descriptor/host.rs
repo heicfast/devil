@@ -123,7 +123,6 @@ pub(crate) enum By {
     Drain,
 }
 
-/// An empty record on Radeon can still have a live descriptor while
 /// The mirror of a title slot's descriptor.
 pub(crate) enum Mirrored {
     Resolved(Option<View>),
