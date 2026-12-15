@@ -1,6 +1,10 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "僅支援 DirectX Raytracing 層級 1.0。VODKA 的光線追蹤需要層級 1.1，因此不支援此 GPU：物體的背光面和室內會顯得非常暗甚至全黑。任何設定都無法解決；需要支援 DXR 1.1 的 GPU（GeForce RTX）。",
+  "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing 層級 {0}：支援。",
+  "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "不支援 DirectX Raytracing。VODKA 的光線追蹤需要層級 1.1，因此不支援此 GPU：物體的背光面和室內會顯得非常暗甚至全黑。任何設定都無法解決；需要支援 DXR 1.1 的 GPU（GeForce RTX）。",
+  "Ray tracing (DXR)": "光線追蹤（DXR）",
   "Automatic controller layout": "自動套用控制器配置",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",

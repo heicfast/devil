@@ -1,6 +1,10 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing 티어 1.0만 지원합니다. VODKA의 레이 트레이싱에는 티어 1.1이 필요하므로 이 GPU는 지원되지 않습니다: 물체의 그늘진 면과 실내가 매우 어둡거나 검게 표시됩니다. 설정으로는 해결할 수 없으며 DXR 1.1을 지원하는 GPU가 필요합니다 (예: GeForce RTX).",
+  "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing 티어 {0}: 지원됨.",
+  "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing을 지원하지 않습니다. VODKA의 레이 트레이싱에는 티어 1.1이 필요하므로 이 GPU는 지원되지 않습니다: 물체의 그늘진 면과 실내가 매우 어둡거나 검게 표시됩니다. 설정으로는 해결할 수 없으며 DXR 1.1을 지원하는 GPU가 필요합니다 (예: GeForce RTX).",
+  "Ray tracing (DXR)": "레이 트레이싱 (DXR)",
   "Automatic controller layout": "컨트롤러 레이아웃 자동 적용",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "도보 이동 시 키보드 조작을 게임 내 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 키를 그대로 사용합니다.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "디스크의 키 설정이 변경되어 수정 사항을 저장하지 못했습니다. 키 설정을 다시 불러온 후 다시 시도하세요.",

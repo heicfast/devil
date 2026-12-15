@@ -1,5 +1,9 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Только DirectX Raytracing уровня 1.0. Трассировке лучей VODKA нужен уровень 1.1, поэтому этот GPU не поддерживается: затенённые стороны объектов и интерьеры выглядят очень тёмными или чёрными. Никакая настройка это не исправит; нужен GPU с DXR 1.1 (например, GeForce RTX).",
+  "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing уровня {0}: поддерживается.",
+  "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing не поддерживается. Трассировке лучей VODKA нужен уровень 1.1, поэтому этот GPU не поддерживается: затенённые стороны объектов и интерьеры выглядят очень тёмными или чёрными. Никакая настройка это не исправит; нужен GPU с DXR 1.1 (например, GeForce RTX).",
+  "Ray tracing (DXR)": "Трассировка лучей (DXR)",
   "Automatic controller layout": "Автоматическая раскладка геймпада",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",

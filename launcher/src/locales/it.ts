@@ -1,4 +1,8 @@
 export default {
+  "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Solo DirectX Raytracing livello 1.0. Il ray tracing di VODKA richiede il livello 1.1, quindi questa GPU non è supportata: i lati in ombra degli oggetti e gli interni appaiono molto scuri o neri. Nessuna impostazione lo risolve; serve una GPU con DXR 1.1 (ad es. GeForce RTX).",
+  "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing livello {0}: supportato.",
+  "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Nessun supporto per DirectX Raytracing. Il ray tracing di VODKA richiede il livello 1.1, quindi questa GPU non è supportata: i lati in ombra degli oggetti e gli interni appaiono molto scuri o neri. Nessuna impostazione lo risolve; serve una GPU con DXR 1.1 (ad es. GeForce RTX).",
+  "Ray tracing (DXR)": "Ray tracing (DXR)",
   "Automatic controller layout": "Layout automatico del controller",
   "Car LS": "Levetta sinistra in auto",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adatta i comandi da tastiera a piedi al layout del controller nel gioco. Disattiva per usare direttamente le tue assegnazioni.",

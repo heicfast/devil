@@ -1,6 +1,10 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "DirectX Raytracing tier 1.0 only. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "DirectX Raytracing niveau 1.0 uniquement. Le ray tracing de VODKA exige le niveau 1.1 : ce GPU n’est donc pas pris en charge, et les faces ombragées des objets ainsi que les intérieurs s’affichent très sombres ou noirs. Aucun réglage ne corrige cela ; il faut un GPU compatible DXR 1.1 (par ex. GeForce RTX).",
+  "DirectX Raytracing tier {0}: supported.": "DirectX Raytracing niveau {0} : pris en charge.",
+  "No DirectX Raytracing support. VODKA's ray tracing needs tier 1.1, so this GPU is not supported: shadowed sides of objects and interiors render very dark or black. No setting fixes this; it needs a GPU with DXR 1.1 (a GeForce RTX).": "Pas de prise en charge de DirectX Raytracing. Le ray tracing de VODKA exige le niveau 1.1 : ce GPU n’est donc pas pris en charge, et les faces ombragées des objets ainsi que les intérieurs s’affichent très sombres ou noirs. Aucun réglage ne corrige cela ; il faut un GPU compatible DXR 1.1 (par ex. GeForce RTX).",
+  "Ray tracing (DXR)": "Ray tracing (DXR)",
   "Automatic controller layout": "Configuration automatique de la manette",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapte les touches du clavier à pied à la configuration de la manette dans le jeu. Désactivez cette option pour utiliser directement vos raccourcis.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Les commandes ont été modifiées sur le disque. Votre modification n’a pas été enregistrée. Rechargez les commandes et réessayez.",
