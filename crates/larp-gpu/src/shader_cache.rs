@@ -1154,6 +1154,9 @@ mod tests {
         let old = &body[..body.len() - 4 * tail_words];
         let mut entry = old.to_vec();
         entry.extend(entry_digest(&Fixture::key(), old).as_bytes());
+        // `path_for` names a directory the store makes when it writes;
+        // make it now, the entry is written directly.
+        std::fs::create_dir_all(fixture.path.parent().unwrap()).unwrap();
         std::fs::write(&fixture.path, &entry).unwrap();
         let loaded = fixture.load(|| Ok(shader())).unwrap();
         assert!(loaded.unbounded_scalar_reads.is_empty());

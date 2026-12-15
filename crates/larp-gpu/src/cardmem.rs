@@ -544,7 +544,10 @@ fn trim_decision(last: u64, now: u64, free: Option<u64>) -> (bool, u64) {
     if free >= TRIM_FREE_RAM_FLOOR {
         return (false, last);
     }
-    if last != 0 && now.saturating_sub(last) < TRIM_INTERVAL_MS {
+    // A clock that went backwards says nothing about the time since the
+    // last trim (its basis moved); the stamp's monotonic side holds, and
+    // under a floor this low the trim is the safe side to take.
+    if last != 0 && now >= last && now - last < TRIM_INTERVAL_MS {
         return (false, last);
     }
     (true, now.max(last))
