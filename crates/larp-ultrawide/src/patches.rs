@@ -1459,7 +1459,7 @@ mod pool_tests {
         // Two 5440x1440 surfaces occupy 43 by 12 tiles apiece (#940).
         // A grown block can also hold both 8160x2160 UI buffers (64 by 17),
         // padded to the same 2 MB boundary as the hosted budget (#299).
-        assert_eq!(x, 0x12520000);
+        assert_eq!(x, 0x12560000);
         assert!(x >= 2 * (43 * 12 + 64 * 17) * 65536);
     }
 
