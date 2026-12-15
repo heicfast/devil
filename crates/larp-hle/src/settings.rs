@@ -1630,16 +1630,16 @@ mod tests {
     }
 
     #[test]
-    fn neural_rendering_resolution_defaults_to_full() {
+    fn neural_rendering_scale_defaults_to_auto_with_the_percentage_choices() {
         let def = SETTINGS.iter().find(|setting| setting.target == Target::NeuralRenderingScale).unwrap();
         assert_eq!(def.key, "neural_rendering_scale");
-        assert_eq!(def.target.layer_default(), Some("100%"));
-        assert_eq!(def.choices[0].text, "100%", "left at default, the model works at full size");
-        for (text, scale) in [("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
+        assert_eq!(def.target.layer_default(), Some("auto"));
+        assert_eq!(def.choices[0].text, "auto", "left at default, the tier follows the NGX core's route");
+        for (text, scale) in [("auto", 0.0), ("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
             let pick = parse(def, text).unwrap().expect("one of the choices");
             assert_eq!(def.choices[pick].value, scale);
         }
-        assert_eq!(parse(def, "0.75").unwrap(), Some(1), "a number names its choice too");
-        assert_eq!(parse(def, "0.25"), Some(Some(3)));
+        assert_eq!(parse(def, "0.75").unwrap(), Some(2), "a number names its choice too");
+        assert_eq!(parse(def, "0.25"), Some(Some(4)));
     }
 }
