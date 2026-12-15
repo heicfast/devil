@@ -22,7 +22,7 @@ pub struct Hardware {
 
 /// A hybrid Intel part's cores, by the CPUID leaf 0x1F/0x1A walk
 /// (`larp-core` `cpu.rs` documents the leaves and the walk).
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hybrid {
     pub p_cores: u32,

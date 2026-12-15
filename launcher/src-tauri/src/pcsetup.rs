@@ -1567,7 +1567,7 @@ mod tests {
             assert!(!release_shader_name(&format!("{name}.bak")));
             let foreign = dir.join(format!("0123456789abcdef.compute.{ext}"));
             fs::write(&foreign, b"foreign").unwrap();
-            assert_eq!(audit_shader_replace(&dir).foreign_files, [foreign]);
+            assert_eq!(audit_shader_replace(&dir).foreign_files, [foreign.clone()]);
             fs::remove_file(&foreign).unwrap();
             assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
             fs::remove_file(dir.join(&name)).unwrap();

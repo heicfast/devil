@@ -27,10 +27,6 @@ pub struct Definition {
     launch_only: bool,
 }
 
-fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
-    SETTINGS.iter().filter(|def| !def.ini_only())
-}
-
 pub fn definitions() -> Vec<Definition> {
     SETTINGS
         .iter()
