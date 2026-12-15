@@ -472,6 +472,10 @@ export const graphicsTabFields: string[] = [
   'console',
   'display_mode',
   'hdr',
+  'hdr_peak_brightness',
+  'hdr_black_level',
+  'hdr_brightness',
+  'hdr_paper_white',
   'resolution',
   'ultrawide',
   'allowTearing',
@@ -488,6 +492,11 @@ export const graphicsTabFields: string[] = [
 ]
 
 /** DualSense options shown on the Controls page. */
+
+/** HDR picture sliders, used only while HDR10 is on. The first and last are in nits. */
+export const hdrSliderFields: string[] = ['hdr_peak_brightness', 'hdr_black_level', 'hdr_brightness', 'hdr_paper_white']
+
+/** Controller settings. */
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
 
 /** Post-processing & screen effect toggles shown under Graphics. */
@@ -553,19 +562,21 @@ export const advancedTroubleshootingFields: string[] = ['gpuCrashDiagnostics']
 export const friendlyDescriptions: Record<string, string> = {
   rain_fix: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.',
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
-<<<<<<< HEAD
   hdr: 'Turn on HDR in Windows first. Restart the game to apply.',
   resolution: 'Higher resolutions look sharper and use more video memory.',
   frame_rate: 'Limits FPS for steadier motion.',
   upscaler: 'Boosts FPS by rendering fewer pixels.',
   upscaler_mode: 'Choose Quality for detail, Performance for speed or DLAA for native resolution.',
-=======
+
   hdr: 'Turn on HDR in your display settings first.',
+  hdr_peak_brightness: 'Set this to the peak brightness of your display.',
+  hdr_black_level: 'Lower gives deeper blacks. Raise it if shadows lose detail.',
+  hdr_brightness: 'Overall brightness of the picture in HDR.',
+  hdr_paper_white: 'Brightness of the HUD, menus and overlays in HDR.',
   resolution: '',
   frame_rate: '',
   upscaler: '',
   upscaler_mode: 'Auto selects Quality on Series S and Performance on Series X.',
->>>>>>> 8792e78 (Default Series S upscaler mode to Quality (2/3 scale))
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'Auto: 100% on RTX 50, 50% on RTX 20/30/40. Never finer than the frame\'s own render. Lower keeps less fine detail.',
@@ -780,34 +791,16 @@ export function defaultUpscalerMode(profile: string): string {
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
   const output = outputSize(profile, resolution)
-<<<<<<< HEAD
   const backend = upscaler === 'default' ? 'dlss' : upscaler
   const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
-=======
+
   const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
   const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode(profile)
     : mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
->>>>>>> 8792e78 (Default Series S upscaler mode to Quality (2/3 scale))
   const scale = renderScales.get(effective)
   if (!scale || !/^\d+x\d+$/.test(output) || backend !== 'dlss') return ''
   const unit = backend === 'dlss' && scale === 1 ? 1 : 16
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit
   ).join('×')
-}
-
-// Position zero restores the game camera. Every other position selects one
-// choice from the runtime's settings table, including the lowest angle.
-export function fovSlider(choices: string[], value: string, defaultLabel: string) {
-  const index = choices.indexOf(value) + 1
-  const max = choices.length
-  return {
-    index, min: 0, max, isDefault: index === 0,
-    text: index ? `${choices[index - 1]}°` : defaultLabel,
-    pct: max ? 100 * index / max : 0,
-  }
-}
-
-export function fovSetting(choices: string[], position: number): string {
-  return choices[position - 1] ?? 'default'
 }

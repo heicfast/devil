@@ -174,6 +174,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_NO_TEARING",
     "LARP_PERF_OVERLAY",
     "LARP_PANEL_SCALE",
+    "LARP_HDR_PAPER_WHITE",
+    "LARP_HDR_MAX_NITS",
+    "LARP_HDR_REFRESH",
     "LARP_OVERLAY_THEME",
     "LARP_DLSS_PRESET",
     // Frame pacing, memory reporting and where a catalog's bytes live do
@@ -1492,6 +1495,7 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
+            "LARP_HDR_PAPER_WHITE", "LARP_HDR_MAX_NITS", "LARP_HDR_REFRESH",
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
             "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",

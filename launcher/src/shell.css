@@ -1771,8 +1771,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .version-picker p { color: var(--fg-subtle); line-height: 1.5; margin: 12px 0; }
 .version-picker .select-wrap { width: 100%; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: flex-end; }
-<<<<<<< HEAD
-=======
+
 
 /* Native popovers keep menus above the scrolling rail and canvas. */
 .action-menu {
@@ -1937,4 +1936,3 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   margin: 0;
   background: var(--raise);
 }
->>>>>>> 8792e78 (Default Series S upscaler mode to Quality (2/3 scale))

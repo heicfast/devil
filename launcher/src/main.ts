@@ -3,6 +3,99 @@ import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
+
+import { editRunner, resolvePendingImport, runRunnerAction } from './runner-actions'
+import type { DiagnosticLogLine, DiagnosticStatus } from './api/diagnostics'
+import { listenForProcessStatus } from './api/launcherShell'
+import { fovSetting, hdrSliderFields, percentageKeys, titleSwitchOff } from './controls'
+import { setNotice } from './feedback'
+import { setLanguage, t } from './i18n'
+import { type ModChange } from './mods'
+import { firstRunProcessChanged, runFirstRunAction } from './pages/first-run'
+import { editShortcut, setWindowPreference } from './pages/settings-launcher-rows'
+import {
+  commitCapturedKey,
+  domKeyToToken,
+  handleBindingChange,
+  handleBindingClick,
+  handleBindingRange,
+  mouseButtonToToken,
+  refreshBindings,
+} from './pages/keybinds'
+import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
+import { changeMods, refreshMods, setMod } from './pages/mods'
+import {
+  ingestLogMetrics,
+  resetLiveMetrics,
+  updateFactsBar,
+  updateQuickGraphics,
+  updateShaderDrawer,
+} from './pages/play'
+import { refreshSaveSources } from './pages/saves'
+import {
+  selectSettingsSection,
+  drawSettingsTabContent,
+  flushPendingWrites,
+  handleSettingsShortcut,
+  syncSettingsCounts,
+  handleLaunchInput,
+  refreshSettingsViewPreservingFocus,
+  setLaunchOptionValue,
+  syncSliderInPlace,
+} from './pages/settings'
+import {
+  drawRuntimeProgress,
+  openRuntimeFolder,
+  refreshPcChecks,
+  refreshRuntimes,
+  runRuntimeAction,
+} from './pages/system'
+import {
+  CORE_TOKEN_KEYS,
+  applyThemeToDocument,
+  buildThemeForPreset,
+  isValidHex,
+  resolveEffectiveTokens,
+} from './palette'
+import { changePath, pickPath, refreshReady } from './paths'
+import { refreshSettings, saveConfig, saveTitleSetting } from './persistence'
+import { el, formatTimestamp } from './render'
+import { beginPreparation, finishPreparation } from './preparation'
+import { applyUiScale, writeUiScale } from './scale'
+import {
+  app,
+  applyTokenColorChange,
+  changeLanguage,
+  checkForUpdates,
+  drawPaletteDrawer,
+  drawUpdateUi,
+  getTopbarSubtitle,
+  launchProcess,
+  mountShell,
+  renderPane,
+  runAction,
+  selectTab,
+  setPaletteOpen,
+  syncWindowMaxState,
+  updateChrome,
+  updatePaletteTrigger,
+  updateSystemBadge,
+  updateTopbarLiveChip,
+} from './shell'
+import { state } from './state'
+import {
+  type Bootstrap,
+  type Hardware,
+  type LaunchOptions,
+  type LogFilter,
+  type Paths,
+  type PresetId,
+  type ProcessKind,
+  type RuntimeProgress,
+  type SettingsTab,
+  type UpdateProgress,
+} from './types'
+import { navigationIndex } from './ui'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -4575,6 +4668,13 @@ function wireEvents(): void {
         syncSliderInPlace(key)
       } else if (key === 'first_person_fov') {
         saveTitleSetting(key, fovSetting(definitions.get(key)?.choices ?? [], idx), undefined, 180)
+
+      } else if (key === 'first_person_fov' || hdrSliderFields.includes(key)) {
+        saveTitleSetting(key, fovSetting(state.definitions.get(key)?.choices ?? [], idx), undefined, 180)
+        syncSliderInPlace(key)
+      } else if (percentageKeys.has(key)) {
+        const choice = state.definitions.get(key)?.choices[idx]
+        if (choice) saveTitleSetting(key, choice, undefined, 180)
         syncSliderInPlace(key)
       } else if (key === 'gamma') {
         saveTitleSetting(key, String(idx), undefined, 180)
