@@ -2819,14 +2819,15 @@ mod mvfg_pace_tests {
         assert_eq!(most_2x, Duration::from_millis(30));
         assert_eq!(pace_anchor_limit(interval_2x, 2), Duration::from_millis(30));
 
-        // A shift that reaches the last deadline moves every deadline to it:
-        // `saturating_duration_since` prevents Instant underflow.
-        let mut underflow = VecDeque::from([
+        // Two waiting pictures are shifted whole: each deadline moves by the
+        // shift, their order kept.
+        let mut two = VecDeque::from([
             (at(8), Shown::Generated(1)),
             (at(16), Shown::Kept),
         ]);
-        anchor_deadlines(&mut underflow, start, Duration::from_millis(16));
-        assert!(underflow.iter().all(|&(t, _)| t == at(16)));
+        anchor_deadlines(&mut two, start, Duration::from_millis(6));
+        assert_eq!(two.front().unwrap().0, at(14));
+        assert_eq!(two.back().unwrap().0, at(22));
     }
 
     #[test]
