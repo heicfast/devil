@@ -1954,6 +1954,75 @@ fn end_startup() {
     prebind::finish();
 }
 
+// While the title is held for its pipelines (the mass build of a first
+// start): the workers past the first two wait while little is left to
+// commit. The driver's compiler commits memory for every pipeline in the
+// making, and with many workers a PC with little memory and a small
+// pagefile ran out of it (vodka's issue 129: "unbounded commit charge
+// during shader/pipeline compilation"; on larp-amd's issue tracker, starts
+// that ended without a word on 16 GB PCs: issues 1142, 1140).
+//
+// A worker waits before it takes its next pipeline, not with one in hand.
+// If the wait ended only with the hold, a PC that never has
+// [`COMMIT_ENOUGH`] left again would have the first two workers make all
+// the rest while every other worker kept its one, and the hold, which
+// ends when none is waiting, would never end: the pipeline count stood
+// short of its end by the workers less two for good (10 of 60619 with 12
+// workers, 14 with 16). So each wait re-checks the headroom and ends on
+// its own when there is enough again.
+//
+// Adapted from iceboerg00/larp-amd 3b762b7 (GPL-3.0-or-later, same
+// lineage as this project; upstream: https://github.com/iceboerg00/larp-amd),
+// which spells the threshold logic as vodka's 5120b1b.
+
+/// Under this much left to commit the workers past the first two wait,
+/// until this much is left again; asked at every sixteenth pipeline.
+const COMMIT_LOW: u64 = 4 << 30;
+const COMMIT_ENOUGH: u64 = 6 << 30;
+const COMMIT_EVERY: u64 = 16;
+
+/// Whether a worker waits with `left` bytes left to commit: under the low
+/// mark, and once workers wait, until there is enough again.
+fn waits_for_commit(waiting: bool, left: u64) -> bool {
+    left < if waiting { COMMIT_ENOUGH } else { COMMIT_LOW }
+}
+
+/// Before it takes one, not with one in hand: a worker past the first two
+/// waits while little is left to commit, re-checking until the hold ends
+/// or the headroom recovers.
+fn wait_for_commit(worker: usize) {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if worker < 2 || !HOLD.load(Ordering::Relaxed) {
+        return;
+    }
+    let waiting = WAITING.load(Ordering::Relaxed);
+    if !waiting && !ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(COMMIT_EVERY) {
+        return;
+    }
+    let Some(mut left) = crate::host::available_commit_headroom() else { return };
+    if !waits_for_commit(waiting, left) {
+        return;
+    }
+    WAITING.store(true, Ordering::Relaxed);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            left_mb = left >> 20,
+            "host pipeline workers: little is left to commit on this PC; all but two wait until {} MiB are left again (a larger pagefile helps)",
+            COMMIT_ENOUGH >> 20
+        );
+    }
+    while waits_for_commit(true, left) && HOLD.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+        match crate::host::available_commit_headroom() {
+            Some(now) => left = now,
+            None => break,
+        }
+    }
+    WAITING.store(false, Ordering::Relaxed);
+}
+
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
 
 /// Whether the title stands in [`wait_until_all_made`] (its watchdog is
@@ -3313,6 +3382,9 @@ fn workers() -> bool {
                         if !bulk {
                             sync_driver_compiler_priority(false);
                         }
+                        // Before it takes one, not with one in hand
+                        // ([`wait_for_commit`]).
+                        wait_for_commit(i);
                         let asked = Instant::now();
                         let Some(p) = next(i, &plan) else {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
