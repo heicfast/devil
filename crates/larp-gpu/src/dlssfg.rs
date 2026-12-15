@@ -1462,7 +1462,7 @@ fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, sh
             *at = (*at + shift).min(anchor);
         }
         if let Some((at, _)) = waiting.back_mut() {
-            *at = *at + shift;
+            *at += shift;
         }
     }
 }
