@@ -18595,9 +18595,15 @@ mod class_check_tests {
 
     /// A `v_cmp_class_f32` VOP3 instruction with `src0 = v0`, `src1 = literal`.
     fn class_inst(literal: u32) -> crate::ir::Inst {
-        let w0 = 0xd408_8000u32 | 0 << 0; // VOP3, op 0x088, src0 v0
-        let code = [w0, literal, 0xbf81_0000].map(u32::to_le_bytes).concat();
+        // VOP3 layout: word0 holds bits 31:26 = 0x35 and opcode 0x088
+        // (v_cmp_class_f32, a VOPC op under the VOP3 base); word1 holds the
+        // operand fields (src0 in bits 8:0, src1 in bits 17:9, 255 = literal);
+        // word2 is the src1 32-bit literal. Compare results write VCC/EXEC.
+        let w0 = (0x35u32 << 26) | (0x088 << 16);
+        let w1 = 255u32 << 9; // src0 = v0 (0), src1 = literal (255)
+        let code = [w0, w1, literal, 0xbf81_0000].map(u32::to_le_bytes).concat();
         let list = decode(&code).unwrap();
+        assert_eq!(list[0].name(), Some("v_cmp_class_f32"), "wrong opcode decoded");
         crate::ir::Inst {
             machine: list[0].clone(),
             fields: list[0].fields(false),
