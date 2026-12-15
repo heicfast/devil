@@ -3893,12 +3893,7 @@ impl<'a> Lower<'a> {
         {
             alike = super::alike::find(p, x.st, &x.res.waterfall.reads);
         }
-        let has_class_check = insts().any(|i| {
-            matches!(
-                i.name(),
-                "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
-            )
-        });
+        let has_class_check = insts().any(is_nan_or_finite_class_check);
         Lower {
             s,
             x,
@@ -6667,12 +6662,12 @@ impl<'a> Lower<'a> {
         self.s.m.extract(c, product, 0)
     }
 
-    /// `0 Ã— anything = 0`, as in D3D9: the product of sources 0 and 1 of `inst`, `a`
+    /// `0 × anything = 0`, as in D3D9: the product of sources 0 and 1 of `inst`, `a`
     /// and `b` as [`Self::fsrc`] reads them.
     ///
     /// A source multiplied by itself is the plain product, which gives the same bits for
-    /// every value: the legacy rule gives +0 where `x == 0` holds (Â±0, and a denormal
-    /// where the host's compare flushes it), and there `x Ã— x` is +0 too (a denormal's
+    /// every value: the legacy rule gives +0 where `x == 0` holds (±0, and a denormal
+    /// where the host's compare flushes it), and there `x × x` is +0 too (a denormal's
     /// square is below half the least denormal, so +0 to nearest whether the host
     /// flushes or not); everywhere else the legacy product is the plain one.
     fn legacy_mul(&mut self, inst: &Inst, a: V, b: V) -> V {
@@ -18562,6 +18557,66 @@ const RCP_CARRIERS: &[&str] = &[
     "v_min_f32",
     "v_max_f32",
 ];
+
+/// Whether `inst` is a float class check (`v_cmp*_class_f32/f16`) that tests
+/// anything beyond pure `±Inf` (`0x204`, bits 2 and 9).
+///
+/// The console compiler routinely emits `v_cmp_class_f32 ..., lit(0x204)` in
+/// deferred PBR/vehicle/pedestrian pixel shaders solely for the `safe_rcp_inf`
+/// idiom (`isinf(1/d) ? abs(1/d) : 1/d`). Treating `0x204` as a shader-wide
+/// `has_class_check` disabled `FAST_MUL_LEGACY` across hundreds of unrelated
+/// finite multiplies per shader; multiplies that actually consume
+/// `v_rcp_f32` / `safe_rcp_inf` / `v_rsq_f32` / `v_log_f32` / `v_exp_f32`
+/// remain guarded per-operand by `Module::may_be_non_finite`.
+///
+/// Ported from vodka#1065 (e241eac) onto this fork's depth-based
+/// `may_be_non_finite`: the mask exemption is the PR's core fix.
+fn is_nan_or_finite_class_check(inst: &Inst) -> bool {
+    if !matches!(
+        inst.name(),
+        "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
+    ) {
+        return false;
+    }
+    // `0x204` (516) cannot be encoded as an inline constant (0..64 or
+    // -16..-1), so only a VOP3 32-bit literal `src1` with low 10 bits ==
+    // `0x204` is a pure `±Inf` check; VOPC register masks and all other
+    // masks stay guarded.
+    !matches!(
+        &inst.fields,
+        Fields::Valu(v) if matches!(v.src.get(1), Some(Operand::Literal(m)) if *m & 0x3ff == 0x204)
+    )
+}
+
+#[cfg(test)]
+mod class_check_tests {
+    use super::is_nan_or_finite_class_check;
+    use crate::gfx10::decode;
+
+    /// A `v_cmp_class_f32` VOP3 instruction with `src0 = v0`, `src1 = literal`.
+    fn class_inst(literal: u32) -> crate::ir::Inst {
+        let w0 = 0xd408_8000u32 | 0 << 0; // VOP3, op 0x088, src0 v0
+        let code = [w0, literal, 0xbf81_0000].map(u32::to_le_bytes).concat();
+        let list = decode(&code).unwrap();
+        crate::ir::Inst {
+            machine: list[0].clone(),
+            fields: list[0].fields(false),
+            reads: Vec::new(),
+            writes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pure_infinity_class_check_does_not_gate_legacy_mul() {
+        // `lit(0x204)` = the pure `±Inf` check of `safe_rcp_inf`: exempt.
+        assert!(!is_nan_or_finite_class_check(&class_inst(0x204)));
+        assert!(!is_nan_or_finite_class_check(&class_inst(0x205)));
+        // `0x307` tests ±Inf plus NaN (bit 7): stays a class check.
+        assert!(is_nan_or_finite_class_check(&class_inst(0x307)));
+        // Any other mask (NaN only, 0x7): stays a class check.
+        assert!(is_nan_or_finite_class_check(&class_inst(0x7)));
+    }
+}
 
 #[cfg(test)]
 fn rcp_rounded_bits(a: u32, r: u32) -> u32 {

@@ -987,9 +987,15 @@ impl Module {
     /// non-finite-producing op (`fdiv`/`v_rcp_f32`, `log2`, `rsqrt`, `exp2`, or
     /// a non-finite constant), traced up to `depth` hops through selects, phis,
     /// bitcasts, negations, and `fabs`.
+    ///
+    /// Fail-safe: a value whose dataflow cone is deeper than `depth` is
+    /// treated as possibly non-finite, keeping the legacy `0 × Inf` guard
+    /// (vodka#1065: an exhausted analysis budget must not silently lift a
+    /// correctness guard).
     pub(crate) fn may_be_non_finite(&self, v: V, depth: u32) -> bool {
         match v {
             V::Const(_) => self.f32_value(v).is_some_and(|x| !x.is_finite()),
+            V::Inst(_) if depth == 0 => true,
             V::Inst(idx) => {
                 let inst = &self.insts[idx as usize];
                 match &inst.op {
@@ -2650,5 +2656,32 @@ mod tests {
         m.single_latches();
         let bytes = m.write();
         assert!(bytes.starts_with(b"BC\xC0\xDE"));
+    }
+
+    /// vodka#1065: an exhausted analysis budget must fail safe — a value
+    /// whose select cone is deeper than the budget is possibly non-finite,
+    /// so the legacy mul guard stays.
+    #[test]
+    fn may_be_non_finite_fails_safe_when_depth_is_exhausted() {
+        let mut m = Module::default();
+        let bb = m.new_block();
+        let cond = m.bool(true);
+        let finite = m.f32(1.0f32.to_bits());
+
+        // A depth-4 select cone of a finite constant is proven finite.
+        let mut v4 = finite;
+        for _ in 0..4 {
+            v4 = m.select(bb, cond, v4, v4);
+        }
+        assert!(!m.may_be_non_finite(v4, 4));
+
+        // One select deeper than the budget fails safe to true.
+        let v5 = m.select(bb, cond, v4, v4);
+        assert!(m.may_be_non_finite(v5, 4));
+
+        // And a direct constant stays exact regardless of budget.
+        assert!(!m.may_be_non_finite(finite, 0));
+        let inf = m.f32(f32::INFINITY.to_bits());
+        assert!(m.may_be_non_finite(inf, 0));
     }
 }
