@@ -214,6 +214,10 @@ thread_local! {
     static TARGET_VIEWS: std::cell::RefCell<Option<TargetViews>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Whether the selected host adapter is a discrete NVIDIA card (set at
+/// device creation, before any worker starts).
+static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
@@ -2239,6 +2243,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // is made. The console DXGI shim always reports AMD and is not the
         // host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
+        // For the preload workers' placement (crate::affinity): whether the
+        // host device is a discrete NVIDIA card.
+        HOST_NVIDIA.store(nvidia, Ordering::Relaxed);
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
         let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, name, || {
@@ -7771,6 +7778,12 @@ pub fn mesh_shader_support(device: &ID3D12Device) -> Option<bool> {
 }
 
 impl Host {
+    /// Whether this host's device is a discrete NVIDIA card
+    /// ([`HOST_NVIDIA`], set at creation).
+    pub(crate) fn is_discrete_nvidia(&self) -> bool {
+        HOST_NVIDIA.load(Ordering::Relaxed)
+    }
+
     /// Whether the host runs mesh shaders at shader model 6.6 (translated
     /// mesh shaders need both); logged once.
     pub(crate) fn mesh_shaders(&self) -> bool {

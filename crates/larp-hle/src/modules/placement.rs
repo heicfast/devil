@@ -231,6 +231,51 @@ fn better() -> Option<(u64, u64)> {
     Some((preferred, fast))
 }
 
+/// The two unequal-L3 cache domains' physical cores, one logical processor
+/// per core, larger domain first: the preload workers' placement
+/// (`larp_gpu::set_preload_cores`; larpcity/larp #6307, adapted). `None` on
+/// any other layout (one domain, equal domains, several groups).
+fn preload_domains() -> Option<(u64, u64)> {
+    /// A cache's entry: its level at 8, its size at 12, its processors'
+    /// mask at 40 and their group at 48.
+    const ENTRY: usize = 56;
+    let cores = classed_cores().ok()?;
+    let caches: Vec<(u64, u64)> = described(CACHE)
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.len() >= ENTRY && entry[8] == 3 && word(entry, 48, 2) == 0)
+        .map(|entry| (word(entry, 12, 4), word(entry, 40, 8)))
+        .collect();
+    // Only asymmetric two-domain L3 layouts: during startup warmup the title
+    // waits on pipeline compilation, so the compiler workers benefit from the
+    // larger L3's physical cores first.
+    let &[(a, first), (b, second)] = caches.as_slice() else { return None };
+    if a == b || a == 0 || b == 0 || first & second != 0 || first == 0 || second == 0 {
+        return None;
+    }
+    let (large, small) = if a > b { (first, second) } else { (second, first) };
+    // One logical processor per physical core on each domain: the first
+    // sibling of every core under it.
+    let mut seen = 0u64;
+    let mut large_cpus = 0u64;
+    let mut small_cpus = 0u64;
+    for &(class, core) in &cores {
+        if class == 0 {
+            continue;
+        }
+        // (A core's mask holds its siblings; one bit of it is enough.)
+        let first_bit = core & core.wrapping_neg();
+        if large & core != 0 && seen & core == 0 {
+            seen |= core;
+            large_cpus |= first_bit;
+        } else if small & core != 0 && seen & core == 0 {
+            seen |= core;
+            small_cpus |= first_bit;
+        }
+    }
+    (large_cpus != 0 && small_cpus != 0).then_some((large_cpus, small_cpus))
+}
+
 /// What `LARP_CORES` asks for (the module's text).
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -355,6 +400,21 @@ fn chosen() -> Option<usize> {
         tracing::info!("thread placement: the host does not describe its cores in one group; nothing is bound");
         return None;
     };
+    // The preload workers' placement for this run (crate::affinity in
+    // larp-gpu): recorded before any worker starts.
+    if let Some((large, small)) = preload_domains() {
+        // (Inside what the process was started with.)
+        let large = large & allowed as u64;
+        let small = small & allowed as u64;
+        if large != 0 {
+            larp_gpu::set_preload_cores(allowed, large as usize, small as usize);
+            tracing::debug!(
+                large = large.count_ones(),
+                small = small.count_ones(),
+                "thread placement: preload workers take the larger-L3 domain's physical cores first"
+            );
+        }
+    }
     // (Inside what the process was started with.)
     let wanted = better & allowed as u64;
     if wanted == 0 || wanted == allowed as u64 {

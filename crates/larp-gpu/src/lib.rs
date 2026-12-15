@@ -105,6 +105,8 @@ pub mod streamline;
 pub mod regions;
 mod residency;
 pub mod resource;
+
+pub use affinity::set_preload_cores;
 pub mod root;
 pub mod rootsize;
 mod renderopt;
@@ -116,6 +118,7 @@ pub mod sharpen;
 mod memory;
 mod sessionwatch;
 mod shadow;
+mod affinity;
 mod safecopy;
 mod staging;
 #[cfg(feature = "diagnostics")]

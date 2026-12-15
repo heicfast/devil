@@ -35,6 +35,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+use crate::affinity;
+
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
@@ -502,11 +505,26 @@ impl Pending {
     /// choice is made under the queue's lock, where a first ask queues it
     /// ([`start`]): an ask before the choice is seen by it, and one after
     /// finds the pipeline not queued.
-    fn make(&self, prebind_on_worker: bool) {
+    /// Whether this pipeline is a background warmup: not asked for, not
+    /// compute, not one whose preload is kept ([`make`]'s `warming`).
+    fn warming(&self) -> bool {
+        !self.computes()
+            && !self.should_preload_keep()
+            && self.asked.load(Ordering::Relaxed) == u64::MAX
+    }
+
+    fn make(&self, prebind_on_worker: bool, worker_cpu: Option<usize>) {
         if self.made.get().is_some() {
             return;
         }
-        let host = || match &self.base {
+        let host = || {
+            // A released manifest hit skips this closure. A draw can ask
+            // during lookup, so check urgency again just before host work
+            // (larpcity/larp #6307, adapted): pin only a warmup compile.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let _affinity =
+                worker_cpu.and_then(|cpu| affinity::pin(cpu, self.warming(), self.asked.load(Ordering::Relaxed)));
+            match &self.base {
             None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
             Some(base) => {
                 let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
@@ -515,7 +533,8 @@ impl Pending {
                     #[cfg(feature = "diagnostics")]
                     crate::draw::quad_variant_made(p.quad_stage);
                 }
-                made
+                    made
+                }
             }
         };
         // A graphics pipeline nothing has asked for is made only for its
@@ -667,7 +686,7 @@ impl Pending {
     // A translator panic must finish the request just like a driver refusal.
     // The worker and synchronous paths can then retire their normal counters.
     fn make_caught(&self) {
-        self.make_with(|p| p.make(false));
+        self.make_with(|p| p.make(false, None));
     }
 
     fn make_with(&self, make: impl FnOnce(&Self)) {
@@ -3784,10 +3803,22 @@ fn workers() -> bool {
         let plan = worker_count();
         STARTUP_WORKERS.store(plan.initial, Ordering::Relaxed);
         let prebind_on_worker = prebind::enabled();
-        for _ in 0..plan.spawn {
+        // One logical processor per physical core on the larger-L3 domain
+        // first (larpcity/larp #6307, adapted): placement for the startup
+        // pool, before any worker is spawned. An empty plan pins nothing.
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        let placement = affinity::plan(plan.spawn);
+        for worker_index in 0..plan.spawn {
             // Failed spawns must not leave a hole at worker zero, the only
             // worker guaranteed to drain under critical memory pressure.
             let i = started;
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let worker_pin = placement
+                .get(worker_index)
+                .copied()
+                .filter(|_| affinity::unrestricted_thread());
+            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            let worker_pin = None;
             WORKERS.fetch_add(1, Ordering::Relaxed);
             let spawned = super::worker_builder()
                 .name(format!("larp-pipelines-{i}"))
@@ -3817,7 +3848,7 @@ fn workers() -> bool {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
                         };
-                        worker_makes(&p, asked, |p| p.make(prebind_on_worker));
+                        worker_makes(&p, asked, |p| p.make(prebind_on_worker, worker_pin));
                     }
                 });
             if let Err(e) = spawned {
