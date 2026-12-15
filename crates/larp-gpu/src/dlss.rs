@@ -2053,11 +2053,9 @@ mod tests {
         // vodka a99e7d9's unavailable test, reduced to this fork's
         // single-runtime MISSING table: a recorded detail is appended for
         // the DLSS slot; anything else stays the plain "Not there" line.
-        let detail = super::OnceLock::from("driver too old".to_owned());
-        let saved = std::mem::replace(&mut super::MISSING[0], detail);
+        let _ = super::MISSING[0].set("driver too old".to_owned());
         assert_eq!(super::unavailable(DLSS, "none"), "Not there: none. DLSS: driver too old.");
         assert_eq!(super::unavailable(super::DEFAULT, "none"), "Not there: none.");
-        let _ = std::mem::replace(&mut super::MISSING[0], saved);
     }
 
     #[test]

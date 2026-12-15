@@ -16567,6 +16567,25 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
 #[cfg(windows)]
 static CHECK_FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
+/// True once the pending event flag says a recheck is due and the query
+/// agrees: exclusive fullscreen was lost. Vendor-neutral DXGI logic kept
+/// from vodka 30e05ef; its exclusive-present integration was XeSS-scoped
+/// and is out of the fork's scope, the window-event test remains.
+#[cfg(all(windows, test))]
+fn exclusive_after_event(pending: &AtomicBool, query: impl FnOnce() -> Option<bool>) -> bool {
+    if !pending.load(Ordering::Relaxed) {
+        return false;
+    }
+    match query() {
+        Some(lost) if lost => true,
+        Some(_) => {
+            pending.store(false, Ordering::Relaxed);
+            false
+        }
+        None => false,
+    }
+}
+
 
 
 /// The result of a swap chain's Present: one other than plain success is

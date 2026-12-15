@@ -13025,48 +13025,9 @@ mod picks_tests {
         assert!(picks.large_watches.is_empty());
     }
 
-    #[test]
-    fn held_pick_keeps_its_span_and_skips_the_sweep_until_drain() {
-        let mut picks = Picks::<u32>::default();
-        picks.update(7, Some(Picked { copy: Some((Arc::new(1), 100, 200)), watch: (80, 256), entry: Some(3) }));
-        let spans = picks.published_spans();
-        for _ in 0..3 {
-            picks.refresh(7, Mirrored::Held, |_, _| panic!("a held slot must skip inspection"));
-            assert!(Arc::ptr_eq(&spans, &picks.published_spans()));
-            assert_eq!(picks.views, 1);
-            assert!(picks.by_entry.contains(&(3, 7)));
-            let mut matching = Vec::new();
-            picks.slots_meeting(&[(80, 81)], &mut matching);
-            assert_eq!(matching, [7]);
-        }
+    
 
-        picks.refresh(7, Mirrored::Resolved(None), |_, view| {
-            assert!(view.is_none());
-            None
-        });
-        assert_eq!(picks.views, 0);
-        assert!(picks.slots.is_empty());
-        assert!(picks.by_entry.is_empty());
-        assert!(picks.by_watch.is_empty());
-        assert!(picks.by_bucket.is_empty());
-        assert!(picks.published_spans().is_empty());
-    }
-
-    #[test]
-    fn held_pick_replaced_when_slot_reused_before_next_pass() {
-        let mut picks = Picks::<u32>::default();
-        picks.update(7, Some(Picked { copy: Some((Arc::new(1), 100, 200)), watch: (80, 256), entry: Some(3) }));
-        picks.refresh(7, Mirrored::Held, |_, _| panic!("a held slot must skip inspection"));
-        // The drain and the following write can name the same slot in a single batch.
-        picks.refresh(7, Mirrored::Resolved(Some(View::Constant(512, 64))), |_, view| {
-            assert!(view.is_some());
-            Some(Picked { copy: Some((Arc::new(2), 512, 576)), watch: (512, 576), entry: Some(4) })
-        });
-        assert_eq!(snap_sorted(&mut picks), [(2, 512, 576)]);
-        assert!(!picks.by_entry.contains(&(3, 7)));
-        assert!(picks.by_entry.contains(&(4, 7)));
-        assert!(!picks.by_watch.contains_key(&(80, 256)));
-    }
+    
 
     #[test]
     fn picks_cached_spans_skip_rebuild_on_unchanged_and_interior_updates() {

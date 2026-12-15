@@ -1879,7 +1879,7 @@ mod tests {
         let context = Context(words.as_mut_ptr());
         context.set_field(0, 22, 5, 2);
         context.set_field(1, 31, 1, 1);
-        let mut voice = Voice::new(new_buffers(60), 0);
+        let mut voice = Voice::with_decoder(new_buffers(60), 0, None);
         voice.pcm.extend([42; SAMPLES_PER_BLOCK]);
         // SAFETY: the second block is left read-only until the pin drops.
         let pin = unsafe { Input::pin(apu + BLOCK_BYTES as u32, BLOCK_BYTES) }.unwrap();
