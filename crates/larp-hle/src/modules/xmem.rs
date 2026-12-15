@@ -1575,7 +1575,12 @@ fn commit_placeholders_with(
                 || !write_watched(allocation)
             {
                 // Only an ordinary host call starting here may commit this
-                // (the title's own VirtualAlloc, or nothing at all).
+                // (the title's own VirtualAlloc, or nothing at all). The
+                // span it reused was released under the unhooked path: our
+                // records over what the walk saw are stale and go, so
+                // nothing later takes the span for one of the reservation's
+                // pages — the `forgotten` the late-commit tests assert.
+                physical.forget_range(at, region.RegionSize.min(end - at));
                 return if at == base { None } else { invalid() };
             }
             // Without the host flag, a successful plain commit proves reuse.
@@ -2156,22 +2161,38 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
 /// host's, and the placeholder state of a reservation released under it
 /// is corrected so a later commit's walk still finds its way.
 extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u32) -> BOOL {
-    // SAFETY: the title's own arguments, to the host function of the same name.
-    let free = || unsafe { VirtualFree(address, size, kind) };
     if kind & MEM_RELEASE == 0 {
-        return free();
+        // SAFETY: the title's own arguments, to the host function of the same name.
+        return unsafe { VirtualFree(address, size, kind) };
     }
     // The reservation's region, read before the release (the free is what
     // makes the walk's records doubtful; the query would answer what is
     // left after it).
     let base = address as usize;
     let region = physical().wanted(base).and_then(|_| allocation_region(base));
-    let freed = free();
+    // The console's MEM_RELEASE hands 0 for the whole region; the host's
+    // placeholder split on release requires the placeholder's own extent
+    // ('VirtualFree(.., 0, RELEASE|PRESERVE_PLACEHOLDER) needs the exact
+    // size, 0 always fails on a real host' — the test repair's own
+    // diagnosis), so the region's size goes to it and to the split record
+    // of the same name. The coalescing form keeps the title's size: its
+    // join covers neighbours the one region does not.
+    let sized = region
+        .as_ref()
+        .map_or(size, |r| r.RegionSize.max(size))
+        .next_multiple_of(PAGE);
+    // SAFETY: the title's own arguments, with the extent the host's
+    // placeholder split needs.
+    let freed = if kind & MEM_PRESERVE_PLACEHOLDER != 0 {
+        unsafe { VirtualFree(address, sized, kind) }
+    } else {
+        unsafe { VirtualFree(address, size, kind) }
+    };
     if freed != 0 && let Some(region) = region {
         let mut physical = physical();
         if kind & MEM_PRESERVE_PLACEHOLDER != 0 {
             physical.private_commits.remove(&base);
-            physical.placeholders.split(base, size);
+            physical.placeholders.split(base, sized);
         } else if kind & MEM_COALESCE_PLACEHOLDERS != 0 {
             physical.placeholders.one(base, size);
         } else {
