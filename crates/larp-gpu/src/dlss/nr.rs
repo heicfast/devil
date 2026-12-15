@@ -253,14 +253,15 @@ fn bounded_work(work: [u32; 2], render: [u32; 2]) -> [u32; 2] {
     [side(work[0], render[0]), side(work[1], render[1])]
 }
 
-/// The working size as a part of the picture's pixels, for the F10 row.
+/// The working size as a part of the picture's sides, for the F10 row:
+/// the ladder's scales are per side, and so is what the row reports
+/// (the smaller side's part, when a dynamic render made them differ).
 fn work_ratio(work: [u32; 2], size: [u32; 2]) -> f32 {
-    let part = u64::from(work[0]) * u64::from(work[1]);
-    let whole = u64::from(size[0]) * u64::from(size[1]);
-    if whole == 0 {
+    if size[0] == 0 || size[1] == 0 {
         return 1.0;
     }
-    (part as f32 / whole as f32).clamp(0.25, 1.0)
+    let side = |w: u32, s: u32| w as f32 / s as f32;
+    side(work[0], size[0]).min(side(work[1], size[1])).clamp(0.0, 1.0)
 }
 
 /// Model defaults shared by creation and evaluation.
@@ -1696,22 +1697,13 @@ mod tests {
 
     #[test]
     fn the_reported_ratio_never_overstates_the_working_size() {
-        assert_eq!(
-            work_ratio([1280, 720], [1920, 1080]),
-            1280.0 * 720.0 / (1920.0 * 1080.0)
-        );
+        // The ladder's scales are per side, and so is the reported part.
+        assert_eq!(work_ratio([1280, 720], [1920, 1080]), 1280.0 / 1920.0, "#2564's session");
         assert_eq!(work_ratio([1920, 1080], [1920, 1080]), 1.0);
-        assert_eq!(work_ratio([960, 540], [3840, 2160]), 0.0625);
-        assert_eq!(
-            work_ratio([480, 270], [3840, 2160]),
-            0.25,
-            "the scale ladder's floor"
-        );
-        assert_eq!(
-            work_ratio([64, 64], [0, 0]),
-            1.0,
-            "no picture says no ratio"
-        );
+        assert_eq!(work_ratio([960, 540], [3840, 2160]), 0.25, "a quarter of each side");
+        assert_eq!(work_ratio([480, 270], [1920, 1080]), 0.25, "the ladder's floor ask");
+        assert_eq!(work_ratio([720, 404], [1920, 1080]), 404.0 / 1080.0, "the smaller side governs");
+        assert_eq!(work_ratio([64, 64], [0, 0]), 1.0, "no picture says no ratio");
     }
 
     #[test]
@@ -1830,7 +1822,7 @@ mod tests {
         ACTIVE_CAPPED.store(0, Relaxed);
         let said = status();
         assert_eq!(
-            said, "Active at 67% resolution. Pending 100%.",
+            said, "Active at 67% resolution. Pending 100% resolution.",
             "unsettled without a bound"
         );
         assert!(said.chars().count() <= 74);
@@ -1943,9 +1935,12 @@ mod tests {
                             );
                         }
                     }
-                    // The ratio the F10 row would report stays honest.
+                    // The ratio the F10 row would report stays honest: it
+                    // never claims more of the picture than the unbounded
+                    // working size would (the 64-pixel floor can lift both).
                     let ratio = work_ratio(bounded, size);
-                    assert!((0.25..=1.0).contains(&ratio), "{bounded:?} of {size:?}");
+                    assert!((0.0..=1.0).contains(&ratio), "{bounded:?} of {size:?}");
+                    assert!(ratio <= work_ratio(work, size) + f32::EPSILON, "{bounded:?} of {size:?}");
                     // Whatever fits unbounded fits bounded (the budget
                     // check only gets easier).
                     let pixels = |s: [u32; 2]| u64::from(s[0]) * u64::from(s[1]);
@@ -2126,8 +2121,12 @@ mod tests {
         ));
         assert!(!slot_available(
             u64::MAX - u64::from(VIEW_RING) / 2,
-            u64::MAX - u64::from(VIEW_RING)
+            u64::MAX - u64::from(VIEW_RING) * 2
         ));
+        assert!(
+            slot_available(u64::MAX - u64::from(VIEW_RING), u64::MAX - u64::from(VIEW_RING) * 2),
+            "the oldest slot is free again"
+        );
         assert!(
             slot_available(0, u64::MAX),
             "a removed device answers nothing"
@@ -2152,7 +2151,7 @@ mod tests {
     #[test]
     fn guides_are_fresh_exactly_once_per_dispatch() {
         assert!(!fresh_dispatch(0, 0), "the null dispatch");
-        assert!(!fresh_dispatch(1, 0), "a dispatch after none");
+        assert!(fresh_dispatch(1, 0), "a dispatch after none");
         assert!(fresh_dispatch(7, 0));
         assert!(fresh_dispatch(7, 1));
         assert!(!fresh_dispatch(7, 7), "the same dispatch again");

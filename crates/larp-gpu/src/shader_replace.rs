@@ -2231,9 +2231,11 @@ mod tests {
         let attached = files.get(&key).unwrap();
         assert!(attached.wide.is_none());
         // A broken wide file (not a container) is refused: counted, logged,
-        // and the base stays usable.
+        // and the base stays usable. The variant is looked up by the base
+        // file's own name under heap-2097152/, so the written file must
+        // carry the base's name (191ecaed66eea3b1), not the key's hash.
         std::fs::create_dir_all(dir.join("heap-2097152")).unwrap();
-        std::fs::write(dir.join("heap-2097152").join("0aa7934094794dbf.compute.dxil"), b"not a container").unwrap();
+        std::fs::write(dir.join("heap-2097152").join("191ecaed66eea3b1.compute.dxil"), b"not a container").unwrap();
         let mut refused = 0u64;
         super::attach_wide_variants(&dir, &mut files, &mut refused);
         assert_eq!(refused, 1);

@@ -547,6 +547,9 @@ fn load_from_with_exe(
     // tail makes it invalid, and the valid length is then just its tag.
     // Read it through the read-only catalog mapping so a warm manifest of
     // many entries keeps the file out of private memory.
+    // A missing file is an empty catalog to the mapping, and "none" is not
+    // "invalid manifest": only a manifest that is really there may be
+    // called bad, so an older build's v1 file is never touched.
     let valid_len = |bytes: &[u8]| decode_whole(bytes, &identity);
     // Catalog::open maps a missing file to an empty catalog; here that is no
     // manifest at all rather than an invalid one, while an empty-but-present
