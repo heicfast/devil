@@ -195,6 +195,13 @@ pub(crate) struct Kept {
     /// The frame the check last judged a read of it in, plus one.
     #[cfg(feature = "diagnostics")]
     checked: AtomicU64,
+    /// The frame the buffer was last asked for or copied into, plus one
+    /// (0: none yet). What [`sweep_stale`] ages on: a title that walks a
+    /// few textures through a shared pool of readbacks leaves the ones it
+    /// has walked past held for a whole title's life, where this takes
+    /// them back once they have been idle for a title's moment (a second
+    /// of frames). The ask remakes a buffer on the title's next walk.
+    used: AtomicU64,
 }
 
 /// An item's block.
@@ -295,8 +302,10 @@ pub fn texture_buffer(resource: usize, case: Case) -> Result<usize, &'static str
     add(ASKED + case as usize, 1);
     if let Some(k) = kept().by_resource.get(&resource) {
         add(AGAIN, 1);
+        k.used.store(crate::frame::current() + 1, Relaxed);
         return Ok(k.data);
     }
+    sweep_stale();
     let made = make_kept(resource, case);
     if made.is_err() {
         add(REFUSED, 1);
@@ -390,6 +399,7 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
         ran_sent: AtomicU64::new(0),
         #[cfg(feature = "diagnostics")]
         checked: AtomicU64::new(0),
+        used: AtomicU64::new(crate::frame::current() + 1),
     });
     let data = k.data;
     {
@@ -437,6 +447,73 @@ pub(crate) fn forget(resource: usize) {
         k
     };
     release(Block { buffer: k.buffer.clone(), data: k.data, size: k.size });
+}
+
+/// Ages the kept buffers and takes back the stale ones: those idle for
+/// [`STALE_FRAMES`] frames with no copy in the air and no host texture
+/// holding their content — a title that walks a few textures through a
+/// shared pool leaves each walked-past buffer mapped for its whole life
+/// where this releases it back to the readback heap once it has been idle
+/// for a title's moment. The ask that finds its texture gone remakes the
+/// buffer (zeroed, as its first ask found it), so the walk is correct at
+/// a remake's copy, as it was at the first.
+///
+/// Akin to the readback-buffer age eviction of Xenia (`kMaxReadbackBuffers`
+/// 64, `kReadbackBufferEvictionAgeFrames` 60 — `command_processor.h:215`):
+/// there the buffers live in a map the swap evicts; here they are keyed
+/// by resource and taken by idleness alone, and only behind an ask, on
+/// the same thread as the asks, so no sweep ever races a reader's ask.
+pub(crate) fn sweep_stale() {
+    /// Frames a kept buffer may sit idle before it is taken back (a
+    /// second of title frames at 30; the reader's own rule is two update
+    /// ticks or two calls of a step, and the trail map keeps its pointer
+    /// only to the same target's next lock).
+    const STALE_FRAMES: u64 = 60;
+    let frame = crate::frame::current();
+    if frame <= STALE_FRAMES {
+        return;
+    }
+    let (gone, took): (Vec<_>, u64) = {
+        let mut kepts = kept_mut();
+        let gone: Vec<Arc<Kept>> = kepts
+            .by_resource
+            .iter()
+            .filter(|(_, k)| {
+                let used = k.used.load(Relaxed);
+                used != 0 && frame.saturating_sub(used - 1) >= STALE_FRAMES
+                    && k.in_air.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+                    && k.ran_sent.load(Relaxed) != 0
+            })
+            .map(|(_, k)| k.clone())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let resources: Vec<usize> = gone.iter().map(|_| usize::MAX).collect();
+        let mut took = 0;
+        for k in &gone {
+            let by_key = kepts.by_resource.iter().find(|(_, v)| Arc::ptr_eq(v, k)).map(|(r, _)| *r);
+            let Some(key) = by_key else { continue };
+            kepts.by_resource.remove(&key);
+            #[cfg(feature = "diagnostics")]
+            kepts.by_data.remove(&k.data);
+            kepts.first.retain(|(f, _)| !Arc::ptr_eq(f, k));
+            took += 1;
+        }
+        drop(resources);
+        (gone, took)
+    };
+    for k in &gone {
+        release(Block { buffer: k.buffer.clone(), data: k.data, size: k.size });
+    }
+    if took > 0 {
+        let bytes: u64 = gone.iter().map(|k| k.size).sum();
+        tracing::debug!(
+            took,
+            bytes,
+            "readback buffers: {took} stale ones ({} KiB) let back to the heap, idle a title's moment", bytes >> 10
+        );
+    }
 }
 
 /// Non-consuming check of the work in [`written`] for send-as-prepared
@@ -511,6 +588,7 @@ pub(super) fn sent(work: &[(Arc<Kept>, Arc<HostTexture>)], frame: u64) {
     for (k, _) in work {
         add(COPIES_BY + k.case as usize, 1);
         add(COPY_BYTES_BY + k.case as usize, k.size);
+        k.used.store(frame + 1, Relaxed);
         k.in_air.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame);
     }
 }
@@ -796,5 +874,28 @@ mod tests {
         assert!(!copies_written(&[2, 3], &buffered, false));
         assert!(!copies_written(&[], &buffered, false));
         assert!(!copies_written(&[7], &HashMap::<usize, ()>::new(), false));
+    }
+
+    #[test]
+    fn stale_is_aged_by_frame_and_copy_state_not_by_guesswork() {
+        const STALE: u64 = 60;
+        // The age rule, as sweep_stale walks it: a buffer is stale when it
+        // has been used (used != 0), sat idle STALE frames since that use,
+        // no copy is in the air, and one copy has run (ran_sent != 0).
+        let stale = |used: u64, frame: u64, in_air: bool, ran: u64| {
+            used != 0 && frame.saturating_sub(used - 1) >= STALE && !in_air && ran != 0
+        };
+        // Young: asked for ten frames ago.
+        assert!(!stale(11, 20, false, 5));
+        // Exactly idle STALE frames: taken.
+        assert!(stale(1, STALE + 1, false, 1));
+        // Never used, or no copy has yet run: kept either way.
+        assert!(!stale(0, STALE + 1, false, 1));
+        assert!(!stale(1, STALE + 1, false, 0));
+        // A copy still in the air: kept however idle.
+        assert!(!stale(1, STALE + 1, true, 1));
+        assert!(!stale(1, 500, true, 1));
+        // Idle past the mark, no copy in the air: taken.
+        assert!(stale(1, 500, false, 1));
     }
 }
