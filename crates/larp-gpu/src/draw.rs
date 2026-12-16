@@ -3245,6 +3245,7 @@ impl WorldDraws {
         world
     }
 
+    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
     fn elapsed(&self) -> Option<std::time::Duration> {
         let start = self.since_ms.load(Ordering::Acquire).checked_sub(1)?;
         Some(self.epoch.get()?.elapsed().saturating_sub(std::time::Duration::from_millis(start)))
@@ -3259,6 +3260,7 @@ pub(crate) fn presented(drawn: u64) -> bool {
 }
 
 /// How long the title has drawn its world continuously, excluding menus and loading.
+#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub fn world_drawn_for() -> Option<std::time::Duration> {
     WORLD.elapsed()
 }
