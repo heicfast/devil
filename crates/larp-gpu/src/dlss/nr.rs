@@ -326,14 +326,14 @@ pub fn status() -> String {
         return failure_status(why);
     }
     if !crate::dlss::on() {
-        return "Enable DLSS, FSR or XeSS upscaling to use Neural Rendering.".into();
+        return "Enable DLSS upscaling to use Neural Rendering.".into();
     }
     if WAITING_FOR_BUDGET.load(Relaxed) {
         return "Waiting for VRAM. Lower Neural Rendering resolution to retry sooner.".into();
     }
     let applied = f32::from_bits(ACTIVE_SCALE.load(Relaxed));
     if applied == 0.0 {
-        return "Waiting for depth and motion vectors from DLSS, FSR or XeSS.".into();
+        return "Waiting for depth and motion vectors from DLSS.".into();
     }
     let mut text = format!("Active at {}", scale_name(applied));
     if auto_asked() {

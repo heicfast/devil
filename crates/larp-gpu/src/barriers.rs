@@ -4424,7 +4424,7 @@ mod copy_source_layout_tests {
             (false, shading, D3D12_BARRIER_SYNC_DRAW.0 as u32 | shading),
             (true, dispatch, dispatch),
         ] {
-            let expected_writer_sync = expected_shader_sync | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32 | SYNC_COPY;
+            let _expected_writer_sync = expected_shader_sync | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32 | SYNC_COPY;
 
             // Fresh slab + GPU shadow source: scoped buffer-writer -> COPY/COPY_SOURCE (no SYNC_ALL).
             let (before, n) = card_copy_barriers_before(compute, Some(src), dst, false);

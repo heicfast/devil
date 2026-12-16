@@ -70,6 +70,10 @@ fn blend_rain(prev: f32, next_idx: i32, next: f32, interp: f32) -> f32 {
     }
 }
 
+// The weather hook's mapped-region cache path (the rain lane's in-flight
+// VAD-lock mitigation): its caller lands with the hook; the tests exercise
+// the cache meanwhile, so it is dead only in the non-test build.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MappedRegion {
     base: usize,
@@ -781,7 +785,7 @@ fn query_mapped_region(addr: usize, len: usize, write: bool) -> Option<MappedReg
         })
 }
 
-
+#[cfg(test)]
 mod tests {
     use super::*;
 
