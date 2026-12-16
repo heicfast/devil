@@ -95,3 +95,16 @@
 3. **#3641 修复实施**（诊断已完成：FG present 链驱动内读保留页 ×2 + 冷缓存标题代码读 ×1）
 4. **#3639**（ExecuteIndirect 0x887A0006）与 **#3623**（未构建 BVH 被访问）— RT-on 高价值
 5. vodka PR 3640/3635/3633/3624 移植（分诊见第四节）
+
+
+## 九、CI 修复链更新（最末批次）
+
+- `242ae4b` — rain.rs 的 VAD MappedCache/VirtualQuery 仅测试接线，release 中 allow(dead_code)（0d35f74 红的修复；weather-tick 探针集成是归属 lane 的未完工作）
+- 修复序列汇总：7680f62 → 74b2370 (cfg(test) 误留) → b4ea280 (world_drawn_for dead_code) → 242ae4b (MappedCache 族 dead_code)；每个都是拉 run logs → 定位 → 单行/单块门控 → 推送
+- 最后推送：242ae4b，CI 验证中。**若仍红**：拉最新失败 run 的 logs，`grep -rhE "error\[|error:|FAILED" <log>` — 本会话已修五次同类，全部是并行通道遗留的 release-dead-code / cfg 门控类
+
+## 十、本会话最终统计
+
+代码提交（本窗口）：1292fad, 156149b (G02), ae4463f (G06), 7cbf809 (G03), 82e0861 (G05), 74b2370, b4ea280, 242ae4b = **8 个**
+文档提交：a6726af, 1bb3c0b (+ rebases)
+诊断完成：#3641（3 签名）、#3639/#3627/#3634 分诊、17 issue + 39 PR 台账
