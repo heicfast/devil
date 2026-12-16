@@ -723,3 +723,21 @@ waiting for the *card's* outstanding work, not for the CPU's. The correct fix di
 false)` already tries) is a behavior change on the title-visible write path that the
 reporter's 12-14 fps repro must validate — not something to land blind from a sandbox with
 no GPU. Tracked for the next session with this analysis; the reporter offered full logs.
+
+## Session 20 — 2026-12-17: the upstream tail's completion sweep (this lane)
+
+| Fork commit | Source | Mode |
+|---|---|---|
+| `2047212` | larp #6889 (`82638cdb`) | adapted (Back carries the source; the Drop's first-copy removal moves before `made.take()`; ownership test on real D3D12 with child-process isolation) |
+| `c6d66b1` | larp #6869 (`7137b9c9`) | adapted (streamline::resizing returns the verdict; this fork replaces its presenter only at window loss, so the defer gates the ResizeBuffers path) |
+| `e503b24` | larp #6861 (`4a1da8f8`) | adapted (PLAYER_STARTED Mutex latch + PlayerExit unwind guard + generation-checked Capture; both reconnect tests ported with the child-process idiom) |
+| `f4aa3f1` | larp #1955 (`0eae07b8`) | adapted (the restart semantics and channel buckets; the audio.rs VoiceBuffers pool and FTZ/DAZ sharing surveyed as already-carried — this graft carries the missing halves) |
+
+Sweep verdicts against the tree: #6905 already-carried (read_payload
+probe byte + once-warnings + boundary tests), #6855 already-carried
+(PendingUploads + its test), #6870/#6857 N/A (no hud_layout), #6886 N/A
+(no world-load marking; make.rs is this fork's selective-startup design),
+#6915 N/A (upstream docs not carried), #6785 N/A (no safe-mode), #6872
+declined (sendprep is this fork's Call/REPORT design; no frame-report
+tools), #6873/#6887/#6864+#6897 deferred-designed (cross-lineage
+architecture passes, per the standing session-F verdicts).
