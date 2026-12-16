@@ -687,3 +687,42 @@ Session verdicts (checked against the tree, not assumed):
   rows), from Krighz/DarlingLucia @ 17d4d8f (GPL-3.0-or-later, same
   license as this tree). Commit: 825d187 (local; push pending token
   rotation).
+
+## Session 19 (2026-12-16, perf-wave absorption lane)
+
+Upstream vodka 926b76c→0f331e0; 12 commits absorbed, each validated
+(win-target check + clippy + exclusion gate; AMD/Wine tokens stripped
+from manifest lists, xefg/XESS/FSR references adapted to this fork's
+NVIDIA-only surface):
+
+- `46f16e2` (vodka 19c68e6): #1896 driving streaming stalls — Dekker-epoch
+  priority inheritance (PipelineOwnerGuard), worker slots, thin.rs
+  priority rework, dstorage pressure release + pool_milli 90% guard,
+  zero-budget pressure_figures, on_wine probe (neutral detection,
+  allocator retirement stays off on Windows), LARP_THIN_STREAM_YIELD.
+- `8e68626` (a40d8cf): NVIDIA DXCache warm-map + trimmer wake + in-world
+  non-cull PSO wait bounds; our #2983 stall-fed watchdog and skip-window
+  branches preserved inside wait_until_ready.
+- `1b8e708` (f71bf6b): Auto Perf Alerts (F11) + live Limiter advisor;
+  xefg stripped, warn/danger palette accessors added, radeon-detection
+  test kept (capability detection).
+- `b414057` (90aeb8f): idle DLSS SR released under RR on ≤10 GiB +
+  config_fit; world_drawn_for re-implemented on the frame streak (ours
+  in frame.rs, upstream's is draw-count based in 3f1f5ef).
+- `a3a2734` (0f3cfc6): lazy NGX latewarp init + #2629/#2633 guards,
+  launcher hardening (shaders.rs split; platform module adapted to the
+  native Windows build; installed_build_id + build_stamp ported).
+- `c708c71` (b3fd722): promoted-stage placeholder cache poisoning +
+  descriptor hardening; DynamicSlots folding our free-count accounting;
+  rain-fix fns (promoted_table_view_slot wrapper, weather_count_*)
+  re-grafted after the merge dropped them.
+- `66bf2ae` (db5079b): SMT/hybrid audio placement, EcoQoS opt-out,
+  opt-in MMCSS (#416); our preload-domains placement preserved.
+- `0212e13` (bf7b00e), `14619b8` (8792e78), `b96bc5d` (1280548),
+  `5a6b0b0` (1c0235c): thin-yield opt-in, Series S Quality default,
+  sun-tile guard + version log, HDR picture settings (Linux launcher
+  README section dropped by scope).
+
+Deferred with reasons: 6fe66ca, 8080459, bc03b22, 164d9fa, bfc640e,
+0f331e0 (step budget; each is small), 3f1f5ef (W1-W4 overhaul —
+dedicated session needed).
