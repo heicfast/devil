@@ -2553,7 +2553,8 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        let dedicated = crate::host::host().map_or(0, |h| h.adapter_memory());
+        self.limit = kept_limit(f.target(), kept_cap(), dedicated >= 19_968 << 20, dedicated);
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2562,7 +2563,8 @@ impl Store {
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
         let mut free = heaps.saturating_sub(taken) + going;
-        while free < asked {
+        let floor = kept_floor().min(self.limit);
+        while free < asked && self.kept_bytes > floor {
             let Some(bytes) = self.drop_oldest(frame) else { break };
             free += bytes;
         }
@@ -2619,9 +2621,25 @@ impl Store {
 }
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
-fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
-    cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+/// lmb's sizing (v0.6.2, GPL-3.0-or-later, same lineage): a large card
+/// (≥ 19.5 GiB) can afford a 2 GiB cache — a texture revisited after a
+/// scene change comes back without a re-detile; a small card (< 7 GiB)
+/// keeps its headroom instead, at 192 MiB; the rest stays the target's
+/// twenty-fourth.
+fn kept_limit(target: u64, cap: Option<u64>, large_card: bool, dedicated: u64) -> u64 {
+    cap.unwrap_or_else(|| {
+        if large_card {
+            KEPT_LARGE_CARD
+        } else if dedicated != 0 && dedicated < 7 << 30 {
+            TINY_CARD_KEPT_LIMIT
+        } else {
+            (target / 24).clamp(128 << 20, 512 << 20)
+        }
+    })
 }
+
+const KEPT_LARGE_CARD: u64 = 2048 << 20;
+const TINY_CARD_KEPT_LIMIT: u64 = 192 << 20;
 
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
 fn kept_cap() -> Option<u64> {
@@ -2631,6 +2649,28 @@ fn kept_cap() -> Option<u64> {
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .and_then(|mb| mb.checked_shl(20))
+    })
+}
+
+/// `LARP_KEPT_FLOOR_MB=<n>` (lmb, default 0): the kept-mip retention floor
+/// under over-budget eviction. Zero means the cache evicts to nothing when
+/// the card is past its budget — previously a floor near the limit left
+/// nothing evictable and the over-budget pressure could not take it.
+fn kept_floor() -> u64 {
+    static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let bytes = std::env::var("LARP_KEPT_FLOOR_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .and_then(|mb| mb.checked_shl(20))
+            .unwrap_or(0);
+        if bytes > 0 {
+            tracing::info!(
+                mb = bytes >> 20,
+                "kept mip levels: over-budget retention floor (LARP_KEPT_FLOOR_MB)"
+            );
+        }
+        bytes
     })
 }
 
@@ -4435,7 +4475,7 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_floor, kept_limit, try_trim};
     use crate::cardmem::{Figures, compaction_threshold_for};
 
     #[test]
@@ -4512,11 +4552,17 @@ mod kept_limit_tests {
 
     #[test]
     fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
-        assert_eq!(kept_limit(0, None), 128 << 20);
-        assert_eq!(kept_limit(7680 << 20, None), 320 << 20);
-        assert_eq!(kept_limit(u64::MAX, None), 512 << 20);
-        assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
-        assert_eq!(kept_limit(7680 << 20, Some(1024 << 20)), 1024 << 20);
+        // A mid card (8 GiB dedicated) drives the target's twenty-fourth.
+        assert_eq!(kept_limit(0, None, false, 0), 128 << 20);
+        assert_eq!(kept_limit(7680 << 20, None, false, 8 << 30), 320 << 20);
+        assert_eq!(kept_limit(u64::MAX, None, false, 8 << 30), 512 << 20);
+        assert_eq!(kept_limit(7680 << 20, Some(0), false, 8 << 30), 0);
+        assert_eq!(kept_limit(7680 << 20, Some(1024 << 20), false, 8 << 30), 1024 << 20);
+        // A large card affords the 2 GiB cache; a tiny card holds 192 MiB.
+        assert_eq!(kept_limit(7680 << 20, None, true, 20 << 30), 2048 << 20);
+        assert_eq!(kept_limit(7680 << 20, None, false, 6 << 30), 192 << 20);
+        // The floor never exceeds the limit, and defaults to nothing kept.
+        assert_eq!(kept_floor().min(kept_limit(7680 << 20, None, false, 8 << 30)), 0);
     }
 }
 
