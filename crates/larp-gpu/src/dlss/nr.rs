@@ -94,6 +94,7 @@ const MAX_RATIO: f32 = 2.0;
 
 /// Evaluations NGX refuses in a row before neural rendering is given up.
 const GIVE_UP_AFTER: u32 = 8;
+const BUDGET_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 // Only settings.ini drives these choices. No shader preparation inputs,
 // polling, global search path changes or environment overrides.
@@ -104,6 +105,7 @@ static ASKED_SCALE: AtomicU32 = AtomicU32::new(0);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static NEEDS_CLEANUP: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
+static WAITING_FOR_BUDGET: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SCALE: AtomicU32 = AtomicU32::new(0);
 /// The active working size is bounded by the frame's render size.
 static ACTIVE_CAPPED: AtomicU32 = AtomicU32::new(0);
@@ -124,6 +126,7 @@ pub fn ask(on: Option<bool>) {
     } else {
         EPOCH.store(0, Relaxed);
         ACTIVE_SCALE.store(0, Relaxed);
+        WAITING_FOR_BUDGET.store(false, Relaxed);
     }
 }
 
@@ -325,6 +328,9 @@ pub fn status() -> String {
     if !crate::dlss::on() {
         return "Enable DLSS, FSR or XeSS upscaling to use Neural Rendering.".into();
     }
+    if WAITING_FOR_BUDGET.load(Relaxed) {
+        return "Waiting for VRAM. Lower Neural Rendering resolution to retry sooner.".into();
+    }
     let applied = f32::from_bits(ACTIVE_SCALE.load(Relaxed));
     if applied == 0.0 {
         return "Waiting for depth and motion vectors from DLSS, FSR or XeSS.".into();
@@ -446,17 +452,15 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT, store: bool, sample: bool)
                 && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0))
 }
 
-fn fits_budget(memory: Option<[u64; 4]>, size: [u32; 2], work: [u32; 2]) -> bool {
+fn required_vram(size: [u32; 2], work: [u32; 2]) -> u64 {
     // Lower bound for the two proxy-sized textures and full-size resolve.
     // NGX can still refuse creation if its own allocations do not fit.
-    let Some([budget, used, ..]) = memory else {
-        return false;
-    };
     let pixels = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
-    budget.saturating_sub(used)
-        >= pixels(size)
-            .saturating_mul(4)
-            .saturating_add(pixels(work).saturating_mul(8))
+    pixels(size).saturating_mul(4).saturating_add(pixels(work).saturating_mul(8))
+}
+
+fn fits_budget(memory: Option<crate::cardmem::Figures>, required: u64) -> bool {
+    memory.is_some_and(|f| f.budget != 0 && f.budget.saturating_sub(f.used) >= required)
 }
 
 fn fresh_dispatch(serial: u64, last: u64) -> bool {
@@ -514,6 +518,19 @@ struct Made {
     size: [u32; 2],
     work: [u32; 2],
     picture: Picture,
+}
+
+#[derive(Clone, Copy)]
+struct BudgetRetry {
+    required: u64,
+    after: Instant,
+}
+
+impl BudgetRetry {
+    fn blocks(self, required: u64, now: Instant) -> bool {
+        // A smaller request can fit sooner. It still has to pass the budget check.
+        required >= self.required && now < self.after
+    }
 }
 
 /// Our compute passes (`nr/shader.hlsl`): the root signature, the
@@ -783,6 +800,7 @@ struct State {
     lists: Vec<OwnList>,
     /// What the textures and the feature are made for.
     made_for: Option<Made>,
+    budget_retry: Option<BudgetRetry>,
     /// Our passes, made at the first frame.
     pass: Option<Pass>,
     textures: Option<Textures>,
@@ -829,6 +847,7 @@ impl State {
             sent: 0,
             lists: Vec::new(),
             made_for: None,
+            budget_retry: None,
             pass: None,
             textures: None,
             session: None,
@@ -1126,6 +1145,7 @@ pub(crate) fn present(
     format: DXGI_FORMAT,
 ) -> Option<Arc<HostTexture>> {
     if !asked() || GIVEN_UP.get().is_some() || !crate::dlss::on() {
+        WAITING_FOR_BUDGET.store(false, Relaxed);
         if epoch() != 0 {
             suspend();
         }
@@ -1208,6 +1228,8 @@ fn evaluate(
     if s.epoch != current {
         s.epoch = current;
         s.gap = true;
+        s.budget_retry = None;
+        WAITING_FOR_BUDGET.store(false, Relaxed);
     }
     let aside = |s: &mut State, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
@@ -1262,12 +1284,25 @@ fn evaluate(
         picture: kind,
     };
     if s.made_for != Some(made) {
+        let now = Instant::now();
+        let required = required_vram(size, work);
+        if s.budget_retry.is_some_and(|retry| retry.blocks(required, now)) {
+            return;
+        }
         // Another picture or working size: the feature and the textures
         // are made again.
         s.retire_made();
         s.reap();
-        if !fits_budget(host.video_memory(), size, work) {
-            return give_up("Insufficient local GPU memory for Neural Rendering".to_owned());
+        if !fits_budget(crate::cardmem::fresh_figures(), required) {
+            if s.budget_retry.is_none() {
+                tracing::info!("DLSS neural rendering: waiting for local GPU memory; presenting without enhancement");
+            }
+            s.budget_retry = Some(BudgetRetry { required, after: now + BUDGET_RETRY_DELAY });
+            WAITING_FOR_BUDGET.store(true, Relaxed);
+            return;
+        }
+        if s.budget_retry.take().is_some() {
+            WAITING_FOR_BUDGET.store(false, Relaxed);
         }
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let textures = (|| {
@@ -1595,9 +1630,37 @@ mod tests {
         }
         desc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
         assert!(!valid_surface(&desc, size, PROXY_FORMAT, kind));
-        assert!(!fits_budget(None, size, size));
-        assert!(!fits_budget(Some([4, 8, 0, 0]), size, size));
-        assert!(fits_budget(Some([1 << 30, 0, 0, 0]), size, size));
+        let required = required_vram(size, size);
+        assert!(!fits_budget(None, required));
+        assert!(!fits_budget(Some(memory(4, 4, 8)), required));
+        assert!(fits_budget(Some(memory(1 << 30, 1 << 30, 0)), required));
+    }
+
+    fn memory(budget: u64, system: u64, used: u64) -> crate::cardmem::Figures {
+        crate::cardmem::Figures { budget, system, used }
+    }
+
+    #[test]
+    fn neural_rendering_admission_uses_the_effective_card_limit() {
+        let gib = 1 << 30;
+        let required = 128 << 20;
+        assert!(fits_budget(Some(memory(8 * gib, 8 * gib, 6 * gib)), required));
+        assert!(!fits_budget(Some(memory(6 * gib, 8 * gib, 6 * gib)), required));
+        assert!(fits_budget(Some(memory(6 * gib, 8 * gib, 6 * gib - required)), required));
+        assert!(!fits_budget(Some(memory(0, 0, 0)), required));
+    }
+
+    #[test]
+    fn a_smaller_neural_rendering_request_can_retry_before_the_deadline() {
+        let now = Instant::now();
+        let large = required_vram([3840, 2160], [3840, 2160]);
+        let small = required_vram([3840, 2160], [1920, 1080]);
+        let retry = BudgetRetry { required: large, after: now + BUDGET_RETRY_DELAY };
+        assert!(retry.blocks(large, now));
+        assert!(!retry.blocks(small, now));
+        assert!(!retry.blocks(large, retry.after));
+        assert!(!fits_budget(Some(memory(small - 1, small - 1, 0)), small));
+        assert!(fits_budget(Some(memory(small, small, 0)), small));
     }
 
     #[test]
@@ -1943,12 +2006,9 @@ mod tests {
                     assert!(ratio <= work_ratio(work, size) + f32::EPSILON, "{bounded:?} of {size:?}");
                     // Whatever fits unbounded fits bounded (the budget
                     // check only gets easier).
-                    let pixels = |s: [u32; 2]| u64::from(s[0]) * u64::from(s[1]);
-                    let budget = pixels(size)
-                        .saturating_mul(4)
-                        .saturating_add(pixels(work).saturating_mul(8));
+                    let budget = required_vram(size, work);
                     assert!(
-                        fits_budget(Some([budget, 0, 0, 0]), size, bounded),
+                        fits_budget(Some(memory(budget, budget, 0)), required_vram(size, bounded)),
                         "the bound never costs more memory"
                     );
                 }
