@@ -1202,12 +1202,19 @@ pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
 /// Turns DLSS-G off cleanly before `IDXGISwapChain::ResizeBuffers` so
 /// Streamline releases its swap-chain references before resize, and resets
 /// `GIVEN` so the next present re-applies options.
-pub(crate) fn resizing() {
+///
+/// Returns whether the off switch was taken: a Streamline that is
+/// unavailable, or refuses the switch, keeps frame generation on over the
+/// current buffers, and the swap-chain change is deferred to a later
+/// present (larp #6869: the old buffers and the presenting window stay
+/// valid until Streamline releases them).
+pub(crate) fn resizing() -> bool {
     if !active() {
-        return;
+        return true;
     }
-    let _ = dlssg(false, 1);
+    let off = dlssg(false, 1);
     GIVEN.store(0, Relaxed);
+    off.is_some()
 }
 
 /// Whether Streamline reported DLSS-G VSync support (`is_vsync_support_available`):

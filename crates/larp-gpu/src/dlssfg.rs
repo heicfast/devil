@@ -2532,11 +2532,18 @@ fn streamline_frame(
 
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
-pub(crate) fn before_resize() {
+///
+/// Returns `false` when Streamline did not take frame generation's off
+/// switch (unavailable, or it refused): the buffers stay as they are and
+/// the change is retried at the next present, so DLSS-G's own presenting
+/// thread never loses buffers it still names (larp #6869).
+pub(crate) fn before_resize() -> bool {
     if crate::streamline::active() && SL_EACH.load(Relaxed) != 0 {
         // Off for the resize (DLSS-G presents on a thread of its own while
         // on); the next frame with inputs turns it on again.
-        crate::streamline::resizing();
+        if !crate::streamline::resizing() {
+            return false;
+        }
         SL_PRESENTS.store(0, Relaxed);
         *held(&SL_EARLIER) = None;
     }
@@ -2548,7 +2555,7 @@ pub(crate) fn before_resize() {
         crate::framewarp::clear_field_refused();
     }
     let mut presenting = held(&PRESENTING);
-    let Some(p) = presenting.as_mut() else { return };
+    let Some(p) = presenting.as_mut() else { return true };
     // Nothing of the own generator's waits to be shown: the buffers it
     // writes are about to be made again.
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
@@ -2557,6 +2564,7 @@ pub(crate) fn before_resize() {
     p.anew = true;
     p.earlier = None;
     p.wait();
+    true
 }
 
 /// The report's line (diagnostics builds): what was counted since the last;

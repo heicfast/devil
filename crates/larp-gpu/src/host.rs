@@ -16460,10 +16460,15 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
+            // Streamline refusing frame generation's off switch defers the
+            // change: the old buffers stay valid until it releases them and
+            // the next present retries (larp #6869).
+            if !crate::dlssfg::before_resize() {
+                return None;
+            }
             // Advance the target-view epoch strictly before `ResizeBuffers`
             // releases the old back buffers (`self.presenter` is locked).
             invalidate_target_views();
-            crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
