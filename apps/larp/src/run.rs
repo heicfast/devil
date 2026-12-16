@@ -300,6 +300,13 @@ pub fn run(
             tracing::warn!("parachute mission guard unavailable for this title image");
         }
     }
+    // A take that finds the frame batch pool empty waits for a context
+    // instead of stopping at the take's own int3.
+    if larp_loader::enable_frame_batch_take(&hash, image.base()) {
+        tracing::info!("frame batch take recovery enabled");
+    } else {
+        tracing::warn!("frame batch take recovery unavailable for this title image");
+    }
     // Vodka #3042: the language selector's null row lookup. On by default
     // for the retail image (byte-verified, read-only); `0` opts out.
     if std::env::var_os("LARP_LANGUAGE_GUARD").is_none_or(|value| value != "0") {
