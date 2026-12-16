@@ -710,6 +710,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// Starts the worker (from the frame line's once-a-second call). A thread
 /// that could not be made is tried again at the next call.
 pub(crate) fn start() {
+    crate::drs::start();
     static WARNED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
@@ -758,6 +759,7 @@ fn tick(now: Instant, fps: Option<f32>) {
         return;
     }
     let sample = gather(fps);
+    crate::drs::sample(sample.gpu_busy.map(|b| b / 100.0), impaired(&sample));
     let diagnosis = diagnose(&sample);
     publish(Some(diagnosis));
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());

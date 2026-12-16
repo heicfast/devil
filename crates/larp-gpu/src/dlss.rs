@@ -211,6 +211,14 @@ pub fn missing(upscaler: u32, why: &str) {
 /// reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+    // What the title set is the dynamic render scale's ceiling; the
+    // controller climbs back to it and waits (crate::drs).
+    crate::drs::user_changed(scale);
+}
+
+/// The scale the title last asked for (`ask_scale`), as set.
+pub fn asked_scale_value() -> f64 {
+    f64::from(f32::from_bits(ASKED_SCALE.load(Relaxed)))
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and
