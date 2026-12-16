@@ -894,3 +894,45 @@ Race reconciliation: sessions 22/J/23's 44-commit wave rebased twice
 (their SHAs stand: 156149b, 9f34653, the G03/G05/G06 set), unique
 deltas preserved; the full workspace win-target --tests + launcher tsc
 green before each push.
+
+## Session 25 (2026-12-17, wave-2 absorption + fork-side root causes + the main-red chain)
+
+Upstream: skuza-oss/vodka @ 0f331e0 (GPL-3.0-or-later, same lineage);
+larp-more-better v0.6.2 (git.gtahub.st single-commit snapshot,
+GPL-3.0-or-later, same lineage). Landed on main as the fast-forward
+`6f6c867..3e6fcf0` (PR #2 closed with it).
+
+- `33066e6` — vodka `0f331e0` whole (pressure-gated VRAM alerts, 180 s
+  cooldown, context-aware hints, `LARP_VIEW_STRIPES` manifest),
+  **unioned with the lane's own RT-fit diagnosis** (77f5457): VramFix
+  gains RayTracing with the highest priority; the lane's strings kept
+  verbatim for it; their 912 test's arithmetic repaired to the merged
+  thresholds. Footer keeps this fork's Picture-page path.
+- `1add46c` + `24d07c4` — vodka #3461 (8360875 + the 498d54a mojibake
+  repair) whole per the session-21 split: the #3307/#3314 linux/tar CI
+  prerequisites dropped with cause.
+- `c48f71a..8f65594` — vodka #3445 whole (ed1bdbf, 9b5fd64, 098a767,
+  680dcdf, d6c8af9, cf152dc): the DXC-switch DXIL rebuild stamp,
+  adapted onto the fork's view-heap dual-variant build machinery; the
+  two v072 pins recomputed for this fork's tree by a harness validated
+  byte-exact against the fork's own 55dde58-era digest — which proved
+  the pin stale since 515942c and restores `replacement_inputs` to
+  green.
+- `f7d9da7` — larp-more-better v0.6.2 `trim_if_needed`, adapted (the
+  1 Hz kept-mip trim with no release; #1445/#1687's class). lmb's mip
+  precreate verified already-present in richer form (made_ahead
+  creation pool) — not re-ported, recorded as a regression risk.
+- `3e6fcf0` — vodka #2897's discriminator: release-build flight naming
+  at the 5 s mark and at the bound, each unfinished flight with its
+  queue fence's completed value against the awaited value (lost signal
+  vs stuck GPU).
+- Raced and adopted (their SHAs stand; my twins dropped at rebase with
+  marker verification): #3533 (b297818), #3569 (6e6ae3f), #3402
+  (e336afc), the drs repair (5f507aa), the world_drawn_for re-export
+  (c008131), the MappedCache allow-dead (242ae4b). Kept only the
+  fork-tail they did not carry: the nr status lines' FSR/XeSS removal.
+- The main-red chain repaired: the orphaned test_sampler_heap, the
+  barriers writer-sync intent variable, rain.rs's un-gated `mod tests`
+  (the release-build red of run 49902068784), the texevents
+  diagnostics-feature import. No new third-party files;
+  THIRD_PARTY_LICENSES unchanged.
