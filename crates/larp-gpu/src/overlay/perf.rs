@@ -951,8 +951,8 @@ mod sampler {
             use super::super::super::advisor::{Diagnosis, GpuFix, Usage};
             let cases = [
                 Diagnosis::Measuring,
-                Diagnosis::VramFull { usage: Some(Usage { used: 9999 << 30, budget: 9999 << 30 }) },
-                Diagnosis::VramFull { usage: None },
+                Diagnosis::VramFull { usage: Some(Usage { used: 9999 << 30, budget: 9999 << 30 }), rt_fit: false },
+                Diagnosis::VramFull { usage: None, rt_fit: false },
                 Diagnosis::LowMemory { left: 1 << 30, shared: true },
                 Diagnosis::CompilingShaders { left: u64::MAX },
                 Diagnosis::FrameCap { cap: 240 },

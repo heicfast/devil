@@ -192,6 +192,9 @@ pub struct AdvisorSample {
     pub cap: Option<u32>,
     pub neural_rendering: bool,
     pub frame_generation: bool,
+    /// The title's ray-tracing structures are live (a TLAS exists): with a
+    /// small card, ray tracing cannot fit and everything else pays for it.
+    pub ray_tracing: bool,
 }
 
 /// Whether the frame rate suffers: under 90% of the cap, or without one
@@ -213,8 +216,19 @@ fn vram_spills(s: &AdvisorSample) -> bool {
     s.pressure_level >= VRAM_FULL_LEVEL || s.vram.is_some_and(|v| v.used > v.budget)
 }
 
+/// A card this small cannot host the title's ray tracing: the RT-ON working
+/// set (~10 GiB with textures) spills an 8 GiB card into shared memory and
+/// the frame rate collapses (PortWatchVI: RTX 3070 28 -> 17). The same
+/// cutoff family as the <=10 GiB Ray-Reconstruction SR release.
+const RT_FIT_BUDGET: u64 = 9 << 30;
+
+/// Ray tracing is on and the card cannot host it.
+fn rt_does_not_fit(s: &AdvisorSample) -> bool {
+    s.ray_tracing && s.vram.is_some_and(|v| v.budget <= RT_FIT_BUDGET && v.share_at_least(VRAM_NEAR_SHARE))
+}
+
 fn vram_full(s: &AdvisorSample) -> bool {
-    vram_spills(s) || (s.vram.is_some_and(|v| v.share_at_least(VRAM_NEAR_SHARE)) && impaired(s))
+    vram_spills(s) || rt_does_not_fit(s) || (s.vram.is_some_and(|v| v.share_at_least(VRAM_NEAR_SHARE)) && impaired(s))
 }
 
 fn low_commit(s: &AdvisorSample) -> Option<u64> {
@@ -247,7 +261,8 @@ pub enum Diagnosis {
     /// No GPU figures yet.
     Measuring,
     /// `usage`: `None` when DXGI did not say (streaming pressure did).
-    VramFull { usage: Option<Usage> },
+    /// `rt_fit`: ray tracing is on and the card is too small to host it.
+    VramFull { usage: Option<Usage>, rt_fit: bool },
     /// `left`: commit headroom, or with `shared` the shared GPU memory left.
     LowMemory { left: u64, shared: bool },
     CompilingShaders { left: u64 },
@@ -260,7 +275,7 @@ pub enum Diagnosis {
 /// the frame cap, and last which of the GPU and the CPU the frames wait on.
 pub fn diagnose(s: &AdvisorSample) -> Diagnosis {
     if vram_full(s) {
-        return Diagnosis::VramFull { usage: s.vram };
+        return Diagnosis::VramFull { usage: s.vram, rt_fit: rt_does_not_fit(s) };
     }
     if let Some(left) = low_commit(s) {
         return Diagnosis::LowMemory { left, shared: false };
@@ -302,10 +317,14 @@ impl Diagnosis {
     pub fn summary(&self) -> String {
         match *self {
             Diagnosis::Measuring => "measuring...".into(),
-            Diagnosis::VramFull { usage: Some(u) } => {
+            Diagnosis::VramFull { usage: Some(u), rt_fit: true } => {
+                format!("VRAM {:.1}/{:.1} GB (RT does not fit) - turn off ray tracing", gb(u.used), gb(u.budget))
+            }
+            Diagnosis::VramFull { usage: Some(u), .. } => {
                 format!("VRAM FULL ({:.1}/{:.1} GB) - lower DLSS, NR or resolution", gb(u.used), gb(u.budget))
             }
-            Diagnosis::VramFull { usage: None } => "VRAM FULL - lower DLSS, NR or resolution".into(),
+            Diagnosis::VramFull { usage: None, rt_fit: true } => "VRAM (RT does not fit) - turn off ray tracing".into(),
+            Diagnosis::VramFull { usage: None, .. } => "VRAM FULL - lower DLSS, NR or resolution".into(),
             Diagnosis::LowMemory { left, shared: false } => {
                 format!("LOW MEMORY ({:.1} GB left) - close background apps", gb(left))
             }
@@ -341,8 +360,8 @@ impl Diagnosis {
     pub fn short(&self) -> String {
         match *self {
             Diagnosis::Measuring => "-".into(),
-            Diagnosis::VramFull { usage: Some(u) } => format!("VRAM {:.1}/{:.1} GB", gb(u.used), gb(u.budget)),
-            Diagnosis::VramFull { usage: None } => "VRAM full".into(),
+            Diagnosis::VramFull { usage: Some(u), .. } => format!("VRAM {:.1}/{:.1} GB", gb(u.used), gb(u.budget)),
+            Diagnosis::VramFull { usage: None, .. } => "VRAM full".into(),
             Diagnosis::LowMemory { left, shared: false } => format!("RAM {:.1} GB left", gb(left)),
             Diagnosis::LowMemory { left, shared: true } => format!("shared {:.1} GB left", gb(left)),
             Diagnosis::CompilingShaders { left } => format!("shaders {} left", left.min(99_999)),
@@ -356,6 +375,7 @@ impl Diagnosis {
     pub fn tip(&self) -> Option<&'static str> {
         Some(match *self {
             Diagnosis::Measuring => return None,
+            Diagnosis::VramFull { rt_fit: true, .. } => "turn off ray tracing",
             Diagnosis::VramFull { .. } => "lower DLSS, NR or resolution",
             Diagnosis::LowMemory { .. } => "close background apps",
             Diagnosis::CompilingShaders { .. } => "clears by itself",
@@ -778,6 +798,7 @@ fn gather(fps: Option<f32>) -> AdvisorSample {
         // This fork runs NVIDIA only (platform scope): DLSS Frame Generation is
         // the only frame-generation path, so the advisor does not ask any other.
         frame_generation: crate::dlssfg::generated_each() > 0,
+        ray_tracing: crate::rt::whole_use().is_some(),
     }
 }
 
@@ -786,6 +807,30 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1 << 30;
+
+    /// PortWatchVI's RTX 3070 anomaly: ray tracing on a small card cannot
+    /// fit, so the advisor names it before the spill collapses the frame rate.
+    #[test]
+    fn ray_tracing_on_a_small_card_does_not_fit_and_is_said_pre_emptively() {
+        let mut s = healthy();
+        s.ray_tracing = true;
+        // An 8 GiB card near full: the RT-ON working set spills.
+        s.vram = usage(7 * GB, 8 * GB);
+        s.pressure_level = 0;
+        let d = diagnose(&s);
+        assert!(matches!(d, Diagnosis::VramFull { rt_fit: true, .. }));
+        assert_eq!(d.tip(), Some("turn off ray tracing"));
+        // A 12 GiB card at the same share hosts ray tracing: no RT call.
+        s.vram = usage(10 * GB + 512 * 1024 * 1024, 12 * GB);
+        s.fps = Some(20.0); // impaired: the ordinary near-full path may fire
+        let d = diagnose(&s);
+        assert!(matches!(d, Diagnosis::VramFull { rt_fit: false, .. }));
+        assert_eq!(d.tip(), Some("lower DLSS, NR or resolution"));
+        // An 8 GiB card with ray tracing but far from full: nothing yet.
+        s.vram = usage(4 * GB, 8 * GB);
+        s.fps = Some(55.0);
+        assert!(!vram_full(&s));
+    }
 
     fn usage(used: u64, budget: u64) -> Option<Usage> {
         Some(Usage { used, budget })
@@ -805,6 +850,7 @@ mod tests {
             cap: None,
             neural_rendering: false,
             frame_generation: true,
+            ray_tracing: false,
         }
     }
 
@@ -858,7 +904,7 @@ mod tests {
         assert_eq!(diagnose(&commit), Diagnosis::LowMemory { left: GB + GB / 2, shared: false });
         // Past its budget the card spills whatever the frame rate.
         let vram = AdvisorSample { vram: usage(15 * GB + 1, 15 * GB), ..commit };
-        assert_eq!(diagnose(&vram), Diagnosis::VramFull { usage: usage(15 * GB + 1, 15 * GB) });
+        assert_eq!(diagnose(&vram), Diagnosis::VramFull { usage: usage(15 * GB + 1, 15 * GB), rt_fit: false });
         let pressure = AdvisorSample { pressure_level: 2, ..s };
         assert!(matches!(diagnose(&pressure), Diagnosis::VramFull { .. }));
         let level_one = AdvisorSample { pressure_level: 1, ..s };
@@ -1050,7 +1096,7 @@ mod tests {
     #[test]
     fn figures_dxgi_did_not_give_are_not_made_up() {
         let s = AdvisorSample { vram: None, shared: None, pressure_level: 2, ..healthy() };
-        assert_eq!(diagnose(&s), Diagnosis::VramFull { usage: None });
+        assert_eq!(diagnose(&s), Diagnosis::VramFull { usage: None, rt_fit: false });
         let [vram, memory, shared, _] = conditions(&s);
         assert_eq!(vram, Some(Cause::Vram { usage: None }));
         assert_eq!((memory, shared), (None, None));
@@ -1227,7 +1273,7 @@ mod tests {
     #[test]
     fn limiter_texts_fit_the_f9_and_f10_rows() {
         let s = healthy();
-        let mut cases = vec![Diagnosis::Measuring, Diagnosis::VramFull { usage: None }];
+        let mut cases = vec![Diagnosis::Measuring, Diagnosis::VramFull { usage: None, rt_fit: false }];
         for busy in [0.0, 9.0, 54.0, 84.9, 85.0, 99.9, 100.0] {
             for fix in [GpuFix::NeuralRendering, GpuFix::FrameGeneration, GpuFix::Resolution] {
                 cases.push(Diagnosis::GpuBound { busy, fix });
@@ -1237,7 +1283,7 @@ mod tests {
         }
         // Figures up to four digits of GB.
         for bytes in [0, GB / 3, 15 * GB, 99 * GB + GB * 9 / 10, 128 * GB, 9999 * GB] {
-            cases.push(Diagnosis::VramFull { usage: usage(bytes, bytes) });
+            cases.push(Diagnosis::VramFull { usage: usage(bytes, bytes), rt_fit: false });
             cases.push(Diagnosis::LowMemory { left: bytes, shared: false });
             cases.push(Diagnosis::LowMemory { left: bytes, shared: true });
         }
@@ -1256,11 +1302,11 @@ mod tests {
             }
         }
         // A 128 GB card fits with room to spare.
-        let big = Diagnosis::VramFull { usage: usage((127.9 * GB as f64) as u64, 128 * GB) }.summary();
+        let big = Diagnosis::VramFull { usage: usage((127.9 * GB as f64) as u64, 128 * GB), rt_fit: false }.summary();
         assert_eq!(big, "VRAM FULL (127.9/128.0 GB) - lower DLSS, NR or resolution");
         assert!(big.chars().count() + 4 <= SUMMARY_MOST);
         assert_eq!(
-            Diagnosis::VramFull { usage: usage((14.6 * GB as f64) as u64, (14.8 * GB as f64) as u64) }.summary(),
+            Diagnosis::VramFull { usage: usage((14.6 * GB as f64) as u64, (14.8 * GB as f64) as u64), rt_fit: false }.summary(),
             "VRAM FULL (14.6/14.8 GB) - lower DLSS, NR or resolution"
         );
         assert_eq!(Diagnosis::CompilingShaders { left: 42 }.summary(), "Compiling shaders (42 left)");
@@ -1276,7 +1322,7 @@ mod tests {
             Diagnosis::CpuBound { busy: 54.0, frame_generation: false }.summary(),
             "CPU (GPU 54% busy) - enable Frame Gen (lower graphics won't help)"
         );
-        assert!(Diagnosis::VramFull { usage: None }.is_memory());
+        assert!(Diagnosis::VramFull { usage: None, rt_fit: false }.is_memory());
         assert!(!Diagnosis::FrameCap { cap: 60 }.is_memory());
     }
 
