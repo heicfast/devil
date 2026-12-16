@@ -250,6 +250,13 @@ fn allowed_update_url(url: &str) -> bool {
             | "release-assets.githubusercontent.com"
             | "uploads.github.com"
             | "git.gtahub.st"
+            // The mirror serves its release assets through a 302 to this host
+            // (verified: curl -IL git.gtahub.st/.../SHA256SUMS.txt ->
+            // https://lucia.st/git/skuza/vodka/...); reqwest follows redirects, so
+            // the post-redirect check meets it (vodka #2490). Downloads stay
+            // bound to a release by SHA256 and the Ed25519 release signature,
+            // which are verified whatever the asset host is.
+            | "lucia.st"
     )
 }
 
@@ -1422,6 +1429,10 @@ mod tests {
         assert!(allowed_update_url(
             "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
         ));
+        // The mirror's asset redirect target (vodka #2490): allowed as a final
+        // URL, still inside the SHA256 + signature-verified download pipeline.
+        assert!(allowed_update_url("https://lucia.st/git/skuza/vodka/v0.7.3/14258/SHA256SUMS.txt"));
+        assert!(!allowed_update_url("https://lucia.st.evil.example/x.zip"));
         assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
         assert!(!allowed_update_url("https://evil.example.com/vodka-win64.zip"));
     }
