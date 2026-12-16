@@ -1183,8 +1183,13 @@ pub extern "system" fn query(_context: *mut *mut c_void, desc: *mut u8) -> u32 {
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
-            // As FSR: 8 times the ratio of pixel areas.
-            let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+            // As FSR: 8 times the ratio of pixel areas, ceiled and floored at
+            // 16 phases (the NVIDIA DLSS Programming Guide's count, which
+            // keeps Native/DLAA and Ultra Quality on full temporal sub-pixel
+            // coverage; Legend 0f66450/cc1a33f, following the same fix that
+            // made reconstruction hold at small ratios).
+            let ratio = display as f32 / render as f32;
+            let count = ((8.0f32 * ratio * ratio).ceil() as i32).max(16);
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
             FFX_OK
@@ -2223,6 +2228,39 @@ mod tests {
         Console, DLSS, OWN, QUALITY, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
+
+    #[test]
+    fn exposure_policy_and_strict_feature_key() {
+        use super::{exposure_override, parse_auto_exposure_override, use_auto_exposure};
+        // The lane-landed parser also maps "auto" to forcing automatic.
+        assert_eq!(exposure_override(Some("0"), Some("1")), Some(false));
+        assert_eq!(exposure_override(Some("auto"), Some("1")), Some(true));
+        assert_eq!(exposure_override(None, Some("0")), Some(false));
+        assert_eq!(parse_auto_exposure_override(Some(" on ")), Some(true));
+        assert_eq!(parse_auto_exposure_override(Some("NEGATIVE")), None);
+        // A title texture wins unless the override forces otherwise.
+        assert!(!use_auto_exposure(true, None));
+        assert!(use_auto_exposure(true, Some(true)));
+        assert!(!use_auto_exposure(true, Some(false)));
+        assert!(use_auto_exposure(false, None));
+        assert!(use_auto_exposure(false, Some(false)));
+    }
+
+    #[test]
+    fn dlss_jitter_phase_count_floors_at_sixteen_and_ceils() {
+        // Native/DLAA and Ultra Quality hold full sub-pixel coverage; the
+        // ratio-squared steps ceil, never truncate.
+        let count = |render: u32, display: u32| {
+            let ratio = display as f32 / render as f32;
+            ((8.0f32 * ratio * ratio).ceil() as i32).max(16)
+        };
+        assert_eq!(count(2560, 2560), 16);
+        assert_eq!(count(1968, 2560), 16);
+        assert_eq!(count(1712, 2560), 18);
+        assert_eq!(count(1488, 2560), 24);
+        assert_eq!(count(1280, 2560), 32);
+        assert_eq!(count(848, 2560), 73);
+    }
 
     #[test]
     fn unavailable_names_the_asked_upscalers_recorded_error_only() {
