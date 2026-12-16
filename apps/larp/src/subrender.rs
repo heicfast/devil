@@ -468,6 +468,26 @@ mod tests {
     }
 
     #[test]
+    fn mirror_helper_checks_reject_changed_entries_and_jump_targets() {
+        for helper in [MIRROR_UPLOAD, MIRROR_NOTIFY] {
+            let check = LIGHT_2WAY_TARGET_CHECKS.iter().find(|c| c.rva == helper.rva).unwrap();
+            let local = ByteCheck { rva: 0, ..*check };
+            let mut image = helper.expected.to_vec();
+            let verify = |bytes: &[u8]| {
+                assert_eq!(bytes.len(), local.expected.len());
+                // SAFETY: the fixture maps the entire wrapper at offset zero.
+                unsafe { verify_byte_checks(bytes.as_ptr() as usize, &[local]) }
+            };
+            verify(&image).unwrap();
+            for i in [0, image.len() - 1] {
+                image[i] ^= 1;
+                assert!(verify(&image).unwrap_err().contains(helper.name));
+                image[i] ^= 1;
+            }
+        }
+    }
+
+    #[test]
     fn mirror_weights_are_copied_once_for_the_current_split() {
         for role in [1, 4] {
             let mut src = std::array::from_fn::<u8, MIRROR_BYTES, _>(|i| i as u8);
@@ -490,6 +510,44 @@ mod tests {
         assert!(MirrorWeights::capture(1, 23, 0, &data).is_none());
         assert!(MirrorWeights::capture(1, 23, u32::MAX, &data).is_none());
         assert!(MirrorWeights::capture(1, 23, 9, &data[..47]).is_none());
+    }
+
+    // Both this test and the lighting injection fixture reset LIGHT_SYNC.
+    static LIGHT_SPLIT_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn mirror_weights_survive_an_unsplit_frame_while_b_is_pending() {
+        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
+        let in_flight = AtomicU32::new(0);
+        let two = LIGHT_PART_A | LIGHT_PART_B;
+        let three = two | LIGHT_PART_C;
+        for (role, mask) in [(1, two), (1, three), (4, three | LIGHT_PART_A2)] {
+            assert!(claim_split_set(&in_flight, mask));
+            let epoch = light_sync_reset();
+            TLS_LIGHT_EPOCH.set(epoch);
+            TLS_LIGHT_ROLE.set(role);
+            record_mirror_weights(role, 9, &[role; MIRROR_BYTES]);
+            light_signal_past_46();
+            assert!(take_mirror_weights().is_none(), "only B may consume the weights");
+            release_split_part(&in_flight, mask & !LIGHT_PART_B);
+
+            // Delay B until the next frame has tried to split and uploaded
+            // different weights on the unsplit path (role 0).
+            assert!(!claim_split_set(&in_flight, mask));
+            TLS_LIGHT_ROLE.set(0);
+            record_mirror_weights(0, 10, &[0xFF; MIRROR_BYTES]);
+            let b = std::thread::spawn(move || {
+                TLS_LIGHT_ROLE.set(2);
+                TLS_LIGHT_EPOCH.set(epoch);
+                let first = take_mirror_weights().unwrap();
+                assert!(take_mirror_weights().is_none());
+                first
+            });
+            let weights = b.join().unwrap();
+            assert_eq!(weights.id, 9);
+            assert_eq!(weights.bytes, [role; MIRROR_BYTES]);
+            release_split_part(&in_flight, LIGHT_PART_B);
+        }
     }
 
     #[test]
@@ -537,7 +595,7 @@ mod tests {
         assert_eq!(target_of(SITE_EXEC), 0x043C_4370);
         assert_eq!(target_of(SITE_LIGHT_3F), 0x0036_9A50);
         assert_eq!(target_of(SITE_LIGHT_5120), 0x050C_CB70);
-        assert_eq!(target_of(SITE_MIRROR_WEIGHTS), MIRROR_UPLOAD);
+        assert_eq!(target_of(SITE_MIRROR_WEIGHTS), MIRROR_UPLOAD.rva);
         assert_eq!(target_of(SITE_LIGHT_47), 0x0036_9A50);
         assert_eq!(target_of(SITE_LIGHT_48), 0x0036_9A50);
         assert_eq!(target_of(SITE_LIGHT_49), 0x0036_9A50);
@@ -910,6 +968,7 @@ mod tests {
 
     #[test]
     fn lighting_split_tracks_exact_source_instance_and_waits_for_drain() {
+        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
         let base = 0x10_0000_0000usize;
         let light_fn = base + 0x015B_4AA0;
         let others: Vec<_> = (0..3).map(|n| fake_phase(0, base + 0x100 * n, 40 + n as u32)).collect();
@@ -1486,7 +1545,19 @@ const SITE_LIGHT_49B: CallSitePatch = CallSitePatch { name: "light_at_49b", rva:
 const SITE_LIGHT_63B4: CallSitePatch = CallSitePatch { name: "light_at_63b4", rva: 0x015B_63B4, expected: [0xE8, 0x27, 0xBF, 0xD1, 0x03] };
 const SITE_LIGHT_4E: CallSitePatch = CallSitePatch { name: "light_at_4e", rva: 0x015B_644A, expected: [0xE8, 0x01, 0x36, 0xDB, 0xFE] };
 
-const LIGHT_2WAY_TARGET_CHECKS: [ByteCheck; 4] = [
+// Both mirror helpers are short wrappers. Check each entire entry, including
+// the final jump, before installing any part of the lighting split.
+const MIRROR_UPLOAD: ByteCheck = ByteCheck {
+    name: "mirror weights upload", rva: 0x04E3_D460,
+    expected: &[0x48, 0x81, 0xC1, 0x80, 0x27, 0x01, 0x00, 0xE9, 0x54, 0xA4, 0x1F, 0xFB],
+};
+const MIRROR_NOTIFY: ByteCheck = ByteCheck {
+    name: "mirror weights notify", rva: 0x04DA_8E20,
+    expected: &[0x0F, 0xB7, 0xD2, 0x41, 0xB1, 0x01, 0xC1, 0xEA, 0x02, 0xE9, 0xE2, 0xDC, 0x25, 0xFB],
+};
+const LIGHT_2WAY_TARGET_CHECKS: [ByteCheck; 6] = [
+    MIRROR_UPLOAD,
+    MIRROR_NOTIFY,
     // The title uploads the 48-byte mirror constants from the stack, then
     // notifies the context with the returned pointer and clears its slot flag.
     ByteCheck {
@@ -3390,7 +3461,6 @@ extern "C" fn on_light_at_63b4() -> usize {
 // A's (four-way: A2's) context. The resolve at 0x15b621b runs on B.
 // Carry just the constants across the existing past-46 handoff. The upload
 // allocation and descriptor belong to their worker and cannot be shared.
-const MIRROR_UPLOAD: usize = 0x04E3_D460;
 const MIRROR_BYTES: usize = 48;
 type UploadConstants = extern "system" fn(usize, u32, *const u8, usize) -> usize;
 type NotifyConstants = extern "system" fn(usize, u32, usize);
@@ -3428,32 +3498,42 @@ impl MirrorWeights {
     }
 }
 
+fn record_mirror_weights(role: u8, id: u32, data: &[u8]) {
+    if let Some(weights) = MirrorWeights::capture(role, TLS_LIGHT_EPOCH.with(Cell::get), id, data) {
+        *MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(weights);
+    }
+}
+
 extern "system" fn light_mirror_weights(ctx: usize, id: u32, src: *const u8, len: usize) -> usize {
     let base = LPT_BASE.load(Ordering::Relaxed);
     // SAFETY: the original call and its stack source are checked before installation.
-    let upload: UploadConstants = unsafe { std::mem::transmute(base + MIRROR_UPLOAD) };
+    let upload: UploadConstants = unsafe { std::mem::transmute(base + MIRROR_UPLOAD.rva) };
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if role != 0 && len == MIRROR_BYTES && !src.is_null() {
         // SAFETY: the checked caller initializes the entire block at rsp + 0x20.
         let data = unsafe { std::slice::from_raw_parts(src, len) };
-        if let Some(weights) = MirrorWeights::capture(role, TLS_LIGHT_EPOCH.with(Cell::get), id, data) {
-            *MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(weights);
-        }
+        record_mirror_weights(role, id, data);
     }
     upload(ctx, id, src, len)
 }
 
-fn bind_mirror_weights() {
+fn take_mirror_weights() -> Option<MirrorWeights> {
+    if TLS_LIGHT_ROLE.with(Cell::get) != 2 {
+        return None;
+    }
+    light_wait_past_46();
     let epoch = TLS_LIGHT_EPOCH.with(Cell::get);
-    let weights = MirrorWeights::take_for(&mut MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()), epoch);
-    let Some(weights) = weights else { return };
+    MirrorWeights::take_for(&mut MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()), epoch)
+}
+
+fn bind_mirror_weights(weights: MirrorWeights) {
     let base = LPT_BASE.load(Ordering::Relaxed);
     // SAFETY: called on B's worker inside the mirror block with live TLS.
     unsafe {
         let gctx = *((read_tls_base() + 0x12A8) as *const usize);
         if gctx != 0 {
-            let upload: UploadConstants = std::mem::transmute(base + MIRROR_UPLOAD);
-            let notify: NotifyConstants = std::mem::transmute(base + 0x04DA_8E20);
+            let upload: UploadConstants = std::mem::transmute(base + MIRROR_UPLOAD.rva);
+            let notify: NotifyConstants = std::mem::transmute(base + MIRROR_NOTIFY.rva);
             weights.bind(gctx, upload, notify);
         }
     }
@@ -3484,9 +3564,8 @@ extern "system" fn light_at_48(ctx: usize, marker_id: u32) -> u64 {
 /// Replaces `0x15b6207: call 0x3298510` (`49b`). Part B waits for `PAST_46`
 /// before `0x25eed00` could touch ping-pong history `0x076b9000`.
 extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
-    if TLS_LIGHT_ROLE.with(Cell::get) == 2 {
-        light_wait_past_46();
-        bind_mirror_weights();
+    if let Some(weights) = take_mirror_weights() {
+        bind_mirror_weights(weights);
     }
     // SAFETY: `base + 0x0329_8510` is the byte-verified `49b` target.
     let f: extern "system" fn(usize, usize, usize, usize) -> u64 =
