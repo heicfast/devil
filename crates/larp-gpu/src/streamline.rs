@@ -687,7 +687,10 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         application_id: 0,
         engine: 0,
         engine_version: c"1.0".as_ptr(),
-        project_id: c"6f1a7c9e-2b54-4d3f-9a1e-7c2d5b8e4f31".as_ptr(),
+        // The same project identity as the direct NGX init (dlss.rs's
+        // PROJECT): one project, one identity, so driver-side telemetry and
+        // caches line up between the two transports (Legend cc1a33f).
+        project_id: c"6e0c1f52-5b0a-4c1e-9d63-2f1a7c9b4d10".as_ptr(),
         render_api: 1,
     };
     // SAFETY: preferences of the SDK's layout, alive for the call (its

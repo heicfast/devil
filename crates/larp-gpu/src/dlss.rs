@@ -61,10 +61,20 @@ pub mod nr;
 
 /// The title's upscaler is answered by DLSS where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `LARP_UPSCALER=off` leaves the title's own, unhooked.
+/// `LARP_UPSCALER=off` or `=0` leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
+    *ON.get_or_init(|| wanted_for(std::env::var("LARP_UPSCALER").ok().as_deref()))
+}
+
+/// [`wanted`] for the variable's value: every value but `off` or `0` — the
+/// settings' off by its text or its number (Legend d9259d4, larp #1656's
+/// ask: `LARP_UPSCALER=0` used to load and hook NGX anyway).
+fn wanted_for(value: Option<&str>) -> bool {
+    value.is_none_or(|v| {
+        let v = v.trim();
+        !(v.eq_ignore_ascii_case("off") || v == "0")
+    })
 }
 
 /// The upscalers: the title's own (TAA2) or DLSS.
@@ -800,6 +810,12 @@ fn preset_name(preset: u32) -> String {
     }
 }
 
+/// `LARP_DLSS_JITTER=negate`, trimmed and case-insensitive (Legend
+/// 7f1a213: whitespace or CRLF around the word used to disable it).
+fn parse_negate_jitter(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("negate"))
+}
+
 /// NGX searches the executable and the optional model directory. An
 /// already-loaded runtime can also come from the driver or an interposer.
 fn rr_runtime_present(model: Option<&str>) -> bool {
@@ -933,7 +949,7 @@ pub fn prepare() -> Result<String, String> {
         ));
     }
     let preset = preset();
-    let negate_jitter = std::env::var("LARP_DLSS_JITTER").as_deref() == Ok("negate");
+    let negate_jitter = parse_negate_jitter(std::env::var("LARP_DLSS_JITTER").ok().as_deref());
     let _ = NGX.set(Ngx {
         allocate,
         capability: get_capability,
@@ -2356,6 +2372,32 @@ mod tests {
         assert_eq!(parse_preset(Some("99")), Err("99"));
         assert_eq!(parse_preset(Some("-1")), Err("-1"));
         assert_eq!(parse_preset(Some("1.5")), Err("1.5"));
+    }
+
+    #[test]
+    fn the_upscaler_env_says_off_by_text_or_number() {
+        use super::wanted_for;
+        assert!(wanted_for(None));
+        assert!(wanted_for(Some("")));
+        assert!(wanted_for(Some("dlss")));
+        assert!(wanted_for(Some("1")));
+        assert!(!wanted_for(Some("off")));
+        assert!(!wanted_for(Some(" OFF ")));
+        assert!(!wanted_for(Some("Off")));
+        // `0` is the settings' off too (larp #1656, Legend d9259d4).
+        assert!(!wanted_for(Some("0")));
+        assert!(!wanted_for(Some(" 0 ")));
+    }
+
+    #[test]
+    fn the_negate_jitter_word_is_trimmed_and_case_insensitive() {
+        use super::parse_negate_jitter;
+        assert!(parse_negate_jitter(Some("negate")));
+        assert!(parse_negate_jitter(Some(" negate\r\n")));
+        assert!(parse_negate_jitter(Some("NEGATE")));
+        assert!(!parse_negate_jitter(None));
+        assert!(!parse_negate_jitter(Some("")));
+        assert!(!parse_negate_jitter(Some("negated")));
     }
 
     #[test]
