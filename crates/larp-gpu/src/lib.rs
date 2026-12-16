@@ -145,7 +145,6 @@ mod stall;
 #[cfg(feature = "diagnostics")]
 pub use stall::ticks;
 /// How long the title has drawn its world continuously (vodka #1287).
-pub use draw::world_drawn_for;
 mod frametimes;
 mod hitch;
 pub mod sysreport;
