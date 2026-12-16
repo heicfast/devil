@@ -79,3 +79,19 @@
 - CI：74b2370 的 Windows 构建验证中（此前 a097a30 红于 rain.rs 的 cfg(test)，已修）
 - #3641 三个崩溃签名已诊断（记录簿第三节）；下一步 = FG present 链的驱动内读保留页 + 冷缓存标题代码读，候选缓解已列
 - 磁盘注意：windows-gnu debug/incremental 会涨满根分区（已清一次 3.7G）
+
+
+## 七、CI 修复链（会话最末，勿重做）
+
+- `74b2370` — rain.rs 的 query_mapped_region 被并行通道误留在 #[cfg(test)] 后（release 构建红）
+- `b4ea280` — draw.rs 的 world_drawn_for/elapsed 唯一 release 调用方被编译掉（dead_code 红）；cfg_attr allow(dead_code) in release
+- `1bb3c0b` — 记录簿 docs 提交
+- 最后状态：b4ea280 已推送，CI 验证中（连续三个并行通道遗留红已逐一修复；若 b4ea280 仍红，按 red 日志法拉取，方法已验证多次）
+
+## 八、下一会话最优先队列
+
+1. **CI 取 b4ea280 裁决**（若红：拉 run logs，`grep -rhE "error|FAILED" ...`，五次修复经验都在本簿）
+2. **Legend G07/G09/G10**（大 shader-replace 树，各 600-2600 行）— harvest/legend @ 35699f9 / 2188da1 / 1d9684a
+3. **#3641 修复实施**（诊断已完成：FG present 链驱动内读保留页 ×2 + 冷缓存标题代码读 ×1）
+4. **#3639**（ExecuteIndirect 0x887A0006）与 **#3623**（未构建 BVH 被访问）— RT-on 高价值
+5. vodka PR 3640/3635/3633/3624 移植（分诊见第四节）
