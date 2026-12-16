@@ -851,3 +851,46 @@ fork's own upstream — same lineage). Absorption wave landed on main as
   mechanism stays, explicit-only), the Linux launcher, the Perf Alerts
   advisor overlay, and everything else listed in CHANGELOG 0.7.6's
   "Not carried" section.
+
+## Session 24 (2026-12-17, DLSS-fidelity + crash/stability lane)
+
+Upstream merges (vodka → this fork, GPL-3.0-or-later, same lineage;
+all kept/dropped decisions in docs/UPSTREAM_SESSION_2026-12-17B.md):
+- #3533 (head 50bb446) XMemVirtualAlloc own-memory give-back — whole,
+  adapted into our reworked XMemVirtualAlloc tail (pre-`at` return).
+- #3402 (head 4e7c026, switchboy's #1428 re-host) frame_batch_take SEH
+  guard — whole module verbatim; the enable call lives outside our
+  LARP_PARACHUTE_GUARD env gate (self-gated by hash + bytes).
+- #3575 (head 1a6256e) MEMORY_SOURCE refcount — test-only: our guard
+  was already byte-identical to the PR head (verified); test pins it.
+- #3593 (head 666e17c) move_data rollback — whole; clippy -D bar
+  adaptations (usize cast, &mut [u8], _new) documented in the commit.
+- #3569 (head af8ec34, refs #3566) NR VRAM retry — whole, on our
+  cardmem::fresh_figures() admission path (the #3464 graft).
+
+Cross-project re-implementations (fixafail/Legend, GPL-3.0-or-later,
+same lineage; per the lmb #9 directive, picked from
+upstream-work/LEGEND_DLSS_REPORT.md's borrow list):
+- 3e8ae91/4f66450 (exposure policy) — the lane's 156149b stands; this
+  lane's unique deltas: strict feature key, first-dispatch reset
+  (evaluate_with_history last==0 arm + the history test's first-row
+  correction), exposure_policy_and_feature_key test.
+- cc1a33f (jitter floor) — dropped at rebase: the lane's 9f34653 is
+  semantically identical (ceil 8·ratio² .max(16), same test values).
+- cc1a33f + 823a7ad (preset Auto(0) + validated parse) — whole, with
+  the launcher choice relabelled to 'Auto (NVIDIA default)'.
+- 7f1a213 / d9259d4 / cc1a33f (jitter trim, LARP_UPSCALER=0, unified
+  project id) — whole trio with the two new tests.
+- cc1a33f (two-phase NGX teardown) — re-implemented onto our structures:
+  Shutdown1 optional export, OwnedCommonInfo (no Box::leak), EvalGuard
+  in the RR/SR list holds, LIVE_FEATURES weak registry, Feature::
+  release_locked idempotent, host::wait_graphics_idle_for_shutdown,
+  lib shutdown_nvidia, lifecycle end() call. The FG-drain half is not
+  needed: our FG is Streamline-transport with its own two-phase
+  slShutdown (c6d66b1).
+
+Race reconciliation: sessions 22/J/23's 44-commit wave rebased twice
+(1bb3c0b → 4499b76); duplicates deleted with marker verification
+(their SHAs stand: 156149b, 9f34653, the G03/G05/G06 set), unique
+deltas preserved; the full workspace win-target --tests + launcher tsc
+green before each push.
