@@ -702,6 +702,20 @@ fn mip_version(handle: u64) -> &'static AtomicU64 {
     &MIP_VERSIONS[handle as usize % MIP_VERSIONS.len()]
 }
 
+/// An unmade view may become available without moving a staged slot.
+/// Retry placeholders without invalidating unrelated buffer or texture
+/// views. (vodka 3f1f5ef0's counter, ported with the B3 StagedMemo that
+/// reads it.)
+static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn published() -> u64 {
+    PUBLISHED.load(Acquire)
+}
+
+pub(crate) fn note_published() {
+    PUBLISHED.fetch_add(1, Release);
+}
+
 /// After a registry transaction, once per distinct changed handle. Publish
 /// all stamps first, then take each index once, never nested. A making
 /// either sees the exchange, fails its stamp check under the index lock,
@@ -734,6 +748,7 @@ pub(crate) fn mips_changed(handles: &[u64]) {
         count_n(N::LookedPlaced, looked);
         count_n(N::Searched, searched);
     }
+    note_published();
 }
 
 fn clear_answer(entry: Option<&Entry>, generation: u32) {
