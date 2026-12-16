@@ -2421,7 +2421,7 @@ extern "system" fn instance_added(instance: usize) -> usize {
 /// it for: the title doesn't compare the list with its capacity, and one entry too many
 /// overwrites the list's end (`larp_game::hooks::InstanceList`). Only with
 /// `LARP_INSTANCE_LIST_GUARD=1`. Call before the title runs.
-pub fn instance_list(blake3_hex: &str, base: usize) {
+pub fn instance_list(blake3_hex: &str, base: usize, size_of_image: usize) {
     if !std::env::var_os("LARP_INSTANCE_LIST_GUARD").is_some_and(|v| v == "1") {
         return;
     }
@@ -2429,6 +2429,14 @@ pub fn instance_list(blake3_hex: &str, base: usize) {
         tracing::warn!("hook: none for this build (instance list guard)");
         return;
     };
+    // Vodka #2700's image bound: the list's end must be inside the image
+    // this build's table was made for, or the table's RVA is wrong for it.
+    if l.end_at.checked_add(size_of::<usize>()).is_none_or(|past| past > size_of_image) {
+        tracing::warn!(
+            "hook: instance list guard not placed: the list's end is outside the image (table mismatch)"
+        );
+        return;
+    }
     INSTANCE_END_AT.store(base + l.end_at, Ordering::Relaxed);
     INSTANCE_LAST.store(base + l.end_at - INSTANCES_SPARE * larp_game::hooks::INSTANCE_ENTRY, Ordering::Relaxed);
     let f = &l.add;

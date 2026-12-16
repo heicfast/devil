@@ -67,6 +67,7 @@ pub(crate) struct HostPolicy {
     // Queried only for the native Blackwell shadow workaround.
     pub driver_version: Option<u64>,
     pub shadow_od: bool,
+    pub journal_startup_psos: bool,
     pub static_sampler_order_nvidia: bool,
     pub adaptive_driver_cache: bool,
     pub probe_large_heap: bool,
@@ -103,6 +104,9 @@ impl HostPolicy {
             family,
             driver_version,
             shadow_od: affected_shadow_driver(driver_version),
+            // Vodka's startup-PSO crash journal targets an AMD-under-Wine
+            // driver-compiler crash class; this fork's hosts keep it off.
+            journal_startup_psos: false,
             static_sampler_order_nvidia: native_nvidia,
             adaptive_driver_cache: native_nvidia,
             // vkd3d can accept a larger heap even though replacement shaders
@@ -145,6 +149,7 @@ impl HostPolicy {
     fn log(&self) {
         let quirks = [
             (self.shadow_od, "shadow-od"),
+            (self.journal_startup_psos, "journal-startup-psos"),
             (self.static_sampler_order_nvidia, "sampler-order"),
             (self.adaptive_driver_cache, "adaptive-cache"),
             (!self.probe_large_heap, "portable-heap"),

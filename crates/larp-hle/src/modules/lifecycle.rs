@@ -326,6 +326,8 @@ fn end() {
     // alternative is the title dying mid-evaluate, which the driver can
     // take as device removal (Legend cc1a33f).
     larp_gpu::shutdown_nvidia();
+    larp_gpu::dlss::nr::clean_exit(0);
+    larp_core::logging::shutdown();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

@@ -2428,6 +2428,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn instance_list_requires_the_complete_retail_hash() {
+        let hash = retail().blake3;
+        let list = hooks(hash).unwrap().instance_list.unwrap();
+        assert!(hooks(&hash[..63]).is_none());
+        assert!(hooks(&format!("{hash}0")).is_none());
+        assert!(hooks(&format!("0{}", &hash[1..])).is_none());
+        assert_eq!(list.add.rva, 0x25E_6310);
+        assert_eq!(list.add.entry, [0x56, 0x57, 0x53, 0xB8, 32, 0, 0, 0]);
+        assert!(list.add.rip_relative.is_empty());
+        assert_eq!(list.end_at - list.first, 47_500 * 32);
+    }
+
+    #[test]
     fn weather_hook_table_is_consistent() {
         let w = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
             .and_then(|h| h.weather)

@@ -382,17 +382,6 @@ enum Route {
 /// working-scale `auto` ([`crate::dlss::nr::auto_scale`]).
 static COMPAT_ROUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(super) fn compat_route() -> bool {
-    COMPAT_ROUTE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The route memo's test hook: the discovery that sets it needs a live
-/// host, which unit tests do not have.
-#[cfg(test)]
-pub(super) fn set_compat_route_for_test(compat: bool) {
-    COMPAT_ROUTE.store(compat, std::sync::atomic::Ordering::Relaxed);
-}
-
 fn select(
     card: Card,
     signed: bool,
@@ -471,7 +460,41 @@ impl Drop for Parameters {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct Evidence {
+    model: String,
+    card: Card,
+    driver: Option<u32>,
+    route: Route,
+}
+
+impl Evidence {
+    pub(super) fn describe(&self) -> String {
+        format!(
+            "model={:?} card={:?} driver={:?} route={:?}",
+            self.model, self.card, self.driver, self.route
+        )
+    }
+
+    pub(super) fn blocked(&self) -> bool {
+        self.conflict(
+            super::DIRECT_LEGACY.load(std::sync::atomic::Ordering::Relaxed),
+            crate::streamline::mfg_unlocker_resident(),
+            || dlss_fg(crate::dlssfg::dlss_wanted(), crate::dlssfg::running()),
+        )
+    }
+
+    fn conflict(&self, allow: bool, resident: bool, fg: impl FnOnce() -> bool) -> bool {
+        self.card == Card::Legacy && self.route == Route::OpenNrDirect && !allow && resident && fg()
+    }
+}
+
+fn dlss_fg(wanted: bool, running: Option<crate::dlssfg::Generator>) -> bool {
+    wanted || matches!(running, Some(crate::dlssfg::Generator::Dlss))
+}
+
 struct Selection {
+    evidence: Evidence,
     _signed: Vec<LocalCopy>,
     compat: Option<Compatibility>,
     ngx: &'static Ngx,
@@ -514,12 +537,11 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
     let desc = host
         .nr_adapter()
         .ok_or("Cannot identify the selected GPU")?;
-    let card = card(
-        Vendor::from(desc.VendorId),
-        crate::host::on_wine(),
-        &String::from_utf16_lossy(&desc.Description),
-    )
-    .ok_or("Requires an eligible NVIDIA RTX GPU on native Windows")?;
+    let model = String::from_utf16_lossy(&desc.Description)
+        .trim_end_matches('\0')
+        .to_owned();
+    let card = card(Vendor::from(desc.VendorId), crate::host::on_wine(), &model)
+        .ok_or("Requires an eligible NVIDIA RTX GPU on native Windows")?;
     let ngx = crate::dlss::ngx().ok_or(NO_NGX)?;
     let exe = std::env::current_exe().map_err(|_| "Cannot locate the program folder")?;
     let program = exe.parent().ok_or("Cannot locate the program folder")?;
@@ -544,6 +566,12 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
     tracing::info!(?route, ?driver, "DLSS neural rendering: selected runtime");
     COMPAT_ROUTE.store(matches!(route, Route::OpenNrDirect), std::sync::atomic::Ordering::Relaxed);
     Ok(Selection {
+        evidence: Evidence {
+            model,
+            card,
+            driver,
+            route,
+        },
         _signed: copies,
         compat,
         ngx,
@@ -560,8 +588,8 @@ fn selection(host: &Host) -> Result<&'static Selection, &'static str> {
         .map_err(|e| *e)
 }
 
-pub(super) fn check(host: &Host) -> Result<(), &'static str> {
-    selection(host).map(|_| ())
+pub(super) fn check(host: &Host) -> Result<&'static Evidence, &'static str> {
+    selection(host).map(|s| &s.evidence)
 }
 
 pub(super) struct Calls {
@@ -587,18 +615,22 @@ impl<Owner> Backend<Owner> {
 }
 
 impl Backend {
-    pub(super) fn open(host: &Host) -> Result<Self, String> {
+    // A change of FG while arming the marker is a reversible pause.
+    pub(super) fn open(host: &Host) -> Result<Option<Self>, String> {
         let selection = selection(host)?;
         let ngx = selection.ngx;
         match &selection.compat {
-            None => Ok(Self::SignedNgx(Calls {
+            None => Ok(Some(Self::SignedNgx(Calls {
                 create: ngx.create,
                 evaluate: ngx.evaluate,
                 release: ngx.release,
-            })),
+            }))),
             Some(compat) => {
+                if selection.evidence.blocked() {
+                    return Ok(None);
+                }
                 let (calls, session) = direct::Session::open(compat, &host.device, ngx)?;
-                Ok(Self::OpenNrDirect(calls, session))
+                Ok(Some(Self::OpenNrDirect(calls, session)))
             }
         }
     }

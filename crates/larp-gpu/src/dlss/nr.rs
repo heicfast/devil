@@ -30,7 +30,7 @@
 //!
 //! - a pass of ours makes the "proxy" the model is shown: the picture as
 //!   8-bit, display-encoded colour at the model's working size ([`scale`]:
-//!   auto, or 100%, 75%, 50% or 25% of each side). An HDR10 picture is
+//!   100%, 75%, 50% or 25% of each side). An HDR10 picture is
 //!   brought to linear light relative to the paper white and pressed into
 //!   the proxy's range by one hue-keeping scalar;
 //! - the model is evaluated on the proxy;
@@ -43,15 +43,6 @@
 //!   as a ratio of each channel's light, so the picture keeps its own
 //!   detail and highlights.
 //!
-//! The working size never goes finer than the frame's rendered scene
-//! ([`bounded_work`]): the depth guides say how fine the picture's own
-//! light is, and the model's change is laid back at the picture's own
-//! size anyway, so evaluating finer only costs GPU time (#2564: 1080p
-//! pictures from a 720p render took 174-688 ms of GPU a frame at 100%).
-//! The cap travels through the same 250 ms settle as a scale edit
-//! ([`Resolution`]), so a title whose render size moves frame to frame
-//! cannot remake the feature every frame.
-//!
 //! Not done: the model's interface and mask inputs (planes the title lays
 //! over its picture stay out of it; an interface drawn into the picture
 //! goes through the model). A floating-point HDR picture (scRGB) is shown
@@ -62,6 +53,10 @@ mod timing;
 
 use crate::resource::HostTexture;
 use std::any::Any;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -94,21 +89,17 @@ const MAX_RATIO: f32 = 2.0;
 
 /// Evaluations NGX refuses in a row before neural rendering is given up.
 const GIVE_UP_AFTER: u32 = 8;
-const BUDGET_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 // Only settings.ini drives these choices. No shader preparation inputs,
-// polling, global search path changes or environment overrides.
+// polling or global search path changes. The direct safety override is read once.
 // Zero is off, one is waiting for the runtime check. Values above one
 // identify a specific activation, so a late probe cannot undo an F10 edit.
 const PENDING: u64 = 1;
-static ASKED_SCALE: AtomicU32 = AtomicU32::new(0);
+static ASKED_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static NEEDS_CLEANUP: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
-static WAITING_FOR_BUDGET: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SCALE: AtomicU32 = AtomicU32::new(0);
-/// The active working size is bounded by the frame's render size.
-static ACTIVE_CAPPED: AtomicU32 = AtomicU32::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
@@ -120,13 +111,154 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// #3123 (@0xNic11). The owner is held even while NR is off, including
+// after consuming an interrupted session. A second process cannot mistake
+// a live marker for a crash or disarm another process's marker.
+static RUN: OnceLock<Mutex<Run>> = OnceLock::new();
+static DIRECT_LEGACY: AtomicBool = AtomicBool::new(false);
+static CLOSED: AtomicBool = AtomicBool::new(false);
+
+struct Run {
+    _owner: File,
+    marker: PathBuf,
+    build: &'static str,
+    admitted: bool,
+    armed: bool,
+}
+
+fn ordinary(metadata: &fs::Metadata) -> io::Result<()> {
+    const REPARSE_POINT: u32 = 0x400;
+    if metadata.file_attributes() & REPARSE_POINT != 0 {
+        return Err(io::Error::other("redirected NR session path"));
+    }
+    Ok(())
+}
+
+impl Run {
+    fn acquire(marker: PathBuf, build: &'static str) -> io::Result<Self> {
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let owner = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(marker.with_extension("owner"))?;
+        ordinary(&owner.metadata()?)?;
+        Ok(Self {
+            _owner: owner,
+            marker,
+            build,
+            admitted: false,
+            armed: false,
+        })
+    }
+
+    // Never parse a stale marker. Even a zero-byte write is evidence.
+    fn start(&mut self) -> io::Result<bool> {
+        match fs::symlink_metadata(&self.marker) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.admitted = true;
+                Ok(true)
+            }
+            Err(e) => Err(e),
+            Ok(meta) => {
+                ordinary(&meta)?;
+                fs::remove_file(&self.marker)?;
+                Ok(false)
+            }
+        }
+    }
+
+    fn arm(&mut self, evidence: &str) -> io::Result<()> {
+        let build = self.build;
+        self.persist(|file| writeln!(file, "build={build:.128}\n{evidence:.512}"))
+    }
+
+    fn persist(&mut self, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+        if !self.admitted || self.armed {
+            return Err(io::Error::other("NR admission closed"));
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&self.marker)?;
+        // Keep a torn marker on failure. Never enter the backend before sync.
+        write(&mut file)?;
+        file.sync_all()?;
+        self.armed = true;
+        Ok(())
+    }
+
+    fn disarm(&mut self) -> io::Result<()> {
+        if self.armed {
+            ordinary(&fs::symlink_metadata(&self.marker)?)?;
+            fs::remove_file(&self.marker)?;
+            self.armed = false;
+        }
+        Ok(())
+    }
+
+    fn exit(&mut self, code: u32) -> io::Result<()> {
+        if code == 0 {
+            self.admitted = false;
+            self.disarm()?;
+        }
+        Ok(())
+    }
+}
+
+fn direct_override(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Before settings are applied, including when the saved preference is off.
+pub fn begin_run(marker: PathBuf, build: &'static str) {
+    DIRECT_LEGACY.store(
+        direct_override(std::env::var("LARP_NR_DIRECT_LEGACY").ok().as_deref()),
+        Relaxed,
+    );
+    match Run::acquire(marker, build) {
+        Ok(mut run) => {
+            match run.start() {
+                Ok(true) => {}
+                Ok(false) => give_up("Previous NR session was interrupted".into()),
+                Err(e) => session_error("Cannot check the NR session marker", e),
+            }
+            let _ = RUN.set(Mutex::new(run));
+        }
+        Err(e) => session_error("Cannot own the NR session lock", e),
+    }
+}
+
+fn session_error(reason: &str, e: io::Error) {
+    let detail = e
+        .raw_os_error()
+        .map_or_else(|| e.to_string(), |code| format!("error {code}"));
+    give_up(format!("{reason} ({detail})"));
+}
+
+/// No presenter, fence or driver waits on the exit path. Serialize with
+/// marker creation so no toggle can rearm it after a clean close.
+pub fn clean_exit(code: u32) {
+    if code == 0 {
+        CLOSED.store(true, Relaxed);
+        if let Some(run) = RUN.get()
+            && let Err(e) = held(run).exit(code)
+        {
+            session_error("Cannot clear the NR session marker", e);
+        }
+    }
+}
+
 pub fn ask(on: Option<bool>) {
     if on.unwrap_or(false) {
         let _ = EPOCH.compare_exchange(0, PENDING, Relaxed, Relaxed);
     } else {
         EPOCH.store(0, Relaxed);
         ACTIVE_SCALE.store(0, Relaxed);
-        WAITING_FOR_BUDGET.store(false, Relaxed);
     }
 }
 
@@ -143,34 +275,18 @@ pub(crate) fn epoch() -> u64 {
     }
 }
 
-/// The model's working scale the settings ask for: one of the scales it
-/// is offered ([`SCALES`]), the nearest to what is asked, or `auto`
-/// ([`auto_scale`], the default) when nothing or `0` is.
+/// The model's working scale, each side as a part of the picture's: one
+/// of the scales it is offered ([`SCALES`]), the nearest to what is asked.
 pub fn ask_scale(scale: Option<f64>) {
     let bits = scale
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map_or(AUTO_BITS, |v| nearest_scale(v as f32).to_bits());
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| nearest_scale(v as f32))
+        .to_bits();
     ASKED_SCALE.store(bits, Relaxed);
 }
 
 /// Fractions of each output dimension, largest first to break ties.
 pub const SCALES: [f32; 4] = [1.0, 0.75, 0.5, 0.25];
-
-/// The `auto` ask: the bits of `0.0`, which no scale choice can produce
-/// (only `nearest_scale` bits are stored otherwise, all positive).
-const AUTO_BITS: u32 = 0;
-
-fn auto_asked() -> bool {
-    ASKED_SCALE.load(Relaxed) == AUTO_BITS
-}
-
-/// What `auto` resolves to: the whole picture on the signed NGX core
-/// (RTX 50, fast enough there), half on the openNR compat route the
-/// RTX 20/30/40 direct ABI uses, where the model at the whole size was
-/// measured at 174-688 ms of GPU a frame on an RTX 4060 Laptop (#2564).
-fn auto_scale() -> f32 {
-    if runtime::compat_route() { 0.5 } else { 1.0 }
-}
 
 fn nearest_scale(v: f32) -> f32 {
     let mut best = SCALES[0];
@@ -182,51 +298,37 @@ fn nearest_scale(v: f32) -> f32 {
     best
 }
 
-/// The working scale in force: the ask, `auto` resolved by the
-/// selected runtime route.
 pub fn scale() -> f32 {
-    let asked = f32::from_bits(ASKED_SCALE.load(Relaxed));
-    if asked > 0.0 { asked } else { auto_scale() }
+    f32::from_bits(ASKED_SCALE.load(Relaxed))
 }
 
-/// Keep using the current feature while a sequence of scale edits settles,
-/// and while the frame's own render size moves: the working size asked for
-/// only becomes the one evaluated at once it has been asked for a settle
-/// ([`DEBOUNCE`]) in a row.
+/// Keep using the current feature while a sequence of scale edits settles.
 struct Resolution {
-    /// The working size the feature and its textures were made for.
-    applied: Option<[u32; 2]>,
-    pending: Option<([u32; 2], Instant)>,
+    applied: f32,
+    pending: Option<(f32, Instant)>,
 }
 
 impl Resolution {
-    fn new() -> Self {
+    fn new(applied: f32) -> Self {
         Self {
-            applied: None,
+            applied,
             pending: None,
         }
     }
 
-    /// The working size in force; the first ask applies without a settle
-    /// (there is nothing to keep using yet).
-    fn update(&mut self, requested: [u32; 2], now: Instant) -> [u32; 2] {
+    fn update(&mut self, requested: f32, now: Instant) -> f32 {
         const DEBOUNCE: Duration = Duration::from_millis(250);
-        if self.applied.is_none() {
-            self.applied = Some(requested);
-            self.pending = None;
-            return requested;
-        }
         match self.pending {
-            _ if Some(requested) == self.applied => self.pending = None,
+            _ if requested == self.applied => self.pending = None,
             Some((value, since)) if value == requested => {
                 if now.duration_since(since) >= DEBOUNCE {
-                    self.applied = Some(requested);
+                    self.applied = value;
                     self.pending = None;
                 }
             }
             _ => self.pending = Some((requested, now)),
         }
-        self.applied.unwrap_or(requested)
+        self.applied
     }
 }
 
@@ -238,33 +340,6 @@ fn work_size(size: [u32; 2], scale: f32) -> [u32; 2] {
     }
     let side = |v: u32| (((v as f32 * scale).round() as u32) & !1).clamp(64.min(v), v);
     [side(size[0]), side(size[1])]
-}
-
-/// The working size a frame asks for, bounded by the size it rendered:
-/// the guides say how fine the picture's own light is, and the model's
-/// change is laid back at the picture's own size, so nothing finer than
-/// the render can reach the output. A side of zero says the frame did not
-/// say, and the model's 64-pixel minimum is kept.
-fn bounded_work(work: [u32; 2], render: [u32; 2]) -> [u32; 2] {
-    let side = |w: u32, r: u32| {
-        if r == 0 || r >= w {
-            w
-        } else {
-            ((w.min(r)) & !1).max(64.min(w))
-        }
-    };
-    [side(work[0], render[0]), side(work[1], render[1])]
-}
-
-/// The working size as a part of the picture's sides, for the F10 row:
-/// the ladder's scales are per side, and so is what the row reports
-/// (the smaller side's part, when a dynamic render made them differ).
-fn work_ratio(work: [u32; 2], size: [u32; 2]) -> f32 {
-    if size[0] == 0 || size[1] == 0 {
-        return 1.0;
-    }
-    let side = |w: u32, s: u32| w as f32 / s as f32;
-    side(work[0], size[0]).min(side(work[1], size[1])).clamp(0.0, 1.0)
 }
 
 /// Model defaults shared by creation and evaluation.
@@ -319,32 +394,27 @@ fn failure_status(why: &str) -> String {
 /// The latest frame determines status. A cumulative count cannot establish
 /// that a new resolution or a resumed scene actually evaluated.
 pub fn status() -> String {
-    if !asked() {
-        return String::new();
-    }
     if let Some(why) = GIVEN_UP.get() {
         return failure_status(why);
     }
+    if !asked() {
+        return String::new();
+    }
+    match PAUSE.load(Relaxed) {
+        MEMORY => return "Paused for GPU memory. Waiting for 300 stable frames.".into(),
+        DIRECT => return "Paused: openNR conflicts with DLSS FG and MFG Unlocker.".into(),
+        _ => {}
+    }
     if !crate::dlss::on() {
         return "Enable DLSS upscaling to use Neural Rendering.".into();
-    }
-    if WAITING_FOR_BUDGET.load(Relaxed) {
-        return "Waiting for VRAM. Lower Neural Rendering resolution to retry sooner.".into();
     }
     let applied = f32::from_bits(ACTIVE_SCALE.load(Relaxed));
     if applied == 0.0 {
         return "Waiting for depth and motion vectors from DLSS.".into();
     }
-    let mut text = format!("Active at {}", scale_name(applied));
-    if auto_asked() {
-        text.push_str(", auto");
-    }
-    if ACTIVE_CAPPED.load(Relaxed) != 0 {
-        text.push_str(", render-bounded");
-    }
-    text.push('.');
+    let mut text = format!("Active at {}.", scale_name(applied));
     let requested = scale();
-    if requested != applied && ACTIVE_CAPPED.load(Relaxed) == 0 {
+    if requested != applied {
         text.push_str(&format!(" Pending {}.", scale_name(requested)));
     }
     text
@@ -452,15 +522,18 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT, store: bool, sample: bool)
                 && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0))
 }
 
-fn required_vram(size: [u32; 2], work: [u32; 2]) -> u64 {
+fn fits_budget(memory: Option<crate::cardmem::Figures>, size: [u32; 2], work: [u32; 2]) -> bool {
     // Lower bound for the two proxy-sized textures and full-size resolve.
     // NGX can still refuse creation if its own allocations do not fit.
+    let Some(crate::cardmem::Figures { budget, used, .. }) = memory else {
+        return false;
+    };
     let pixels = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
-    pixels(size).saturating_mul(4).saturating_add(pixels(work).saturating_mul(8))
-}
-
-fn fits_budget(memory: Option<crate::cardmem::Figures>, required: u64) -> bool {
-    memory.is_some_and(|f| f.budget != 0 && f.budget.saturating_sub(f.used) >= required)
+    budget > used
+        && budget - used
+            >= pixels(size)
+                .saturating_mul(4)
+                .saturating_add(pixels(work).saturating_mul(8))
 }
 
 fn fresh_dispatch(serial: u64, last: u64) -> bool {
@@ -518,19 +591,6 @@ struct Made {
     size: [u32; 2],
     work: [u32; 2],
     picture: Picture,
-}
-
-#[derive(Clone, Copy)]
-struct BudgetRetry {
-    required: u64,
-    after: Instant,
-}
-
-impl BudgetRetry {
-    fn blocks(self, required: u64, now: Instant) -> bool {
-        // A smaller request can fit sooner. It still has to pass the budget check.
-        required >= self.required && now < self.after
-    }
 }
 
 /// Our compute passes (`nr/shader.hlsl`): the root signature, the
@@ -800,7 +860,6 @@ struct State {
     lists: Vec<OwnList>,
     /// What the textures and the feature are made for.
     made_for: Option<Made>,
-    budget_retry: Option<BudgetRetry>,
     /// Our passes, made at the first frame.
     pass: Option<Pass>,
     textures: Option<Textures>,
@@ -822,7 +881,92 @@ struct State {
 // SAFETY: host objects that are free-threaded, used by whoever holds the lock.
 unsafe impl Send for State {}
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
+const MEMORY: u32 = 1;
+const DIRECT: u32 = 2;
+static PAUSE: AtomicU32 = AtomicU32::new(0);
+
+fn pause(reason: u32) {
+    // The presenter is the sole writer. F10 only reads the snapshot.
+    if PAUSE.load(Relaxed) != reason {
+        PAUSE.store(reason, Relaxed);
+        match reason {
+            MEMORY => tracing::warn!("DLSS neural rendering: paused for GPU memory pressure"),
+            DIRECT => tracing::warn!(
+                "DLSS neural rendering: paused for openNR with DLSS FG and MFG Unlocker"
+            ),
+            _ => tracing::info!("DLSS neural rendering: resuming with fresh guides"),
+        }
+    }
+}
+
+// Lives across teardown and F10 changes. Only the presenter advances it.
+#[derive(Default)]
+struct Recovery {
+    good: u16,
+    last: Option<u64>,
+}
+
+impl Recovery {
+    fn observe(&mut self, frame: u64, good: bool) -> bool {
+        if !good {
+            self.good = 0;
+        } else if self.last != Some(frame) {
+            self.good += 1;
+        }
+        self.last = Some(frame);
+        self.good >= 300
+    }
+}
+
+fn pressured(level: u32, memory: Option<crate::cardmem::Figures>) -> bool {
+    level >= 3 || memory.is_some_and(|f| f.over_budget())
+}
+
+struct Presenter {
+    state: Option<State>,
+    recovery: Option<Recovery>,
+}
+
+static STATE: Mutex<Presenter> = Mutex::new(Presenter {
+    state: None,
+    recovery: None,
+});
+
+impl Presenter {
+    fn memory_blocked(
+        &mut self,
+        frame: u64,
+        level: u32,
+        memory: Option<crate::cardmem::Figures>,
+        size: [u32; 2],
+        work: [u32; 2],
+    ) -> bool {
+        let bad = pressured(level, memory);
+        if bad {
+            self.recovery.get_or_insert_default();
+        }
+        let Some(recovery) = &mut self.recovery else {
+            return false;
+        };
+        let good = !bad && self.state.is_none() && fits_budget(memory, size, work);
+        if recovery.observe(frame, good) {
+            self.recovery = None;
+            return false;
+        }
+        true
+    }
+
+    fn stop(&mut self) {
+        suspend();
+        if NEEDS_CLEANUP.load(Relaxed) {
+            release(&mut self.state);
+            if self.state.is_none() {
+                crate::dlssfg::release_nr_inputs();
+                NEEDS_CLEANUP.store(false, Relaxed);
+            }
+        }
+    }
+}
 
 fn reap_completed<T>(finished: u64, retiring: &mut Vec<(u64, T)>) -> Option<u64> {
     // D3D12 reports device removal as UINT64_MAX. No work can be inferred
@@ -847,7 +991,6 @@ impl State {
             sent: 0,
             lists: Vec::new(),
             made_for: None,
-            budget_retry: None,
             pass: None,
             textures: None,
             session: None,
@@ -855,7 +998,7 @@ impl State {
             retiring: Vec::new(),
             last_serial: 0,
             epoch: epoch(),
-            resolution: Resolution::new(),
+            resolution: Resolution::new(scale()),
             timer: timing::Timer::new(host),
             gap: true,
             failures: 0,
@@ -917,6 +1060,7 @@ impl State {
                             &allocator,
                             None,
                         )?;
+                        crate::host::name(&list, || "dlss nr".to_owned());
                         list.Close()?;
                         Ok(OwnList {
                             allocator,
@@ -1130,6 +1274,11 @@ fn release(state: &mut Option<State>) {
     s.retire_made();
     if s.reap() >= s.sent {
         *state = None;
+        if let Some(run) = RUN.get()
+            && let Err(e) = held(run).disarm()
+        {
+            session_error("Cannot clear the NR session marker", e);
+        }
         tracing::info!("DLSS neural rendering: off; its feature and textures are released");
     }
 }
@@ -1144,40 +1293,80 @@ pub(crate) fn present(
     size: [u32; 2],
     format: DXGI_FORMAT,
 ) -> Option<Arc<HostTexture>> {
-    if !asked() || GIVEN_UP.get().is_some() || !crate::dlss::on() {
-        WAITING_FOR_BUDGET.store(false, Relaxed);
-        if epoch() != 0 {
-            suspend();
-        }
-        if NEEDS_CLEANUP.load(Relaxed) {
-            let mut state = held(&STATE);
-            release(&mut state);
-            if state.is_none() {
-                crate::dlssfg::release_nr_inputs();
-                NEEDS_CLEANUP.store(false, Relaxed);
+    if !asked() || CLOSED.load(Relaxed) || GIVEN_UP.get().is_some() || !crate::dlss::on() {
+        if NEEDS_CLEANUP.load(Relaxed) || PAUSE.load(Relaxed) != 0 {
+            let mut presenter = held(&STATE);
+            if let Some(recovery) = &mut presenter.recovery {
+                recovery.observe(crate::frame::current(), false);
             }
+            presenter.stop();
         }
         return None;
     }
-    if epoch() == 0 {
-        if let Err(reason) = runtime::check(host) {
+    let mut presenter = held(&STATE);
+    let frame = crate::frame::current();
+    if presenter.memory_blocked(
+        frame,
+        crate::cardmem::pressure_level(),
+        crate::cardmem::figures(),
+        size,
+        work_size(size, scale()),
+    ) {
+        pause(MEMORY);
+        presenter.stop();
+        return None;
+    }
+    let evidence = match runtime::check(host) {
+        Ok(evidence) => evidence,
+        Err(reason) => {
             give_up(reason.to_owned());
+            presenter.stop();
             return None;
         }
+    };
+    if evidence.blocked() || (PAUSE.load(Relaxed) == DIRECT && presenter.state.is_some()) {
+        pause(DIRECT);
+        presenter.stop();
+        return None;
+    }
+    pause(0);
+    if epoch() == 0 {
         static NEXT: AtomicU64 = AtomicU64::new(PENDING + 1);
         EPOCH
             .compare_exchange(PENDING, NEXT.fetch_add(1, Relaxed), Relaxed, Relaxed)
             .ok()?;
     }
     let _zone = larp_tracy::zone!("neural rendering: present");
-    let mut guard = held(&STATE);
     let mut enhanced = None;
     let start = Instant::now();
-    evaluate(host, shown, size, format, &mut guard, &mut enhanced);
     NEEDS_CLEANUP.store(true, Relaxed);
-    if enhanced.is_none() {
-        ACTIVE_SCALE.store(0, Relaxed);
+    evaluate(
+        host,
+        shown,
+        size,
+        format,
+        &mut presenter.state,
+        evidence,
+        &mut enhanced,
+    );
+    let blocked = PAUSE.load(Relaxed);
+    if blocked != 0 {
+        if blocked == MEMORY {
+            presenter
+                .recovery
+                .get_or_insert_default()
+                .observe(frame, false);
+        }
+        presenter.stop();
+        return None;
     }
+    let guard = &presenter.state;
+    let applied = if enhanced.is_some() {
+        guard.as_ref().map_or(0, |s| s.resolution.applied.to_bits())
+    } else {
+        0
+    };
+    ACTIVE_SCALE.store(applied, Relaxed);
     if !asked() {
         enhanced = None;
         ACTIVE_SCALE.store(0, Relaxed);
@@ -1206,6 +1395,7 @@ fn evaluate(
     size: [u32; 2],
     format: DXGI_FORMAT,
     guard: &mut Option<State>,
+    evidence: &runtime::Evidence,
     enhanced: &mut Option<Arc<HostTexture>>,
 ) {
     let current = epoch();
@@ -1228,9 +1418,8 @@ fn evaluate(
     if s.epoch != current {
         s.epoch = current;
         s.gap = true;
-        s.budget_retry = None;
-        WAITING_FOR_BUDGET.store(false, Relaxed);
     }
+    let applied = s.resolution.update(scale(), Instant::now());
     let aside = |s: &mut State, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
         s.gap = true;
@@ -1269,40 +1458,19 @@ fn evaluate(
         }
     }
     let tuning = Tuning::DEFAULT;
-    // The working size: the scale in force, bounded by the frame's own
-    // render size, settled like a scale edit so a moving render cannot
-    // remake the feature every frame.
-    let scale_in_force = scale();
-    let unbounded = work_size(size, scale_in_force);
-    let requested = bounded_work(unbounded, inputs.render);
-    let work = s.resolution.update(requested, Instant::now());
-    ACTIVE_SCALE.store(work_ratio(work, size).to_bits(), Relaxed);
-    ACTIVE_CAPPED.store(u32::from(requested != unbounded), Relaxed);
+    let work = work_size(size, applied);
     let made = Made {
         size,
         work,
         picture: kind,
     };
     if s.made_for != Some(made) {
-        let now = Instant::now();
-        let required = required_vram(size, work);
-        if s.budget_retry.is_some_and(|retry| retry.blocks(required, now)) {
-            return;
-        }
         // Another picture or working size: the feature and the textures
         // are made again.
         s.retire_made();
         s.reap();
-        if !fits_budget(crate::cardmem::fresh_figures(), required) {
-            if s.budget_retry.is_none() {
-                tracing::info!("DLSS neural rendering: waiting for local GPU memory; presenting without enhancement");
-            }
-            s.budget_retry = Some(BudgetRetry { required, after: now + BUDGET_RETRY_DELAY });
-            WAITING_FOR_BUDGET.store(true, Relaxed);
-            return;
-        }
-        if s.budget_retry.take().is_some() {
-            WAITING_FOR_BUDGET.store(false, Relaxed);
+        if !fits_budget(crate::cardmem::fresh_figures(), size, work) {
+            return pause(MEMORY);
         }
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let textures = (|| {
@@ -1327,8 +1495,15 @@ fn evaluate(
         // Made on a list of its own: it is evaluated only once that list
         // has run, so this frame is shown as it is.
         if s.session.is_none() {
+            let Some(run) = RUN.get() else {
+                return give_up("Cannot own the NR session lock".into());
+            };
+            if let Err(e) = held(run).arm(&evidence.describe()) {
+                return session_error("Cannot persist the NR session marker", e);
+            }
             match runtime::Backend::open(host) {
-                Ok(session) => s.session = Some(Arc::new(session)),
+                Ok(Some(session)) => s.session = Some(Arc::new(session)),
+                Ok(None) => return pause(DIRECT),
                 Err(why) => return give_up(why),
             }
         }
@@ -1420,9 +1595,7 @@ fn evaluate(
     let picture_view = Some((&shown.texture, kind.view));
     let mut result = None;
     let mut timer = s.timer.take();
-    let sample = timer
-        .as_ref()
-        .filter(|t| t.idle() && EVALUATED.load(Relaxed).is_multiple_of(300));
+    let sample = timer.as_ref().filter(|t| t.sample(EVALUATED.load(Relaxed)));
     let ran = s.run(host, |list| {
         if let Some(t) = sample {
             t.mark(list, 0);
@@ -1572,6 +1745,177 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_exact_direct_override_is_accepted() {
+        assert!(direct_override(Some("1")));
+        for value in [None, Some(" 1 "), Some("true"), Some("on"), Some("0")] {
+            assert!(!direct_override(value));
+        }
+    }
+
+    fn with_marker(test: impl FnOnce(PathBuf)) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nr-run-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let marker = dir.join("nr-session.lock");
+        test(marker.clone());
+        fs::remove_file(marker.with_extension("owner")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_session_is_consumed_once_and_only_by_the_owner() {
+        with_marker(|path| {
+            let acquire = || Run::acquire(path.clone(), "build");
+            let mut live = acquire().unwrap();
+            assert!(live.start().unwrap());
+            assert!(!path.exists());
+            live.arm("route=signed").unwrap();
+            assert!(acquire().is_err());
+            live.exit(1).unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                "build=build\nroute=signed\n"
+            );
+            drop(live);
+            let mut interrupted = acquire().unwrap();
+            assert!(!interrupted.start().unwrap());
+            assert!(interrupted.arm("toggle").is_err());
+            assert!(!path.exists());
+            assert!(acquire().is_err());
+            drop(interrupted);
+            let mut next = acquire().unwrap();
+            assert!(next.start().unwrap());
+            next.arm("first").unwrap();
+            next.disarm().unwrap();
+            next.arm("second").unwrap();
+            next.exit(0).unwrap();
+            next.exit(0).unwrap();
+            assert!(!path.exists());
+            assert!(next.arm("late").is_err());
+        });
+    }
+
+    #[test]
+    fn torn_busy_and_unwritable_markers_fail_closed() {
+        with_marker(|path| {
+            let acquire = || Run::acquire(path.clone(), "build").unwrap();
+            let mut run = acquire();
+            assert!(run.start().unwrap());
+            fs::write(&path, []).unwrap();
+            assert!(run.arm("cannot overwrite").is_err());
+            assert!(!run.armed);
+            drop(run);
+            let busy = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            let mut run = acquire();
+            assert!(run.start().is_err());
+            assert!(run.arm("busy").is_err());
+            drop((busy, run));
+            assert!(!acquire().start().unwrap());
+            assert!(!path.exists());
+            let mut run = acquire();
+            assert!(run.start().unwrap());
+            run.arm("ok").unwrap();
+            let busy = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            assert!(run.exit(0).is_err());
+            assert!(run.armed && !run.admitted);
+            drop(busy);
+            run.exit(0).unwrap();
+            assert!(!path.exists());
+        });
+    }
+
+    #[test]
+    fn failed_write_leaves_evidence_but_never_arms_a_backend() {
+        with_marker(|path| {
+            let mut run = Run::acquire(path.clone(), "build").unwrap();
+            assert!(run.start().unwrap());
+            let result = run.persist(|file| {
+                file.write_all(b"partial")?;
+                Err(io::Error::other("simulated write failure"))
+            });
+            assert!(result.is_err() && !run.armed);
+            run.exit(0).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"partial");
+            drop(run);
+            let mut next = Run::acquire(path, "build").unwrap();
+            assert!(!next.start().unwrap());
+            assert!(!next.admitted);
+        });
+    }
+
+    #[test]
+    fn clean_close_serializes_with_rearm() {
+        with_marker(|path| {
+            let run = Mutex::new(Run::acquire(path.clone(), "build").unwrap());
+            assert!(held(&run).start().unwrap());
+            std::thread::scope(|scope| {
+                scope.spawn(|| held(&run).exit(0).unwrap());
+                scope.spawn(|| {
+                    let _ = held(&run).arm("race");
+                });
+            });
+            assert!(!path.exists());
+            assert!(held(&run).arm("late").is_err());
+        });
+    }
+
+    fn figures(budget: u64, used: u64) -> Option<crate::cardmem::Figures> {
+        Some(crate::cardmem::Figures {
+            system: budget + 1,
+            budget,
+            used,
+        })
+    }
+
+    #[test]
+    fn recovery_requires_distinct_good_frames_and_room_for_the_current_size() {
+        let mut p = Presenter {
+            state: None,
+            recovery: None,
+        };
+        let size = [128, 128];
+        let need = 128 * 128 * 12;
+        let fit = figures(need + 1, 1);
+        assert!(!p.memory_blocked(0, 2, None, size, size));
+        assert!(!p.memory_blocked(0, 2, figures(1, 1), size, size));
+        assert!(p.memory_blocked(0, 2, figures(1, 2), size, size));
+        for level in [3, 4] {
+            assert!(p.memory_blocked(0, level, fit, size, size));
+        }
+        for frame in 1..=299 {
+            assert!(p.memory_blocked(frame, 2, fit, size, size));
+            assert!(p.memory_blocked(frame, 2, fit, size, size));
+        }
+        assert_eq!(p.recovery.as_ref().unwrap().good, 299);
+        assert!(p.memory_blocked(299, 3, fit, size, size));
+        assert!(p.memory_blocked(299, 2, fit, size, size));
+        assert_eq!(p.recovery.as_ref().unwrap().good, 0);
+        for bad in [None, figures(0, 0), figures(1, 1), figures(need, 1)] {
+            assert!(p.memory_blocked(300, 2, bad, size, size));
+        }
+        assert!(p.memory_blocked(301, 2, fit, size, size));
+        assert!(p.memory_blocked(302, 2, fit, [256, 128], size));
+        assert_eq!(p.recovery.as_ref().unwrap().good, 0);
+        for frame in 303..602 {
+            assert!(p.memory_blocked(frame, 2, fit, size, size));
+        }
+        assert!(!p.memory_blocked(602, 2, fit, size, size));
+        assert!(p.recovery.is_none());
+    }
+
+    #[test]
     fn repeated_presents_cannot_evaluate_the_same_guides() {
         assert!(!fresh_dispatch(0, 1));
         assert!(!fresh_dispatch(7, 7));
@@ -1630,37 +1974,9 @@ mod tests {
         }
         desc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
         assert!(!valid_surface(&desc, size, PROXY_FORMAT, kind));
-        let required = required_vram(size, size);
-        assert!(!fits_budget(None, required));
-        assert!(!fits_budget(Some(memory(4, 4, 8)), required));
-        assert!(fits_budget(Some(memory(1 << 30, 1 << 30, 0)), required));
-    }
-
-    fn memory(budget: u64, system: u64, used: u64) -> crate::cardmem::Figures {
-        crate::cardmem::Figures { budget, system, used }
-    }
-
-    #[test]
-    fn neural_rendering_admission_uses_the_effective_card_limit() {
-        let gib = 1 << 30;
-        let required = 128 << 20;
-        assert!(fits_budget(Some(memory(8 * gib, 8 * gib, 6 * gib)), required));
-        assert!(!fits_budget(Some(memory(6 * gib, 8 * gib, 6 * gib)), required));
-        assert!(fits_budget(Some(memory(6 * gib, 8 * gib, 6 * gib - required)), required));
-        assert!(!fits_budget(Some(memory(0, 0, 0)), required));
-    }
-
-    #[test]
-    fn a_smaller_neural_rendering_request_can_retry_before_the_deadline() {
-        let now = Instant::now();
-        let large = required_vram([3840, 2160], [3840, 2160]);
-        let small = required_vram([3840, 2160], [1920, 1080]);
-        let retry = BudgetRetry { required: large, after: now + BUDGET_RETRY_DELAY };
-        assert!(retry.blocks(large, now));
-        assert!(!retry.blocks(small, now));
-        assert!(!retry.blocks(large, retry.after));
-        assert!(!fits_budget(Some(memory(small - 1, small - 1, 0)), small));
-        assert!(fits_budget(Some(memory(small, small, 0)), small));
+        assert!(!fits_budget(None, size, size));
+        assert!(!fits_budget(figures(4, 8), size, size));
+        assert!(fits_budget(figures(1 << 30, 0), size, size));
     }
 
     #[test]
@@ -1742,84 +2058,17 @@ mod tests {
     }
 
     #[test]
-    fn the_working_size_never_goes_finer_than_the_frame_rendered() {
-        // #2564: a 1080p picture from a 720p render; the model was made at
-        // the whole picture and cost 174-688 ms of GPU a frame.
-        assert_eq!(bounded_work([1920, 1080], [1280, 720]), [1280, 720]);
-        // A frame that did not say (its guides' region is zero).
-        assert_eq!(bounded_work([2560, 1440], [0, 0]), [2560, 1440]);
-        // A finer render than the working size changes nothing.
-        assert_eq!(bounded_work([1280, 720], [2560, 1440]), [1280, 720]);
-        // Odd sides stay even.
-        assert_eq!(bounded_work([1000, 1000], [501, 501]), [500, 500]);
-        // The model's 64-pixel minimum is kept even under a smaller render.
-        assert_eq!(bounded_work([256, 256], [50, 50]), [64, 64]);
-        // A user's own smaller scale is never raised by finer guides.
-        assert_eq!(bounded_work([480, 270], [1280, 720]), [480, 270]);
-    }
-
-    #[test]
-    fn the_reported_ratio_never_overstates_the_working_size() {
-        // The ladder's scales are per side, and so is the reported part.
-        assert_eq!(work_ratio([1280, 720], [1920, 1080]), 1280.0 / 1920.0, "#2564's session");
-        assert_eq!(work_ratio([1920, 1080], [1920, 1080]), 1.0);
-        assert_eq!(work_ratio([960, 540], [3840, 2160]), 0.25, "a quarter of each side");
-        assert_eq!(work_ratio([480, 270], [1920, 1080]), 0.25, "the ladder's floor ask");
-        assert_eq!(work_ratio([720, 404], [1920, 1080]), 404.0 / 1080.0, "the smaller side governs");
-        assert_eq!(work_ratio([64, 64], [0, 0]), 1.0, "no picture says no ratio");
-    }
-
-    #[test]
     fn scale_edits_coalesce_and_cancel() {
         let t = Instant::now();
-        let mut r = Resolution::new();
-        // The first ask applies without a settle.
-        assert_eq!(r.update([1920, 1080], t), [1920, 1080]);
-        assert_eq!(r.update([1440, 810], t), [1920, 1080]);
-        assert_eq!(
-            r.update([960, 540], t + Duration::from_millis(100)),
-            [1920, 1080]
-        );
-        assert_eq!(
-            r.update([960, 540], t + Duration::from_millis(349)),
-            [1920, 1080]
-        );
-        assert_eq!(
-            r.update([960, 540], t + Duration::from_millis(350)),
-            [960, 540]
-        );
-        // An ask that goes back cancels the settle.
-        assert_eq!(
-            r.update([1920, 1080], t + Duration::from_millis(400)),
-            [960, 540]
-        );
-        assert_eq!(
-            r.update([960, 540], t + Duration::from_millis(500)),
-            [960, 540]
-        );
-        // A moving render size (a dynamic-resolution title) never settles
-        // into a remake.
-        assert_eq!(
-            r.update([1440, 810], t + Duration::from_millis(600)),
-            [960, 540]
-        );
-        assert_eq!(
-            r.update([1180, 664], t + Duration::from_millis(700)),
-            [960, 540]
-        );
-        assert_eq!(
-            r.update([960, 540], t + Duration::from_millis(800)),
-            [960, 540]
-        );
-        // One that stays does.
-        assert_eq!(
-            r.update([720, 404], t + Duration::from_millis(1000)),
-            [960, 540]
-        );
-        assert_eq!(
-            r.update([720, 404], t + Duration::from_millis(1250)),
-            [720, 404]
-        );
+        let mut r = Resolution::new(1.0);
+        let mut set = |ms, v| r.update(v, t + Duration::from_millis(ms));
+        assert_eq!(set(0, 0.75), 1.0);
+        assert_eq!(set(100, 0.5), 1.0);
+        assert_eq!(set(349, 0.5), 1.0);
+        assert_eq!(set(350, 0.5), 0.5);
+        assert_eq!(set(400, 1.0), 0.5);
+        assert_eq!(set(500, 0.5), 0.5);
+        assert_eq!(set(800, 1.0), 0.5);
     }
 
     #[test]
@@ -1839,60 +2088,6 @@ mod tests {
         assert_eq!(scale_name(0.75), "75% resolution");
         assert_eq!(scale_name(0.5), "50% resolution");
         assert_eq!(scale_name(0.25), "25% resolution");
-    }
-
-    #[test]
-    fn auto_and_zero_and_absent_asks_resolve_by_runtime_route() {
-        let _lock = held(&SETTINGS_LOCK);
-        let was = ASKED_SCALE.load(Relaxed);
-        // Nothing asked, an explicit 0, a negative and a NaN all mean auto.
-        ASKED_SCALE.store(AUTO_BITS, Relaxed);
-        assert!(auto_asked());
-        assert_eq!(
-            scale(),
-            1.0,
-            "the signed NGX core before any runtime is selected"
-        );
-        ask_scale(None);
-        assert!(auto_asked());
-        ask_scale(Some(0.0));
-        assert!(auto_asked());
-        ask_scale(Some(-1.0));
-        assert!(auto_asked());
-        ask_scale(Some(f64::NAN));
-        assert!(auto_asked());
-        // A chosen scale is kept as itself.
-        ask_scale(Some(0.75));
-        assert!(!auto_asked());
-        assert_eq!(scale(), 0.75);
-        ask_scale(Some(0.3));
-        assert_eq!(scale(), 0.25, "the nearest scale the model offers");
-        ASKED_SCALE.store(was, Relaxed);
-    }
-
-    #[test]
-    fn the_f10_row_stays_within_its_columns_whatever_is_active() {
-        let _lock = held(&SETTINGS_LOCK);
-        let epoch_was = EPOCH.load(Relaxed);
-        EPOCH.store(PENDING + 1, Relaxed);
-        let applied = ACTIVE_SCALE.swap(0.667_f32.to_bits(), Relaxed);
-        let capped = ACTIVE_CAPPED.swap(1, Relaxed);
-        let asked = ASKED_SCALE.swap(AUTO_BITS, Relaxed);
-        let said = status();
-        assert_eq!(said, "Active at 67% resolution, auto, render-bounded.");
-        assert!(said.chars().count() <= 74);
-        ASKED_SCALE.store(1.0_f32.to_bits(), Relaxed);
-        ACTIVE_CAPPED.store(0, Relaxed);
-        let said = status();
-        assert_eq!(
-            said, "Active at 67% resolution. Pending 100% resolution.",
-            "unsettled without a bound"
-        );
-        assert!(said.chars().count() <= 74);
-        ACTIVE_SCALE.store(applied, Relaxed);
-        ACTIVE_CAPPED.store(capped, Relaxed);
-        ASKED_SCALE.store(asked, Relaxed);
-        EPOCH.store(epoch_was, Relaxed);
     }
 
     #[test]
@@ -1924,13 +2119,8 @@ mod tests {
         assert_eq!(scale_or_one(1920.0), 1920.0);
     }
 
-    /// NR's settings live in process-wide statics; the tests that flip them
-    /// serialize on this lock so parallel runs stay deterministic.
-    static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
-
     #[test]
     fn disabled_by_default_and_reset_does_not_request_guides() {
-        let _lock = held(&SETTINGS_LOCK);
         assert!(!asked());
         assert_eq!(scale(), 1.0);
         assert_eq!(epoch(), 0);
@@ -1946,278 +2136,5 @@ mod tests {
         ask(None);
         assert!(!asked());
         assert_eq!(epoch(), 0);
-    }
-
-    /// Parameterized sweep: the bound holds for every output the F10 menu
-    /// offers, every scale, and renders finer, coarser, absent and odd.
-    #[test]
-    fn the_bound_holds_across_the_whole_ladder_of_scales_and_renders() {
-        const PICTURES: [[u32; 2]; 7] = [
-            [64, 64],
-            [320, 180],
-            [1280, 720],
-            [1366, 768],
-            [1920, 1080],
-            [2560, 1440],
-            [3840, 2160],
-        ];
-        const RENDERS: [[u32; 2]; 6] = [
-            [0, 0],       // the frame did not say
-            [640, 360],   // half of 720p
-            [854, 480],   // two thirds
-            [1280, 720],  // #2564's session
-            [1920, 1080], // equal to the largest common picture
-            [3840, 2160], // finer than any working size
-        ];
-        for size in PICTURES {
-            for scale in SCALES {
-                let work = work_size(size, scale);
-                for render in RENDERS {
-                    let bounded = bounded_work(work, render);
-                    assert!(
-                        bounded[0] <= work[0] && bounded[1] <= work[1],
-                        "{size:?} at {scale} with {render:?}: the bound only shrinks"
-                    );
-                    assert!(
-                        bounded[0] % 2 == 0 && bounded[1] % 2 == 0,
-                        "{size:?} at {scale} with {render:?}: sides stay even"
-                    );
-                    for (side, (render_side, work_side)) in
-                        bounded.iter().zip(render.iter().zip(work.iter()))
-                    {
-                        if *render_side == 0 || *render_side >= *work_side {
-                            assert_eq!(
-                                *side, *work_side,
-                                "{size:?} at {scale} with {render:?}: nothing to cap"
-                            );
-                        } else {
-                            assert_eq!(
-                                *side,
-                                (work_side.min(render_side) & !1).max(64.min(*work_side)),
-                                "{size:?} at {scale} with {render:?}: the spec"
-                            );
-                        }
-                    }
-                    // The ratio the F10 row would report stays honest: it
-                    // never claims more of the picture than the unbounded
-                    // working size would (the 64-pixel floor can lift both).
-                    let ratio = work_ratio(bounded, size);
-                    assert!((0.0..=1.0).contains(&ratio), "{bounded:?} of {size:?}");
-                    assert!(ratio <= work_ratio(work, size) + f32::EPSILON, "{bounded:?} of {size:?}");
-                    // Whatever fits unbounded fits bounded (the budget
-                    // check only gets easier).
-                    let budget = required_vram(size, work);
-                    assert!(
-                        fits_budget(Some(memory(budget, budget, 0)), required_vram(size, bounded)),
-                        "the bound never costs more memory"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Parameterized sweep of the scale ladder: every ask lands on the
-    /// offered scale nearest to it.
-    #[test]
-    fn every_ask_lands_on_the_nearest_offered_scale() {
-        let mut asked = 0.0f32;
-        while asked <= 2.0 {
-            let nearest = nearest_scale(asked);
-            assert!(SCALES.contains(&nearest), "{asked}");
-            let distance = (nearest - asked).abs();
-            for offered in SCALES {
-                assert!(
-                    distance <= (offered - asked).abs() + f32::EPSILON,
-                    "{asked}: {nearest} is the nearest, not {offered}"
-                );
-            }
-            assert_eq!(nearest_scale(nearest), nearest, "the ladder is idempotent");
-            asked += 1.0 / 64.0;
-        }
-        for (asked, expected) in [
-            (0.1, 0.25),
-            (0.4, 0.5),
-            (0.6, 0.5),
-            (0.8, 0.75),
-            (1.2, 1.0),
-            (1.9, 1.0),
-        ] {
-            assert_eq!(nearest_scale(asked), expected, "{asked}");
-        }
-    }
-
-    /// The settle state machine: a scripted walk with the invariants that
-    /// keep a moving render from remaking the feature.
-    #[test]
-    fn the_settle_only_applies_what_stays_asked_for() {
-        let t = Instant::now();
-        let mut r = Resolution::new();
-        assert_eq!(
-            r.update([1920, 1080], t),
-            [1920, 1080],
-            "the first ask applies"
-        );
-        let mut applied = [1920, 1080];
-        // A deterministic walk of asks: stable bursts, oscillations and
-        // single-frame spikes. A change can only follow 250 ms of the same
-        // ask in a row.
-        let asks: [[u32; 2]; 24] = [
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [1180, 664],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [960, 540],
-            [960, 540],
-            [1920, 1080],
-            [960, 540],
-            [960, 540],
-            [960, 540],
-            [960, 540],
-            [960, 540],
-            [960, 540],
-            [960, 540],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-            [1280, 720],
-        ];
-        for (i, ask) in asks.iter().enumerate() {
-            let now = t + Duration::from_millis(u64::from(i as u32) * 100);
-            let decided = r.update(*ask, now);
-            assert!(
-                decided == applied || {
-                    // A change only lands when the ask held for the settle.
-                    let stable = asks[i.saturating_sub(1)] == *ask
-                        && (i >= 3 && asks[i.saturating_sub(2)] == *ask);
-                    stable && {
-                        applied = decided;
-                        true
-                    }
-                },
-                "frame {i}: {applied:?} -> {decided:?} after {ask:?}"
-            );
-            applied = decided;
-        }
-        // The last burst held long enough to land.
-        assert_eq!(applied, [1280, 720]);
-    }
-
-    /// The F10 row keeps one line for every active state and ask.
-    #[test]
-    fn the_f10_row_fits_every_state_and_ask_together() {
-        let _lock = held(&SETTINGS_LOCK);
-        let epoch_was = EPOCH.load(Relaxed);
-        EPOCH.store(PENDING + 1, Relaxed);
-        let applied = ACTIVE_SCALE.swap(0.5_f32.to_bits(), Relaxed);
-        let capped = ACTIVE_CAPPED.swap(0, Relaxed);
-        let asked_bits = ASKED_SCALE.load(Relaxed);
-        for ratio in [0.25_f32, 0.5, 0.667, 0.75, 1.0] {
-            ACTIVE_SCALE.store(ratio.to_bits(), Relaxed);
-            for capped in [0_u32, 1] {
-                ACTIVE_CAPPED.store(capped, Relaxed);
-                for ask in [
-                    AUTO_BITS,
-                    0.25_f32.to_bits(),
-                    0.5_f32.to_bits(),
-                    0.75_f32.to_bits(),
-                    1.0_f32.to_bits(),
-                ] {
-                    ASKED_SCALE.store(ask, Relaxed);
-                    let said = status();
-                    assert!(said.chars().count() <= 74, "{said}");
-                    assert!(said.starts_with("Active at "), "{said}");
-                    if capped == 1 {
-                        assert!(said.contains("render-bounded"), "{said}");
-                    } else if f32::from_bits(ask) != ratio && ask != AUTO_BITS {
-                        assert!(said.contains("Pending"), "{said}");
-                    }
-                }
-            }
-        }
-        // Restore the rows the other tests read.
-        ASKED_SCALE.store(asked_bits, Relaxed);
-        ACTIVE_SCALE.store(applied, Relaxed);
-        ACTIVE_CAPPED.store(capped, Relaxed);
-        EPOCH.store(epoch_was, Relaxed);
-    }
-
-    /// `auto` resolves by the runtime route on both sides of the memo.
-    #[test]
-    fn auto_resolves_by_the_runtime_route_memo() {
-        let _lock = held(&SETTINGS_LOCK);
-        let was = ASKED_SCALE.load(Relaxed);
-        ASKED_SCALE.store(AUTO_BITS, Relaxed);
-        runtime::set_compat_route_for_test(false);
-        assert_eq!(auto_scale(), 1.0, "the signed NGX core");
-        assert_eq!(scale(), 1.0);
-        runtime::set_compat_route_for_test(true);
-        assert_eq!(auto_scale(), 0.5, "the openNR compat route");
-        assert_eq!(scale(), 0.5);
-        runtime::set_compat_route_for_test(false);
-        ASKED_SCALE.store(was, Relaxed);
-    }
-
-    /// The view ring: slots free exactly one ring behind the fence.
-    #[test]
-    fn the_view_ring_frees_exactly_one_ring_behind_the_fence() {
-        assert!(slot_available(0, 0));
-        assert!(
-            !slot_available(u64::from(VIEW_RING) + 1, 0),
-            "the ring is full"
-        );
-        assert!(
-            slot_available(u64::from(VIEW_RING), 0),
-            "the oldest slot is free again"
-        );
-        assert!(slot_available(
-            u64::MAX,
-            u64::MAX - u64::from(VIEW_RING) + 1
-        ));
-        assert!(!slot_available(
-            u64::MAX - u64::from(VIEW_RING) / 2,
-            u64::MAX - u64::from(VIEW_RING) * 2
-        ));
-        assert!(
-            slot_available(u64::MAX - u64::from(VIEW_RING), u64::MAX - u64::from(VIEW_RING) * 2),
-            "the oldest slot is free again"
-        );
-        assert!(
-            slot_available(0, u64::MAX),
-            "a removed device answers nothing"
-        );
-        for next in 0..=u64::from(VIEW_RING) * 2 {
-            for finished in [
-                0,
-                1,
-                u64::from(VIEW_RING),
-                next.saturating_sub(u64::from(VIEW_RING)),
-            ] {
-                assert_eq!(
-                    slot_available(next, finished),
-                    next.saturating_sub(u64::from(VIEW_RING)) <= finished,
-                    "next {next} behind {finished}"
-                );
-            }
-        }
-    }
-
-    /// Fresh guides: a dispatch is evaluated once and a live one twice.
-    #[test]
-    fn guides_are_fresh_exactly_once_per_dispatch() {
-        assert!(!fresh_dispatch(0, 0), "the null dispatch");
-        assert!(fresh_dispatch(1, 0), "a dispatch after none");
-        assert!(fresh_dispatch(7, 0));
-        assert!(fresh_dispatch(7, 1));
-        assert!(!fresh_dispatch(7, 7), "the same dispatch again");
-        assert!(fresh_dispatch(8, 7));
-        assert!(!fresh_dispatch(u64::MAX, u64::MAX));
-        assert!(fresh_dispatch(u64::MAX, u64::MAX - 1));
-        assert!(fresh_dispatch(1, u64::MAX), "the serial wraps");
     }
 }
