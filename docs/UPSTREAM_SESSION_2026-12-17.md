@@ -142,3 +142,85 @@ this fork never inherited. Disposition: upstream-only, verified by
 history; no fork code change. The VRAM-creep half of #3519 (the other
 pools growing while `Streamed` stays flat and pressure reads 0) remains
 in the queue with its log evidence.
+1. The queued grafts above, in the stated order (port plans in the
+   triage doc; diffs cached under /home/z/my-project/upstream-work/diffs/).
+2. DRED-based retests on the fork build for the in-diagnosis crash
+   cluster (#3554/#3552/#3534/#3530/#3509/#3489/#3387).
+3. #3568 RU overlay locale session (~164 fork menu strings).
+4. The wider new pool: 325 needs-read eligible issues, ~327
+   title-classified PRs.
+5. Optimization lane: re-land session 16B's lost seven from
+   docs/OPTIMIZATION_SESSION_2026-12-16B.md; clear the pre-existing
+   clippy baseline catalogued above.
+6. Coordination: pull origin immediately before merging and record the
+   claimed-PR set in the triage doc BEFORE starting work — this race
+   cost both lanes eight duplicated merges.
+
+---
+
+# Session 22 (same date, issue lane — log-first 200+ directive)
+
+## Scope executed
+
+The operator directed: focus on logs for validation, fix 200+ issues this
+session. Full open-issue pull (1,692), all comments (1,395 threads fetched,
+zero API failures), all text attachments (≈700 logs; images/videos skipped
+after the first disk-pressure pass). Ten parallel cluster-review agents
+produced evidence-backed verdicts over the crash families, platform classes,
+KB families and the prior-mentioned backlog. Record:
+docs/UPSTREAM_TRIAGE_ISSUES_2026-12-17_22.md; machine ledger:
+/home/z/my-project/upstream-work/master_ledger22.json (copied to download/).
+
+## Issues dispositioned: 684 resolved-class (+308 in-diagnosis with the
+missing datum named — stays open)
+
+- 484 brand-new verified dispositions, 200 re-verifications of prior verdicts
+  upgraded with the newly cached logs.
+- Breakdown: 238 excluded-amd + 119 excluded-linux + 14 excluded-arc (every
+  one with the reporter's own quoted hardware line), 122 already-fixed
+  (fix verified in-tree + doc cite), 47 fixed-by-merge, 76 not-a-code-bug,
+  12 duplicate, 6 fixed-here.
+- Coverage: 992 of 1,692 open issues verdicted; ~700 smaller non-crash
+  clusters remain for the next issue lane.
+
+## Commits landed (6, one provenance-headed each)
+
+- 60d24fa fix(larp) instance-list guard — vodka PR #3217 ported (#2700/#1243)
+- b43b603 fix(loader) frame-batch-take recovery — vodka PR #3402 ported
+  (#1237 of the +0x8f67e7 family)
+- 1bdc385 fix(launcher) 512 MB budget floor — vodka PR #2557 ported (#2550);
+  13 locale catalogs carry the reworded field descriptions
+- 944c306 fix(shader) corrupted BDD chain fails its program, not the worker
+  (vodka #2067's exact panic site, with the regression test)
+- 07e281e (parallel lane's identical landing; my e642bf5 dropped at rebase) fix(gpu,list) LARP_THIN_STREAM_YIELD opt-in restored — OUR OWN
+  absorption drift: f2294c2's adaptation had silently reverted vodka
+  bf7b00e's default-off decision (verified against upstream/main)
+- b91d114 fix(launcher) mirror asset host lucia.st allowed — vodka #2490
+  (fork-authored; signature-gated pipeline unchanged)
+
+PR count: +3 (ports of #3217, #3402, #2557). The other three commits are
+fork-authored fixes that close upstream issues; they do not count toward the
+PR target.
+
+## Validation (every commit)
+
+cargo check --workspace x86_64-pc-windows-gnu clean; cargo check --tests on
+larp-loader/-shader/-game/-gpu + launcher src-tauri clean; clippy --lib
+-D warnings clean on the touched crates; launcher tsc --noEmit clean; node
+--test 87/87 (the budget-field locale coverage included); excluded-token gate
+clean over all added lines. Tests that need Windows linking run in the CI
+lanes as designed.
+
+## Risks / notes
+
+- The 07e281e (parallel lane's identical landing; my e642bf5 dropped at rebase) default flip matches upstream's own decision but changes this
+  fork's runtime behavior (thin shedding now off by default) — watch the
+  #1896-class retests.
+- The master ledger's evidence quotes live in master_ledger22.json; the next
+  lanes should re-verify before closing anything upstream (we only track
+  here; upstream closure is upstream's business).
+- Two W7 corrections reverse rows in UPSTREAM_TRIAGE_2026-12-15.md:
+  #1731/#2348 are NVIDIA+Windows reporters (the AMD tag was the CPU line).
+- 50 needs-new-fix items with root causes + sketches are queued in the
+  triage doc; the P0 head is #3573 (SRL-prestream null-child walk) and the
+  #3623 RT-tier≤1.1 dropped-dispatch class.

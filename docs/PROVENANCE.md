@@ -936,3 +936,14 @@ GPL-3.0-or-later, same lineage). Landed on main as the fast-forward
   (the release-build red of run 49902068784), the texevents
   diagnostics-feature import. No new third-party files;
   THIRD_PARTY_LICENSES unchanged.
+## Session 22 (2026-12-17) — issue lane, log-first pass (3 PR ports + 3 fork fixes)
+
+| Commit | Source | License | Taken / dropped |
+|---|---|---|---|
+| 60d24fa | skuza-oss/vodka PR #3217 (head diff) | GPL-3.0-or-later (same family) | Whole PR: guard statics + env gate + installer + test in apps/larp/src/hooks.rs, run.rs call, larp-game InstanceList entry (title+0x25E_6310, 0x940_BFF0..0x957_F170), manifest RUNTIME_ONLY. Nothing dropped. |
+| b43b603 | skuza-oss/vodka PR #3402 (head diff) | GPL-3.0-or-later (same family) | Whole PR: frame_batch_take.rs as written (retail-image byte check, 5 s wait), crash.rs BREAKPOINT branch, run.rs enable, lib.rs export. Nothing dropped. |
+| 1bdc385 | skuza-oss/vodka PR #2557 (head diff) | GPL-3.0-or-later (same family) | Whole PR: MIN_MEMORY_BUDGET_MB=512, load-time migration, validate message, config test; controls.ts min/description kept this fork's wording + the PR's floor; 13 locale catalogs carry the reworded English keys (this fork's localization convention). Nothing dropped. |
+| 944c306 | fork-authored (vodka #2067 root-caused) | — | Bounds-checked mk() walk + overflow handoff + regression test at the exact reported panic site (structure.rs:311). The trigger class (commit exhaustion) is already guarded by the absorbed memory wave. |
+| b91d114 | fork-authored (vodka #2490 root-caused) | — | allowed_update_url takes the mirror's 302 asset host (lucia.st) with a naming comment; allow-list test gains redirect-target + look-alike cases. SHA256 + Ed25519 release-signature verification unchanged. |
+
+New third-party files: none. (The sixth commit of this lane, the thin-yield opt-in restoration, was dropped at the race rebase as a true duplicate of the parallel lane's 07e281e — same opt_in_flag, same VIrage A/B comment, same test assertions; substance verified before dropping.)
