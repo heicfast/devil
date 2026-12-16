@@ -2127,6 +2127,37 @@ fn checked_device(
             return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "host device requires Shader Model 6.6").into());
         }
         enhanced_barriers(&device)?;
+        // The D3D12 runtime's background shader re-optimization pool (the
+        // "D3D Background Thread 0-7" of D3D12Core.dll) re-optimizes what the
+        // driver compiles, and with frame generation every present submits the
+        // queues that many times more: the pool took ~3 cores of an 8-core CPU
+        // at Idle priority while the translators shared its physical cores
+        // (vodka #3464: 99% PC CPU, and disabling it — the reporter's A/B —
+        // 91.6% -> 68.7% CPU, 5.6 -> 1.0 hitches/min, worst frame 860 -> 154 ms
+        // with the GPU the limiter at the same FPS). Opt-in, because
+        // DISABLE_BACKGROUND_WORK needs Windows Developer Mode and leaves
+        // shaders at their first compile where the runtime re-optimizes them.
+        if let Ok(asked) = std::env::var("LARP_D3D12_BACKGROUND")
+            && asked.trim().eq_ignore_ascii_case("off")
+            && let Ok(d6) = device.cast::<ID3D12Device6>()
+        {
+            match d6.SetBackgroundProcessingMode(
+                D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
+                D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS,
+                None,
+                None,
+            ) {
+                Ok(()) => tracing::info!(
+                    "host device: D3D12 background processing disabled (LARP_D3D12_BACKGROUND=off); \
+                     the runtime's re-optimization pool stands down"
+                ),
+                Err(error) => tracing::warn!(
+                    %error,
+                    "host device: disabling D3D12 background processing failed \
+                     (LARP_D3D12_BACKGROUND=off; DISABLE_BACKGROUND_WORK needs Windows Developer Mode)"
+                ),
+            }
+        }
         let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
         let integrated = device
             .CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32)
