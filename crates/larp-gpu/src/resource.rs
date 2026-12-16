@@ -2674,6 +2674,11 @@ impl Drop for Resource {
                 }
             }
         }
+        // A submission that already took the first copy owns its source
+        // (the deferred copy holds it). A later submission must not start
+        // another copy as the host retires: remove the pending first
+        // copies before taking the host texture for retirement.
+        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         let made = self.host.made.take();
         #[cfg(feature = "diagnostics")]
         if made
@@ -2708,7 +2713,6 @@ impl Drop for Resource {
         }
         crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
         crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
-        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         if self.desc.dimension == BUFFER {
             crate::shadow::unregister(
                 std::ptr::from_ref::<Resource>(self) as usize,

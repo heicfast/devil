@@ -73,6 +73,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::host::HostList;
 use crate::resource::HostTexture;
+use super::{Back, UNSENT};
 
 macro_rules! once {
     ($($arg:tt)*) => {{
@@ -532,8 +533,8 @@ fn copies_written<T>(writes: &[usize], buffered: &HashMap<usize, T>, owed: bool)
 /// The buffers to copy behind a submission of `runs`: of each texture the
 /// runs' lists moved into a write state, and each asked for since the last
 /// submission with a host copy already made.
-pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> {
-    let mut work: Vec<(Arc<Kept>, Arc<HostTexture>)> = Vec::new();
+pub(super) fn written(runs: &[&HostList]) -> Vec<Back> {
+    let mut work: Vec<Back> = Vec::new();
     let any_first = {
         let kepts = kept();
         if kepts.by_resource.is_empty() {
@@ -542,9 +543,9 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
         for run in runs {
             for (resource, copy) in run.wrote() {
                 if let Some(k) = kepts.by_resource.get(&resource)
-                    && !work.iter().any(|(w, _)| Arc::ptr_eq(w, k))
+                    && !work.iter().any(|Back(w, _, _)| Arc::ptr_eq(w, k))
                 {
-                    work.push((k.clone(), copy));
+                    work.push(Back(k.clone(), copy, UNSENT));
                 }
             }
         }
@@ -552,9 +553,9 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
     };
     if any_first {
         let mut first = std::mem::take(&mut kept_mut().first);
-        first.retain(|(f, _)| !work.iter().any(|(w, _)| Arc::ptr_eq(w, f)));
+        first.retain(|(f, _)| !work.iter().any(|Back(w, _, _)| Arc::ptr_eq(w, f)));
         add(FIRST_COPIES, first.len() as u64);
-        work.extend(first);
+        work.extend(first.into_iter().map(|(k, copy)| Back(k, copy, UNSENT)));
     }
     work
 }
@@ -562,8 +563,8 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
 /// Records the copies of `work` ([`written`]) into `list`: each host
 /// texture's subresource 0 into its buffer. The textures are in the copy
 /// source state (`super::behind`'s barriers).
-pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[(Arc<Kept>, Arc<HostTexture>)]) {
-    for (k, copy) in work {
+pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[Back]) {
+    for Back(k, copy, _) in work {
         // SAFETY: an open list; the buffer and the texture are live (the
         // map and the work hold them; a released buffer is retired past
         // this submission).
@@ -584,8 +585,11 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[(Arc<Kept>, Arc<H
 }
 
 /// The copies of `work` were recorded behind a submission sent in `frame`.
-pub(super) fn sent(work: &[(Arc<Kept>, Arc<HostTexture>)], frame: u64) {
-    for (k, _) in work {
+/// The frame is stamped into each `Back` so [`super::ran`] can count it
+/// once the submission has run.
+pub(super) fn sent(work: &mut [Back], frame: u64) {
+    for Back(k, _, sent) in work {
+        *sent = frame;
         add(COPIES_BY + k.case as usize, 1);
         add(COPY_BYTES_BY + k.case as usize, k.size);
         k.used.store(frame + 1, Relaxed);
@@ -595,10 +599,10 @@ pub(super) fn sent(work: &[(Arc<Kept>, Arc<HostTexture>)], frame: u64) {
 
 /// The copies of `work` were not recorded (no list behind): each is owed
 /// behind the next submission, while its texture lives.
-pub(super) fn not_recorded(work: &[(Arc<Kept>, Arc<HostTexture>)]) {
+pub(super) fn not_recorded(work: &[Back]) {
     add(NOT_RECORDED, work.len() as u64);
     let mut kepts = kept_mut();
-    for (k, copy) in work {
+    for Back(k, copy, _) in work {
         if kepts.by_resource.values().any(|live| Arc::ptr_eq(live, k)) && !kepts.first.iter().any(|(f, _)| Arc::ptr_eq(f, k)) {
             kepts.first.push((k.clone(), copy.clone()));
         }
@@ -897,5 +901,124 @@ mod tests {
         assert!(!stale(1, 500, true, 1));
         // Idle past the mark, no copy in the air: taken.
         assert!(stale(1, 500, false, 1));
+    }
+
+    // The ownership tests drain the process-wide first-copy queue, which
+    // the suite's other hardware tests can also take: run the test body
+    // alone in a child process.
+    fn in_copyback_child() -> bool {
+        const CHILD: &str = "LARP_TEST_COPYBACK_CHILD";
+        let thread = std::thread::current();
+        let test = thread.name().expect("libtest names the test thread");
+        if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new(test)) {
+            return true;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", test])
+            .env(CHILD, test)
+            .output()
+            .expect("start the isolated test");
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("test result: ok. 1 passed;"),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
+    /// A small texture of the layer's own on the host device.
+    fn own_texture(host: &crate::host::Host) -> Option<Arc<HostTexture>> {
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 4,
+            Height: 4,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: a plain committed-resource creation on the live device.
+        let made = unsafe {
+            host.device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made)
+        }
+        .ok()
+        .and(made)?;
+        Some(Arc::new(HostTexture::own(made, 0)))
+    }
+
+    /// A kept readback buffer for `resource` with its first copy queued.
+    fn queue_first(resource: usize, copy: Arc<HostTexture>) -> Option<Arc<Kept>> {
+        let host = crate::host::host()?;
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: 64,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: a plain committed-buffer creation on the live device.
+        let buffer = unsafe {
+            host.device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made)
+        }
+        .ok()
+        .and(made)?;
+        let k = Arc::new(Kept {
+            case: Case::ReadMap,
+            buffer,
+            data: 0,
+            size: 0,
+            footprint: Default::default(),
+            in_air: Mutex::default(),
+            ran_sent: AtomicU64::new(0),
+            used: AtomicU64::new(0),
+            #[cfg(feature = "diagnostics")]
+            checked: AtomicU64::new(0),
+        });
+        let mut kepts = kept_mut();
+        kepts.by_resource.insert(resource, k.clone());
+        kepts.first.push((k.clone(), copy));
+        Some(k)
+    }
+
+    #[test]
+    fn recorded_copy_owns_source_until_the_list_completes() {
+        if !in_copyback_child() {
+            return;
+        }
+        let Some(host) = crate::host::host() else {
+            eprintln!("no D3D12 host; skipped");
+            return;
+        };
+        let list = host.new_list().expect("a list");
+        let copy = own_texture(host).expect("a texture of the layer's own");
+        let source = Arc::downgrade(&copy);
+        let key = Arc::as_ptr(&copy) as usize;
+        let k = queue_first(key, copy).expect("a queued first copy");
+        let work = written(&[]);
+        assert_eq!(work.len(), 1, "the queued first copy is due behind any submission");
+        crate::copyback::textures_recorded(&list, work, 7);
+        forget(key);
+        assert_eq!(source.strong_count(), 1, "the submitted copy must own the source");
+        list.land_readbacks_for_test();
+        assert_eq!(source.strong_count(), 0, "the source is freed once the list has run");
+        assert_eq!(k.ran_sent.load(Relaxed), 8);
+        list.close();
     }
 }
