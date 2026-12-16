@@ -1508,12 +1508,12 @@ fn card_copy_barriers_before(
     let shader_sync = if compute { SYNC_COMPUTE_SHADING } else { SYNC_ALL_SHADING };
     // Graphics root/table descriptors use DATA_STATIC_WHILE_SET_AT_EXECUTE, which
     // requires SYNC_DRAW on direct lists in addition to shader/compute stages.
-    let dst_read_sync = if compute { SYNC_COMPUTE_SHADING } else { SYNC_DRAW | SYNC_ALL_SHADING };
+    let _dst_read_sync = if compute { SYNC_COMPUTE_SHADING } else { SYNC_DRAW | SYNC_ALL_SHADING };
     // Scope source waits strictly to GPU buffer writers (UAV shaders, ClearUAV,
     // prior copies), never SYNC_ALL / ACCESS_COMMON, which drains graphics
     // RTV/DSV/OM/RT stages and flushes all caches on every snapshot copy.
-    let writer_sync = shader_sync | SYNC_CLEAR_UAV | SYNC_COPY;
-    let writer_access = ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST;
+    let _writer_sync = shader_sync | SYNC_CLEAR_UAV | SYNC_COPY;
+    let _writer_access = ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST;
     let mut barriers = [Buffer {
         sync: [0, 0],
         access: [0, 0],
@@ -4414,7 +4414,7 @@ mod copy_source_layout_tests {
         let readable = (D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_SHADER_RESOURCE).0 as u32;
         // Anchor the 4-byte UAV counter and DATA_STATIC_WHILE_SET_AT_EXECUTE
         // descriptor scopes to the SDK independently of the local bit constants.
-        let writer_access = (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST).0 as u32;
+        let _writer_access = (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST).0 as u32;
         let shading = D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32;
         let dispatch = D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32;
         assert_eq!(SYNC_COPY, D3D12_BARRIER_SYNC_COPY.0 as u32);
