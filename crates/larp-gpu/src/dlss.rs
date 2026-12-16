@@ -1471,7 +1471,7 @@ fn ensure_feature(
             && f.quality == request.quality
             && render[0] <= f.render[0]
             && render[1] <= f.render[1]
-            && (f.auto_exposure || !request.auto_exposure)
+            && f.auto_exposure == request.auto_exposure
             && f.packed == request.packed
     }) {
         return (slot.feature.clone(), false);
@@ -1829,6 +1829,48 @@ fn reactive_input<T, F: Fn(u32, u32)>(
 
 /// `ffxDispatch(context, description)`: DLSS evaluated where the title's
 /// list stands.
+/// `LARP_DLSS_AUTO_EXPOSURE` / `LARP_UPSCALER_AUTO_EXPOSURE`:
+/// `0`/`off` forces the title texture's exposure when there is one,
+/// `1`/`auto` forces NGX's automatic exposure, unset follows the texture.
+fn parse_auto_exposure_override(raw: Option<&str>) -> Option<bool> {
+    match raw.map(str::trim).map(str::to_ascii_lowercase) {
+        Some(v) if v == "0" || v == "off" || v == "false" => Some(false),
+        Some(v) if v == "1" || v == "on" || v == "auto" || v == "true" => Some(true),
+        _ => None,
+    }
+}
+
+/// Legend G02 (sov87 PR #248 a815f149; RicerBoy/DropItLikeItsHot 3cce948,
+/// GPL-3.0-or-later): the DLSS-specific override first, then the general
+/// upscaler one. `None` leaves the texture's presence to decide.
+fn exposure_override(dlss: Option<&str>, general: Option<&str>) -> Option<bool> {
+    parse_auto_exposure_override(dlss).or_else(|| parse_auto_exposure_override(general))
+}
+
+/// Automatic exposure only without a title exposure texture, or with an
+/// explicit override: a feature made for the wrong exposure source never
+/// serves the other kind.
+fn use_auto_exposure(texture: bool, value: Option<bool>) -> bool {
+    !texture || value.unwrap_or(false)
+}
+
+fn auto_exposure_override() -> Option<bool> {
+    static OVERRIDE: OnceLock<Option<bool>> = OnceLock::new();
+    *OVERRIDE.get_or_init(|| {
+        let value = exposure_override(
+            std::env::var("LARP_DLSS_AUTO_EXPOSURE").ok().as_deref(),
+            std::env::var("LARP_UPSCALER_AUTO_EXPOSURE").ok().as_deref(),
+        );
+        if let Some(enabled) = value {
+            tracing::info!(
+                enabled,
+                "DLSS: auto-exposure override active (LARP_DLSS_AUTO_EXPOSURE, then LARP_UPSCALER_AUTO_EXPOSURE)"
+            );
+        }
+        value
+    })
+}
+
 pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u32 {
     let _zone = larp_tracy::zone!("upscaler: evaluate");
     if context.is_null() || desc.is_null() {
@@ -1949,7 +1991,17 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             NO_EXPOSURE.fetch_add(1, Relaxed);
         }
         let raw = list.list.as_raw();
-        let auto_exposure = ctx.flags & FFX_AUTO_EXPOSURE != 0 || exposure.is_none();
+        // Legend G02 (sov87 PR #248, a815f149; RicerBoy/DropItLikeItsHot
+        // 3cce948, GPL-3.0-or-later): prefer the title's exposure texture
+        // when there is one — a feature made for automatic exposure (the
+        // context's flag, or an early dispatch without a texture)
+        // reconstructs with exposure the title never intended, which reads
+        // as "upscale, not reconstruct" (lmb #9's vegetation).
+        let auto_exposure = use_auto_exposure(exposure.is_some(), auto_exposure_override());
+        static SEEN: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+        SEEN[usize::from(exposure.is_some())].call_once(|| {
+            tracing::info!(texture = exposure.is_some(), auto_exposure, "DLSS: exposure source");
+        });
         let native_output = BUDGETED_OUTPUT.get().copied().filter(|_| f32::from_bits(selection() as u32) == 1.0);
         let request = feature_request(crate::console::current(), native_output, ctx.max_render, render, upscale, auto_exposure);
         let hdr = ctx.flags & FFX_HDR != 0;
