@@ -1238,7 +1238,7 @@ fn read_bytes(late: &Late, by_drain: bool) -> Bytes {
     };
     let mut hash = None;
     let reader = if by_drain { Reader::Drain } else { Reader::Thread };
-    let (detiled, _missing) = with_runs(late.address, late.shape.size, &late.shape.runs, reader, |tiled| {
+    let (detiled, _missing, runs_ok) = with_runs(late.address, late.shape.size, &late.shape.runs, reader, |tiled| {
         if check_on() {
             hash = Some(hash_runs(tiled, &late.shape.runs));
         }
@@ -1260,7 +1260,32 @@ fn read_bytes(late: &Late, by_drain: bool) -> Bytes {
     if by_drain {
         add(DEFERRED, 1);
     }
-    let before = late.hosted.read_for_copy(late.address, &late.shape, _missing);
+    // Legend G05's verify: a residency query alone cannot prove what the
+    // upload contains — a level is shown only when its every slice (and its
+    // entire tail) was read into THIS upload. With bytes missing, the
+    // memory-query answer (read_for_copy) is only a candidate; the slices'
+    // read results decide.
+    let present = if _missing == 0 {
+        late.hosted.read_for_copy(late.address, &late.shape, _missing)
+    } else {
+        let verified = verified_present(&late.shape, &runs_ok);
+        let noted = late.hosted.present.load(Relaxed);
+        // LARP_LEVELS_AFTER_COPY: never lower what a showing view has — a
+        // coarser verified level waits for its own complete read; a finer
+        // one moves forward as ever.
+        if levels_after_copy() && verified < noted && noted != NEVER_READ {
+            noted
+        } else {
+            late.hosted.present.store(verified, Relaxed);
+            noted
+        }
+    };
+    let before = if _missing == 0 { present } else {
+        // read_for_copy already swapped above in the all-read path; in the
+        // verified path the swap's `before` is emulated: the value noted
+        // before this read.
+        present
+    };
     if filled_on() {
         filled_read(late, before);
     }
@@ -1691,7 +1716,18 @@ enum Reader {
 /// thread's buffer held, and nothing may look at them. Also returns, in
 /// diagnostics builds, the bytes of the runs that were not there (by
 /// 64 KiB block, `crate::texture::mapped_bytes`; 0 in other builds).
-fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, f: impl FnOnce(&[u8]) -> R) -> (R, u64) {
+/// `LARP_LEVELS_AFTER_COPY` (on; `=0`/`=off` disables): a read that found a
+/// COARSER first level than the last one noted does not lower the level a
+/// view shows at that read — the promotion only moves forward while views
+/// show the texture; the coarser level waits for its own complete read
+/// (Legend G05, after RicerBoy/DropItLikeItsHot 3cce948 and
+/// NoneNameDev/SomeRandomGame 82d9a95, GPL-3.0-or-later).
+fn levels_after_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::enabled_by_default("LARP_LEVELS_AFTER_COPY"))
+}
+
+fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, f: impl FnOnce(&[u8]) -> R) -> (R, u64, Vec<bool>) {
     READ.with(|read| {
         let mut read = read.borrow_mut();
         if read.len() < size {
@@ -1699,11 +1735,17 @@ fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, 
         }
         let bytes = &mut read[..size];
         let mut missing = 0;
+        let mut unread = Vec::with_capacity(runs.len());
         for &(at, len) in runs {
             let (at, len) = (at as usize, len as usize);
-            let Some(piece) = bytes.get_mut(at..at + len) else { continue };
+            let Some(piece) = bytes.get_mut(at..at + len) else {
+                unread.push(false);
+                continue;
+            };
             let from = address + at as u64;
-            if !crate::host::read_title(from as *const u8, piece) {
+            let ok = crate::host::read_title(from as *const u8, piece);
+            unread.push(ok);
+            if !ok {
                 add(UNREADABLE + reader as usize, 1);
                 if cfg!(feature = "diagnostics") || filled_on() {
                     missing += (len as u64).saturating_sub(crate::texture::mapped_bytes(from as *const u8, len));
@@ -1714,8 +1756,29 @@ fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, 
                 crate::host::copy_mapped(piece.as_mut_ptr(), from as *const u8, len, false);
             }
         }
-        (f(bytes), missing)
+        (f(bytes), missing, unread)
     })
+}
+
+/// The first level whose every slice was read into the upload at this read
+/// (Legend G05's verify: a residency query alone cannot prove what the
+/// upload contains — each slice of a candidate level must have been read
+/// before the texture may show that level). `NONE_THERE`: not even the
+/// smallest level. `held`: every slice of every level read.
+fn verified_present(shape: &Shape, runs_ok: &[bool]) -> u32 {
+    // `with_runs` walks shape.runs in order; the layout's parts for level
+    // `l` start at that order's offset for `l` (the smaller levels first in
+    // each slice). Count the parts of the levels before the candidate.
+    let mut at = 0usize;
+    for level in shape.held..shape.base + shape.levels {
+        let Some(parts) = runs(&shape.layout, level) else { continue };
+        let ok = (0..parts.len()).all(|k| runs_ok.get(at + k).copied().unwrap_or(false));
+        at += parts.len();
+        if ok {
+            return level;
+        }
+    }
+    NONE_THERE
 }
 
 /// Diagnostics: the levels an entry shows were not all there at its read
@@ -4097,7 +4160,7 @@ fn feed_made(
     let runs = union(jobs.iter().flat_map(|(.., runs)| runs.iter().copied()).collect());
     let mut hash = None;
     let mut fed = Vec::with_capacity(jobs.len());
-    let ((), _missing) = with_runs(address, size, &runs, Reader::Object, |tiled| {
+    let ((), _missing, _runs_ok) = with_runs(address, size, &runs, Reader::Object, |tiled| {
         if check_on() {
             hash = Some(hash_runs(tiled, &runs));
         }
@@ -4316,7 +4379,7 @@ fn fed_check(resource: crate::object::This) {
         SPENT.fetch_add(size as u64, Relaxed);
     }
     let began = std::time::Instant::now();
-    let (now, _) = with_runs(address, size, &runs, Reader::Check, |b| hash_runs(b, &runs));
+    let (now, _, _) = with_runs(address, size, &runs, Reader::Check, |b| hash_runs(b, &runs));
     add(CHECK_BYTES, runs.iter().map(|r| r.1).sum());
     add(if video { VIDEO_CHECKED } else { OBJECT_CHECKED }, 1);
     if now != hash {
@@ -4578,7 +4641,7 @@ fn check(frame: u64) {
     });
     let began = std::time::Instant::now();
     for (address, shape, hash, serial) in batch {
-        let (now, _) = with_runs(address, shape.size, &shape.runs, Reader::Check, |b| hash_runs(b, &shape.runs));
+        let (now, _, _) = with_runs(address, shape.size, &shape.runs, Reader::Check, |b| hash_runs(b, &shape.runs));
         add(CHECK_BYTES, shape.runs.iter().map(|r| r.1).sum());
         if now == hash {
             continue;
