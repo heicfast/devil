@@ -5615,8 +5615,8 @@ impl Module {
                     // Ubfe(width, offset, value): constant-fold or collapse Ubfe(w, off, x << off) -> x & mask.
                     if opcode == 52
                         && let (Some(w), Some(off)) = (self.int_value(a), self.int_value(b))
-                        && w < 32
-                        && off < 32
+                        && (0..32).contains(&w)
+                        && (0..32).contains(&off)
                     {
                         let (w, off) = (w as u32, off as u32);
                         if w == 0 {
