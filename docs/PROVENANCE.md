@@ -816,3 +816,38 @@ GPL-3.0-or-later, 2294 commits).
   is present in rt.rs.
 - Excluded by scope: vodka #3636 (FSR frame generation present queue),
   #3620 (Linux CI artifact), larpcity daa8e617b (Intel Arc).
+
+## Session 23 (2026-12-17, upstream v0.7.6 absorption + race reconciliation + CI repair)
+
+Upstream: skuza-oss/vodka @ `0f331e0` (v0.7.6, GPL-3.0-or-later, this
+fork's own upstream — same lineage). Absorption wave landed on main as
+`c449d9a..0a7f913`:
+
+- `19c68e6` (#1896 driving-stalls core) — raced with the parallel lane
+  (their `f2294c2` landed first; this lane's twin dropped at rebase).
+  Contributions kept from this lane's port: the `usable_figures`
+  zero-budget sanitizer merged with the lane's #3546 adaptation, and the
+  watchdog-feed union (same-frames counter + long-compile notification).
+- `b3fd722` (promoted-stage placeholder cache poisoning) — `993cf35`:
+  the fork's weather-count machinery and taken-SRV wrapper kept whole
+  beside upstream's `bind_promoted_held`/`finish`; the lane's 64-set
+  MRU sizing kept, b3fd722's 32 dropped.
+- `90aeb8f` (DLSS SR released under steady RR on <=10 GiB) — raced with
+  the lane's `ecc6435`; this lane's twin dropped. The advisor-only API
+  (`advisor.rs`, `active_preset`, `output_size`) not carried.
+- `a40d8cf` (DXCache warm-map + bounded non-cull PSO waits) — `56db39c`,
+  with `wait_until_ready` absorbing the fork's `skips_new` lazy path.
+- `8080459` (ultrawide alloc_near below the image, vodka #2830) — `5a46c64`.
+- `db5079b` (#416 SMT/hybrid audio placement, EcoQoS, opt-in MMCSS) —
+  `e9e9e1a`, the fork's preload-placement block ahead of `select_cores()`.
+- `bf7b00e` (LARP_THIN_STREAM_YIELD opt-in after VIrage A/B) — `07e281e`.
+- `1280548` (sun-tile guard across vendors, build-id log, prerelease
+  gate) — `c449d9a`; byte-identical on this NVIDIA-only fork.
+- CI repairs: `0a7f913` (dlss Disabled-backoff test setup + the query
+  warmup test restored to upstream 3f1f5ef's own contract) and the
+  replay-leftover fixups `53bf190`/`f61cce4` at each rebase.
+- Excluded by scope: upstream's AMD/Intel sun-tile translation variants,
+  FSR/XeSS paths, the Wine/vkd3d allocator-retirement default (the
+  mechanism stays, explicit-only), the Linux launcher, the Perf Alerts
+  advisor overlay, and everything else listed in CHANGELOG 0.7.6's
+  "Not carried" section.

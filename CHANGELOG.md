@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.6 - Windows port merge of upstream v0.7.6, wave 1: driving streaming, descriptor hardening, DLSS-SR/RR fit, DXCache, hybrid audio (in progress)
+
+**Upgrading from v0.7.5?** Keep your shader cache. As upstream's v0.7.6, this
+wave preserves existing CPU VSH5 shader translations and cached PSO blobs —
+no full shader rebuild from any of the wave's commits.
+
+### Driving texture streaming & freeze fix (upstream #1896, vodka 19c68e6)
+- **Stop fast-driving freezes and late texture pop-in without disabling deferred lists:** Dekker-epoch priority inheritance in `pipeline::make` (requested pipelines complete promptly without stranding compiler threads at raised priority), `Rewriting` writers elevated in `list/thin.rs`, excess/external-queue translators demoted, copy/compute queue fairness, urgent DirectStorage reader boost, bounded Win32 error-1450 retry, and decoded-cache reclamation under memory pressure (`inflate_cache::release_decoded`). On this fork: the `PriorityMode::Demand` design and the larp #6911 shared-segment pressure signal are kept whole; the watchdog feeds on both the fork's same-frames stall counter and upstream's long-compile notification.
+- **`LARP_THIN_STREAM_YIELD` is opt-in now** (default off, after upstream's VIrage A/B: default-off delivered +7.2% fast-drive FPS and -41% severe hitches on 6C/12T + 8 GB).
+
+### Promoted-stage descriptor cache hardening (vodka b3fd722)
+- **Never cache a placeholder as if it were the view** (`bind_promoted_held`): a refused/gone/unready first bind binds its null for that draw alone and resolves again at the next bind — the black-squares-and-ghost-textures family. Publication-aware slot returns (`finish_held_view`), adjacent-batch cursor safety, and the 64-set MRU stage cache with live-prefix stores carry the fork's weather-count machinery unchanged.
+
+### 8 GB-card VRAM relief under Ray Reconstruction (vodka 90aeb8f)
+- On GPUs whose DXGI budget is under 10 GiB (or under 1 GiB free), the fallback DLSS Super Resolution feature is released after 3 seconds of steady Ray Reconstruction, with a 15-second thrash backoff and `LARP_DLSS_KEEP_SR=1|0` to override; a neutral `config_fit` line is logged. The upstream advisor overlay that motivated the commit is not carried (see below).
+
+### NVIDIA DXCache stalls eliminated in-world (vodka a40d8cf)
+- The driver's shader cache is warm-mapped and trimmed at startup, the trimmer is woken on long compile starts, in-world waits for uncached non-cull graphics pipelines are bounded, and a cache-warming wait feeds the title's watchdog instead of tripping it — the multi-second first-uncached-pipeline freeze class.
+
+### SMT/hybrid CPU audio hardening (upstream #416, vodka db5079b)
+- `larp-apu-*`, `larp-dsp-*` and the XMA decoder are placed on fast/P-cores (`LARP_AUDIO_CORES=fast|primary|all`), Windows EcoQoS power throttling is opted out for the audio path, `Pool::Dsp` sizes by physical fast-core count, and `LARP_AUDIO_MMCSS=1` is opt-in (off by default: the hybrid/6C priority-inversion risk). The fork's preload-worker placement runs ahead of upstream's hardened `select_cores()`.
+
+### Also in this wave
+- **Ultrawide `alloc_near` below the image** (vodka #2830): Windows can load the game under ASLR so high that no rel32-reachable address fits above the image; the HUD stubs' code allocation now walks a granule ladder on both sides.
+- **Sun-tile guard across vendors, build-id startup log, SemVer-prerelease release gate** (vodka 1280548): byte-identical on this NVIDIA-only fork, the dead vendor arm removed.
+- **Test repairs the Windows CI caught:** the dlss Disabled-backoff phase now sets up what it asserts; the query warmup test carries upstream 3f1f5ef's own contract (a failed warmup retries; excess past the cap drops outside the lock).
+
+### Not carried from upstream v0.7.6 (platform scope / fork divergence)
+- AMD Radeon experimental support and the AMD/Intel sun-tile translation variants (this fork is NVIDIA-only; the guard is vendor-neutral there).
+- FSR/XeSS anything, the Wine/vkd3d command-allocator retirement default (Windows keeps every allocator unless `LARP_ALLOCATOR_RESETS` says otherwise), the Linux launcher, Proton watchdog diagnostics.
+- The Perf Alerts advisor overlay (`f71bf6b`, `164d9fa` launcher VRAM fit bar, `1c0235c` HDR picture settings, `bfc640e` F10 tab split, `8792e78` Series S default) — the fork's launcher is a different implementation; the launcher-facing tail is its own port lane and follows.
+
 ## 0.7.5 - 1-click Reflex 2 Frame Warp runtime installer (Windows port merge of upstream v0.7.4/v0.7.5)
 
 **Upgrading from v0.7.3?** Keep your existing shader cache. v0.7.5 preserves **100% of existing CPU VSH5 shader translations and cached PSO blobs** with **zero full shader rebuild**.
