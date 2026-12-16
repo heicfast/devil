@@ -77,6 +77,7 @@ struct MappedRegion {
     writable: bool,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl MappedRegion {
     const EMPTY: Self = Self {
         base: 0,
@@ -91,12 +92,16 @@ impl MappedRegion {
 /// `VirtualProtect`/`VirtualAlloc` calls and stalls the update thread).
 /// Invalidated whenever the title's weather table or atmosphere manager root
 /// pointer changes or becomes null.
+/// Release builds do not wire the weather tick's probe yet (the owning
+/// lane's integration); tests cover the cache's behavior.
+#[cfg_attr(not(test), allow(dead_code))]
 struct MappedCache {
     entries: [MappedRegion; 16],
     len: usize,
     next: usize,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl MappedCache {
     const fn new() -> Self {
         Self {
@@ -173,6 +178,7 @@ fn mapped(addr: usize, len: usize, write: bool) -> bool {
         kind: u32,
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn VirtualQuery(
@@ -720,6 +726,7 @@ pub(crate) fn install(hash: &str, base: usize, size: usize, weather_hooked: bool
 
 // Check dynamic title pointers before forming references. The weather thread
 // owns the lifetime of the active table and its records throughout this hook.
+#[cfg_attr(not(test), allow(dead_code))]
 fn query_mapped_region(addr: usize, len: usize, write: bool) -> Option<MappedRegion> {
     #[repr(C)]
     struct MemoryBasicInformation {
