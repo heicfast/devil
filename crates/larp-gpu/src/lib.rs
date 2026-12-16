@@ -166,6 +166,7 @@ pub use host::{
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
+pub use draw::world_drawn_for;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.

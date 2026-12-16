@@ -4601,7 +4601,8 @@ function wireEvents(): void {
         syncSliderInPlace(key)
       } else if (percentageKeys.has(key)) {
         const choice = state.definitions.get(key)?.choices[idx]
-        if (choice) saveTitleSetting(key, choice, undefined, 180)        syncSliderInPlace(key)
+        if (choice) saveTitleSetting(key, choice, undefined, 180)
+        syncSliderInPlace(key)
       } else if (key === 'gamma') {
         saveTitleSetting(key, String(idx), undefined, 180)
         syncSliderInPlace(key)
