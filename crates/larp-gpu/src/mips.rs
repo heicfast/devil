@@ -2455,6 +2455,14 @@ struct Store {
     looked: Option<u64>,
     /// The kept-side ceiling at that look (zero without a budget).
     limit: u64,
+    /// The two-queue protection (lmb, [`crate::keptagain`]): a texture
+    /// asked for again soon after its drop is protected while used
+    /// regularly — the over-budget eviction stops thrashing what a scene
+    /// revisits.
+    again: crate::keptagain::Guard,
+    /// `(frame, passes this frame)`: a pass-over is counted per frame so
+    /// the whole store cannot be skipped in one trim.
+    passes: (u64, usize),
 }
 
 impl Store {
@@ -2464,6 +2472,10 @@ impl Store {
     fn find(&mut self, name: Name, key: &[u32; 14], texinfo: usize) -> Option<(Arc<Hosted>, Option<Arc<Hashes>>)> {
         let Some(s) = self.by_name.get_mut(&name) else {
             add(NOT_FOUND, 1);
+            if self.again.active() {
+                let limit = crate::keptagain::limit(self.kept.len());
+                self.again.asked((name.path, name.index, name.first), crate::keptagain::now_ms(), limit);
+            }
             return None;
         };
         if s.key != *key {
@@ -2486,7 +2498,12 @@ impl Store {
             add(FROM_SHOWN, 1);
         }
         s.users += 1;
-        Some((s.hosted.clone(), s.hashes.clone()))
+        let found = (s.hosted.clone(), s.hashes.clone());
+        if self.again.active() {
+            self.again.found((name.path, name.index, name.first), crate::keptagain::now_ms());
+            self.hold_share();
+        }
+        Some(found)
     }
 
     /// `hosted`, a complete texture of `name` that a handle shows from now
@@ -2540,6 +2557,10 @@ impl Store {
             return;
         }
         let frame = crate::frame::current();
+        if self.again.active() {
+            self.hold_share();
+            crate::keptagain::HOLDING.store(self.again.holding() as u64, Relaxed);
+        }
         if self.looked == Some(frame) {
             self.trim_to_limit(frame);
             return;
@@ -2601,8 +2622,54 @@ impl Store {
     }
 
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
+        let (&since, &name) = self.kept.first_key_value()?;
+        if self.again.active() && self.pass_over(name, since, frame) {
+            return Some(0);
+        }
         let (_, name) = self.kept.pop_first()?;
-        self.drop_named(frame, name)
+        let bytes = self.drop_named(frame, name)?;
+        if self.again.active() {
+            self.again.dropped((name.path, name.index, name.first), crate::keptagain::now_ms());
+            self.hold_share();
+        }
+        Some(bytes)
+    }
+
+    /// The protection's share of the kept store, trimmed to it.
+    fn hold_share(&mut self) {
+        if self.again.active() {
+            self.again.hold_to(crate::keptagain::limit(self.kept.len()));
+        }
+    }
+
+    /// A protected kept texture passes over this drop (lmb): it is kept as
+    /// if new — reinserted at the far end (`tick`) — and the next one goes.
+    /// At most the whole kept store passes in one frame, and only over a
+    /// nonzero limit.
+    fn pass_over(&mut self, name: Name, since: u64, frame: u64) -> bool {
+        if self.limit == 0 {
+            return false;
+        }
+        if self.passes.0 != frame {
+            self.passes = (frame, 0);
+        }
+        if self.passes.1 >= self.kept.len() {
+            return false;
+        }
+        self.hold_share();
+        let Some(bytes) = self.by_name.get(&name).map(|s| s.bytes) else { return false };
+        if !self.again.pass_over((name.path, name.index, name.first), bytes, crate::keptagain::now_ms()) {
+            return false;
+        }
+        self.passes.1 += 1;
+        self.kept.remove(&since);
+        self.tick += 1;
+        let tick = self.tick;
+        if let Some(s) = self.by_name.get_mut(&name) {
+            s.since = tick;
+        }
+        self.kept.insert(tick, name);
+        true
     }
 
     /// Kept texture `name`, out of [`Store::kept`] already, leaves the store

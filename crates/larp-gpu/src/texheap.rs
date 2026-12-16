@@ -127,6 +127,19 @@ pub(crate) fn block() -> u64 {
     ALLOCATOR.get().and_then(|a| a.as_ref()).map_or(BLOCK, |a| a.block)
 }
 
+/// The adapter's dedicated video memory (lmb, GPL-3.0-or-later, same
+/// lineage), read once the host exists; 0 before that or without any.
+pub(crate) fn card_vram() -> Option<u64> {
+    crate::host::host().map(|h| h.adapter_memory()).filter(|&v| v > 0)
+}
+
+/// A card this small (lmb's line, 10 GiB) compacts: its pools are made of
+/// smaller blocks (the compact path), so the kept-mip protection's
+/// two-queue behaviour is worth the bookkeeping there.
+pub(crate) fn compacting_card(dedicated: u64) -> bool {
+    dedicated != 0 && dedicated < 10 << 30
+}
+
 /// The allocator and its pools (the shim's `Heaps`), kept for the run.
 struct Allocator {
     raw: *mut c_void,
