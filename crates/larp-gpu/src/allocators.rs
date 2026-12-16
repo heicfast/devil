@@ -112,6 +112,13 @@ fn lock(pooled: &Pooled) -> std::sync::MutexGuard<'_, State> {
 /// Allocators reset, with no list recorded from them, by kind.
 static FREE: Mutex<[Vec<Arc<Pooled>>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
 
+/// How many allocators are kept for reuse now, for the card memory summary:
+/// each keeps the most it ever recorded, and on native Windows none is let
+/// go (`LARP_ALLOCATOR_RESETS`). (vodka #3630)
+pub(crate) fn pooled() -> usize {
+    FREE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Vec::len).sum()
+}
+
 /// Resets an allocator no lease and no thread holds and keeps it for reuse.
 /// (Nothing else can reach it: no thread takes it, no list is on it.)
 fn free(pooled: Arc<Pooled>) {
