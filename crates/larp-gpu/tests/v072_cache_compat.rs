@@ -226,7 +226,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements("),
             section(build, "fn replacements()", "compile_pending(jobs,"),
         ],
-        "5c17a95863adf11c389215bb47415e7b491f364fa99f64797fbd2ed19d180a6c",
+        "6df7d587831758ed4141826746ec2c5293bf52f4a905db7ef5f6c6427cd0270e",
     );
 }
 
