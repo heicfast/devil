@@ -21009,7 +21009,8 @@ fn can_append_prelude(unique: bool, write_mark: bool, separate: bool) -> bool {
 }
 
 // Test-only predicate for ab4dbab6's recording tests (callers live in the
-// test module); the lib build never reads it.
+// test module); the lib build never reads it. (Also landed by the racing
+// lane as 2656ea96; this port's duplicate gating dropped at rebase.)
 #[cfg(test)]
 fn single_card_list(dirty: bool, copies: bool, merge: bool) -> bool {
     (dirty || copies) && (!dirty || !copies || merge)
