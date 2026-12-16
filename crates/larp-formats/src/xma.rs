@@ -387,6 +387,11 @@ impl Bits<'_> {
     }
 
     fn signed(&mut self, n: u32) -> i32 {
+        // A zero-width signed field is zero, not a shift by 32 (which is
+        // undefined and panics in debug builds).
+        if n == 0 {
+            return 0;
+        }
         ((self.read(n) << (32 - n)) as i32) >> (32 - n)
     }
 
@@ -2338,6 +2343,27 @@ mod tests {
                 vec![0; (5 * FRAME_SAMPLES + FRAME_SAMPLES / 2) * channels]
             );
         }
+    }
+
+    /// A frame whose single subframe transmits coefficients with a zero-bit
+    /// quantisation step, so the decoder reads a zero-width signed field.
+    #[test]
+    fn zero_width_signed_field_decodes_without_panic() {
+        let mut d = Decoder::new(1, 48_000);
+        d.kernels = Kernels::select(Some("0"));
+        // A silent mono frame whose subframe sends coefficients, with the
+        // zero-width signed quantisation step in place of the usual six bits.
+        let body: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let bits = LENGTH_BITS as usize + body.len();
+        let mut data = vec![0u8; bits.div_ceil(8)];
+        data[..2].copy_from_slice(&((bits as u16) << 1).to_be_bytes());
+        for (i, &bit) in body.iter().enumerate() {
+            let pos = LENGTH_BITS as usize + i;
+            data[pos / 8] |= bit << (7 - pos % 8);
+        }
+        let mut out = Vec::new();
+        assert_eq!(d.decode(&data, bits, &mut out), Ok(()));
+        assert_eq!(out, vec![0; FRAME_SAMPLES]);
     }
 
     #[test]
