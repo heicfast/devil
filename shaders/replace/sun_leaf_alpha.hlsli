@@ -60,26 +60,34 @@
 ByteAddressBuffer sun_leaf_raw(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> sun_leaf_tex(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 
-// A byte offset through the raw view at view heap slot `slot`: plus the bytes the view begins before the
-// console's (t253), except where the sum passes 2^32 (shifted() of trace_shadow_rays.hlsli).
-uint sun_leaf_at(uint slot, uint off)
-{
-    uint s = view_shifts.Load<uint>(min(slot, 2097151u) * 4);
-    uint b = off + s;
-    return b < s ? off : b;
-}
-
-// The dword that holds byte `off` of the raw view at `slot`, bounded as the translation bounds it. The
-// slot is a lane's own (a record names it): indexed per lane.
+// The dword that holds byte `off` of the raw view at `slot`. The slot is a lane's own (a record names
+// it): indexed per lane. The stream's own size (GetDimensions, metadata only) bounds the read, as
+// Legend d1b2ab5's G09 validation does: a missing, short or misaligned stream reads as absent (0),
+// never as clamped garbage past its end.
 uint sun_leaf_word(uint slot, uint off)
 {
-    return sun_leaf_raw(NonUniformResourceIndex(slot)).Load<uint>(sun_leaf_at(slot, (min(off, 2147483584u) >> 2u) * 4));
+    uint s = view_shifts.Load<uint>(min(slot, 2097151u) * 4);
+    uint o = (min(off, 2147483584u) >> 2u) * 4;
+    uint size;
+    sun_leaf_raw(NonUniformResourceIndex(slot)).GetDimensions(size);
+    if (s > size || o + 4 > size - s)
+    {
+        return 0u;
+    }
+    return sun_leaf_raw(NonUniformResourceIndex(slot)).Load<uint>(s + o);
 }
 
 // The same of the records R, whose slot is the pass's, one for every lane.
 uint sun_leaf_record(uint records, uint off)
 {
-    return sun_leaf_raw(records).Load<uint>(sun_leaf_at(records, (min(off, 2147483584u) >> 2u) * 4));
+    uint o = (min(off, 2147483584u) >> 2u) * 4;
+    uint size;
+    sun_leaf_raw(records).GetDimensions(size);
+    if (o + 4 > size)
+    {
+        return 0u;
+    }
+    return sun_leaf_raw(records).Load<uint>(o);
 }
 
 // A view heap slot from a record's word: its low 27 bits, kept inside the title's slots.
