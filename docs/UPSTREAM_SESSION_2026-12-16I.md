@@ -51,7 +51,7 @@
 ## 最终状态（会话收尾）
 
 - 仓库 main 至 `6abc328`（并行通道的 handoff 文档之上）；本会话全部 9 个代码提交 + 2 个文档提交在其栈上
-- Windows CI：最后一次**已定裁决**为 success 系（729849a 绿基线延续），`41ca986`/`e0cc98b`/`6abc328` 的构建在本会话结束时刻仍在运行 —— 下一次会话开头应先取最新裁决（若红，日志拉取命令在 Session H 报告中已验证过）
+- Windows CI：本会话每次推送都取消了前一构建（多通道正常现象）；会话结束时刻 `3aaadda`（含**全部**本会话提交的合并尖）构建进行中，尚未定案 —— 下一次会话**第一件事**是取该裁决（命令：`curl -H auth …/actions/runs?per_page=30` 找最后一个 conclusion 非 cancelled 的 Windows build；红则拉 run logs，方法在 Session H 报告验证过）
 - `issue_mine_sessionI.json` 已带 6 条 session-I 处置标注（3464 fixed / 989 partially / 2486 fixed-by-merge / 2699 in-diagnosis / 3038 fixed-in-tree / 539 root-caused）
 - 下一会话队列（优先级序）：W4 剩余（PlaceholderSlot raw-SRV 缓存）、W3 剩余（sendprep 门控 + DEFER_CLOSE 默认）、0f331e0（VRAM 警报压力门控）、perf 桶剩余 ~350 个处置
 - 沙盒若再回收：`toolchain/env.sh` 尾部注释有完整恢复配方（rustup 1.98.1 minimal + windows-gnu target + clippy + mingw-w64-common/x86-64-dev 两个 deb 解包）
