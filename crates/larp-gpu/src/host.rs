@@ -12164,7 +12164,7 @@ impl Host {
                             }
                         };
                         if cardwait::mode() != cardwait::Mode::Off {
-                            cardwait::wait(self.event, "a synchronous submission", on_slow);
+                            cardwait::wait(self.event, "a synchronous submission", on_slow, unfinished_flights_fenced);
                         } else {
                             // The same wait decision in both builds: a failed
                             // event wait cannot retire what the submission
@@ -15226,7 +15226,6 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
 /// one's noted commands (each host queue runs its flights in order, so the
 /// card stands in that one or in the first of the other queue's). Said
 /// when a wait for the card does not end ([`wait_card`]).
-#[cfg(feature = "diagnostics")]
 fn unfinished_flights() {
     let Ok(line) = LINE.try_lock() else {
         tracing::warn!("unfinished: the line of flights is locked");
@@ -15238,6 +15237,46 @@ fn unfinished_flights() {
         return;
     }
     say_flights(&flights, "unfinished", 1, false);
+}
+
+/// The bound on a card wait aborted the run: the unfinished flights again,
+/// each with its queue fence's completed value against the value it awaits -
+/// a fence already past what a wait waits for is a lost signal (the layer's
+/// to fix), one short of it a card that stopped mid-run (the driver's to
+/// answer for). The discriminator vodka #2897's class was never given:
+/// 14 submissions started and not finished, no fence value named, no way
+/// to tell a lost wakeup from a stuck GPU.
+fn unfinished_flights_fenced() {
+    let Ok(line) = LINE.try_lock() else {
+        tracing::error!("unfinished at the bound: the line of flights is locked");
+        return;
+    };
+    let flights = flights_of(&line);
+    if flights.is_empty() {
+        tracing::error!("unfinished at the bound: no flight in the line");
+        return;
+    }
+    let Some(host) = host() else {
+        tracing::error!("unfinished at the bound: no host");
+        return;
+    };
+    for f in &flights {
+        // SAFETY: a plain query on the live device's fence.
+        let completed = unsafe { host.fences[f.queue].GetCompletedValue() };
+        let verdict = if completed >= f.fence {
+            "the fence is already past it (a lost signal)"
+        } else {
+            "the card has not reached it (the GPU is stuck)"
+        };
+        tracing::error!(
+            flight = f.number,
+            queue = f.queue,
+            awaited = f.fence,
+            completed,
+            "unfinished at the bound: {verdict}"
+        );
+    }
+    say_flights(&flights, "unfinished at the bound", 1, true);
 }
 
 /// Diagnostics: the rest of a wait for the card that already took long, in
@@ -15282,10 +15321,11 @@ fn wait_long(event: HANDLE, what: &str) {
 fn wait_card(event: HANDLE, what: &'static str) {
     let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
     if cardwait::mode() != cardwait::Mode::Off {
-        cardwait::wait(event, what, || {
-            #[cfg(feature = "diagnostics")]
-            unfinished_flights();
-        });
+        // Release builds name the flights too: say_flights keeps its own
+        // diagnostics-only internals cfg-gated, and the reporter of vodka
+        // #2897 had only counts at the abort - no flight named, no debug
+        // layer message - so the class had nothing to be attributed by.
+        cardwait::wait(event, what, unfinished_flights, unfinished_flights_fenced);
         return;
     }
     #[cfg(feature = "diagnostics")]

@@ -6088,7 +6088,7 @@ pub mod mips {
 
     #[test]
     fn water_set_alternates_single_and_dual_channel_targets() {
-        use super::water_shape;
+        use super::super::water_shape;
         use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D};
         let mut d = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: 256, Height: 256, MipLevels: 1,

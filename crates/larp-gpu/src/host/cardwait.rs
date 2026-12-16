@@ -34,8 +34,13 @@ fn bound() -> Option<Duration> {
 }
 
 /// Waits in one-second slices so removal and a stuck GPU are recognized
-/// before the title's own watchdog times out.
-pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
+/// before the title's own watchdog times out. `on_slow` runs once when the
+/// wait passes 5 s (the flight-naming breadcrumb), `on_bound` right before
+/// the bound aborts the run (the same flights, each with its queue fence's
+/// completed value against the value it awaits: a fence already past what
+/// a wait waits for is a lost signal, the layer's to fix; one short of it
+/// a card that stopped, the driver's to answer for - #2897's class).
+pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce(), on_bound: impl FnOnce()) {
     let mode = mode();
     let start = Instant::now();
     let bound = bound();
@@ -71,6 +76,7 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
         }
         let elapsed = start.elapsed();
         if bound.is_some_and(|bound| elapsed >= bound) {
+            on_bound();
             let context = format!(
                 "card wait for {what} exceeded LARP_CARD_WAIT_BOUND_S after {} s, submissions started {}, finished {}",
                 elapsed.as_secs(),
