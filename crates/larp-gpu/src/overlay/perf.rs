@@ -948,11 +948,19 @@ mod sampler {
 
         #[test]
         fn limiter_rows_fit_columns_and_the_simple_panel_shows_only_memory() {
-            use super::super::super::advisor::{Diagnosis, GpuFix, Usage};
+            use super::super::super::advisor::{Diagnosis, GpuFix, Usage, VramFix};
             let cases = [
                 Diagnosis::Measuring,
-                Diagnosis::VramFull { usage: Some(Usage { used: 9999 << 30, budget: 9999 << 30 }), rt_fit: false },
-                Diagnosis::VramFull { usage: None, rt_fit: false },
+                Diagnosis::VramFull {
+                    usage: Some(Usage { used: 9999 << 30, budget: 9999 << 30 }),
+                    fix: VramFix::NeuralRendering,
+                },
+                Diagnosis::VramFull {
+                    usage: Some(Usage { used: 9999 << 30, budget: 9999 << 30 }),
+                    fix: VramFix::RayReconstruction,
+                },
+                Diagnosis::VramFull { usage: None, fix: VramFix::TextureDetail },
+                Diagnosis::VramFull { usage: None, fix: VramFix::RayTracing },
                 Diagnosis::LowMemory { left: 1 << 30, shared: true },
                 Diagnosis::CompilingShaders { left: u64::MAX },
                 Diagnosis::FrameCap { cap: 240 },
