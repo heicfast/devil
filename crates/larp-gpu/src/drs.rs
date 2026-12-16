@@ -214,7 +214,8 @@ mod tests {
         reset(1);
         sample(Some(0.99), true);
         assert_eq!(MODE.load(Relaxed), 1);
-        assert!(state().is_some());
+        // One sample seeds the average without moving the mode.
+        assert!(DRIFT.lock().unwrap_or_else(|e| e.into_inner()).average.is_some());
     }
 
     #[test]
