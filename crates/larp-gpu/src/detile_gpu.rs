@@ -606,6 +606,15 @@ mod tests {
     }
 
     #[test]
+    fn detile_batch_defaults_on_and_accepts_kill_switches() {
+        assert!(batch_setting(None));
+        assert!(batch_setting(Some("1")));
+        for off in ["0", " off ", "FALSE", "No"] {
+            assert!(!batch_setting(Some(off)));
+        }
+    }
+
+    #[test]
     fn detile_wave_batches_each_arena_once_and_preserves_mixed_writes() {
         use Event::*;
         use Op::*;
