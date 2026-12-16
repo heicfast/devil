@@ -10808,13 +10808,9 @@ let cmd: ID3D12CommandList = list.cast()?;
         retire_unique_upload_buffers(
             drained.uploads.into_iter().filter_map(|upload| upload.buffer()),
         );
-        for handle in drained.mirrors {
-            crate::descriptor::remake(handle, crate::descriptor::host::By::Drain);
-        }
+        crate::descriptor::remake_batch(&drained.mirrors, crate::descriptor::host::By::Drain, false);
         // (`LARP_FILLED_LEVELS`) Slots whose texture's first level with bytes changed.
-        for handle in drained.remakes {
-            crate::descriptor::remake(handle, crate::descriptor::host::By::Drain);
-        }
+        crate::descriptor::remake_batch(&drained.remakes, crate::descriptor::host::By::Drain, true);
     }
 
     /// [`Host::texture_send`]'s part for the mip handles (`crate::mips`):
@@ -11107,9 +11103,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         drop(shows);
         let slots = crate::texevents::slots_showing_batch(&handles);
         crate::mips::remade(slots.len() as u64);
-        for slot in slots {
-            crate::descriptor::remake(slot, crate::descriptor::host::By::Drain);
-        }
+        crate::descriptor::remake_batch(&slots, crate::descriptor::host::By::Drain, true);
     }
 
     /// Ahead of submission `number`'s lists: the uploads of
