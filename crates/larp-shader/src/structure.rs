@@ -308,11 +308,25 @@ impl Bools {
         let mask = self.buckets.len() - 1;
         let mut cur = self.buckets[h & mask];
         while cur != u32::MAX {
-            let entry = self.nodes[cur as usize];
-            if entry.0 == v && entry.1 == lo && entry.2 == hi {
+            // Vodka #2067: with the host's memory gone (0x8007000E from
+            // pipeline creation, then failed allocations) a chain link can
+            // read as a value no `mk` or `grow_buckets` ever wrote. Failing
+            // the program beats killing the worker: the caller sees
+            // `overflow` and fails this one program.
+            let Some(&(entry_v, entry_lo, entry_hi)) = self.nodes.get(cur as usize) else {
+                self.overflow = true;
+                return Bool::FALSE;
+            };
+            if entry_v == v && entry_lo == lo && entry_hi == hi {
                 return Bool(cur);
             }
-            cur = self.next[cur as usize];
+            match self.next.get(cur as usize) {
+                Some(&next) if next == u32::MAX || (next as usize) < self.nodes.len() => cur = next,
+                _ => {
+                    self.overflow = true;
+                    return Bool::FALSE;
+                }
+            }
         }
         if self.nodes.len() >= MAX_NODES {
             // The caller fails once it sees `overflow`.
@@ -1932,6 +1946,27 @@ mod implication_tests {
             assert_eq!(b.and(x, y), both);
         }
         assert_eq!(b.nodes.len(), nodes);
+    }
+
+    /// Vodka #2067: a chain link the tables never wrote (host memory gone)
+    /// fails the program instead of panicking the worker.
+    #[test]
+    fn a_corrupted_bucket_fails_the_program_not_the_worker() {
+        let mut b = Bools::new();
+        let x = b.atom(Atom::Lane(Value(0)), 0);
+        let y = b.atom(Atom::Lane(Value(1)), 0);
+        assert_ne!(b.and(x, y), Bool::FALSE);
+        // The walk reads the bucket head before anything else.
+        b.buckets.iter_mut().for_each(|h| *h = 4026531839); // 0xEFFFFFFF, as the report
+        let r = b.and(x, y);
+        assert_eq!(r, Bool::FALSE);
+        assert!(b.overflow);
+        // A next pointer past the table's end is refused the same way.
+        b.overflow = false;
+        b.buckets[0] = 0;
+        b.next[0] = 4026531839;
+        assert_eq!(b.and(x, y), Bool::FALSE);
+        assert!(b.overflow);
     }
 }
 
