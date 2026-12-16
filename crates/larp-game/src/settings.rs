@@ -396,6 +396,18 @@ const HDR_LEVELS: &[Choice] = numbers![
 /// Nits for the interface's white on an HDR10 output (BT.2408 puts it at 203).
 const HDR_PAPER_WHITES: &[Choice] = numbers![80, 100, 120, 150, 180, 203, 250, 300, 400, 500];
 
+/// Nits for the title's HDR peak brightness.
+const HDR_PEAKS: &[Choice] = numbers![
+    400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000,
+    2500, 3000, 4000,
+];
+/// The title's 0 to 100 HDR sliders, in steps of 5.
+const HDR_LEVELS: &[Choice] = numbers![
+    0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+];
+/// Nits for the interface's white on an HDR10 output (BT.2408 puts it at 203).
+const HDR_PAPER_WHITES: &[Choice] = numbers![80, 100, 120, 150, 180, 203, 250, 300, 400, 500];
+
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
 }

@@ -491,6 +491,9 @@ export const graphicsTabFields: string[] = [
   'hidePipelineBanner',
 ]
 
+/** HDR picture sliders, used only while HDR10 is on. The first and last are in nits. (vodka #1287/#1538) */
+export const hdrSliderFields: string[] = ['hdr_peak_brightness', 'hdr_black_level', 'hdr_brightness', 'hdr_paper_white']
+
 /** DualSense options shown on the Controls page. */
 
 /** HDR picture sliders, used only while HDR10 is on. The first and last are in nits. */
@@ -831,15 +834,4 @@ export function fovSlider(
   defaultLabel: string,
   format = (choice: string) => `${choice}°`,
 ) {
-  const index = choices.indexOf(value) + 1
-  const max = choices.length
-  return {
-    index, min: 0, max, isDefault: index === 0,
     text: index ? format(choices[index - 1]) : defaultLabel,
-    pct: max ? 100 * index / max : 0,
-  }
-}
-
-export function fovSetting(choices: string[], position: number): string {
-  return choices[position - 1] ?? 'default'
-}
