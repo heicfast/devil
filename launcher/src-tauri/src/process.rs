@@ -90,15 +90,40 @@ fn ps_single_quote(text: &str) -> String {
     quoted
 }
 
+/// What an elevated `nvprofile` run came to: the driver settings were
+/// applied, are unavailable (the runtime's exit 3: nothing to apply the
+/// profile to), or the run failed (a declined UAC prompt exits 1223,
+/// not `exit $null`). (PR #3548, adapted: the launcher must not claim
+/// success when the settings are unavailable.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NvProfileAttempt {
+    Applied,
+    Unavailable,
+    Failed,
+}
+
+impl NvProfileAttempt {
+    fn from_exit_code(code: Option<i32>) -> Self {
+        match code {
+            Some(0) => Self::Applied,
+            Some(3) => Self::Unavailable,
+            _ => Self::Failed,
+        }
+    }
+}
+
+pub(crate) const NVPROFILE_UNAVAILABLE: &str =
+    "NVIDIA driver settings are unavailable. The shader profile was not applied.";
+
 /// A declined UAC prompt exits 1223 (ERROR_CANCELLED), not `exit $null` (0).
 #[cfg(windows)]
-pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> bool {
+pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> NvProfileAttempt {
     let script = format!(
         "try {{ $p = Start-Process -FilePath {} -ArgumentList 'nvprofile' -WorkingDirectory {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode",
         ps_single_quote(&exe.to_string_lossy()),
         ps_single_quote(&root.to_string_lossy()),
     );
-    command("powershell.exe")
+    let status = command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -107,13 +132,13 @@ pub(crate) fn run_nvprofile_elevated(exe: &Path, root: &Path) -> bool {
             "-Command",
             &script,
         ])
-        .status()
-        .is_ok_and(|s| s.success() || s.code() == Some(3))
+        .status();
+    NvProfileAttempt::from_exit_code(status.ok().and_then(|s| s.code()))
 }
 
 #[cfg(not(windows))]
-pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
-    false
+pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> NvProfileAttempt {
+    NvProfileAttempt::Failed
 }
 
 /// Warns in the launcher console before Play / Prepare Shaders when foreign
@@ -202,10 +227,14 @@ fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
     if status.code() == Some(2) {
         output.message("Applying NVIDIA driver shader profile (UAC prompt)…");
         output.note("NVIDIA driver shader heap profile needs one-time administrator approval.");
-        if run_nvprofile_elevated(exe, root) {
-            output.note("NVIDIA driver shader heap profile applied.");
-        } else {
-            output.note("Skipped NVIDIA driver shader heap profile (elevation canceled or failed); continuing launch.");
+        match run_nvprofile_elevated(exe, root) {
+            NvProfileAttempt::Applied => output.note("NVIDIA driver shader heap profile applied."),
+            NvProfileAttempt::Unavailable => {
+                output.note(NVPROFILE_UNAVAILABLE);
+            }
+            NvProfileAttempt::Failed => {
+                output.note("Skipped NVIDIA driver shader heap profile (elevation canceled or failed); continuing launch.");
+            }
         }
     }
 }
@@ -1371,7 +1400,7 @@ impl Runner {
             && !self.active.lock().unwrap().cancelled
         {
             output.message("Applying NVIDIA shader profile (UAC prompt)…");
-            if run_nvprofile_elevated(&config.paths.larp_exe, root) {
+            if run_nvprofile_elevated(&config.paths.larp_exe, root) != NvProfileAttempt::Failed {
                 let mut recheck = prepare_command(config, root, kind)?;
                 recheck.arg("nvprofile");
                 return self.execute(recheck, output, false);
@@ -1828,6 +1857,16 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_command_noop_is_distinct_from_an_applied_profile() {
+        // (PR #3548, adapted: exit 3 is unavailable, not success.)
+        assert_eq!(NvProfileAttempt::from_exit_code(Some(0)), NvProfileAttempt::Applied);
+        assert_eq!(NvProfileAttempt::from_exit_code(Some(3)), NvProfileAttempt::Unavailable);
+        for code in [None, Some(1), Some(2), Some(1223)] {
+            assert_eq!(NvProfileAttempt::from_exit_code(code), NvProfileAttempt::Failed);
+        }
+    }
 
     const HOST: &str = "2026-12-12T10:41:33.655710Z ERROR larp_gpu::host: host device: no D3D12 device; command lists will not run error=Fehler (0x887E0003)";
     const SDK: &str = "Error: The D3D12 SDK version configuration of the host exe is invalid.";
