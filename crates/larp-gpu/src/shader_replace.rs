@@ -377,11 +377,13 @@ pub(crate) fn needs_shadow_od(vendor: u32, name: &str, umd: impl FnOnce() -> Opt
     if !blackwell {
         return false;
     }
-    // DXGI 32.0.16.1692 corresponds to NVIDIA 616.92.
+    // DXGI 32.0.16.1692 corresponds to NVIDIA 616.92. The compiler OOM
+    // (#249, #552, #576) is not fixed in the 621 line: every driver from
+    // 616 on picks the -Od sidecar instead of the optimized build.
     umd().is_some_and(|version| {
         let build = ((version >> 16) & 0xffff) as u32;
         let revision = (version & 0xffff) as u32;
-        revision < 10_000 && (61600..62100).contains(&((build % 10) * 10_000 + revision))
+        revision < 10_000 && (build % 10) * 10_000 + revision >= 61_600
     })
 }
 
@@ -1800,7 +1802,11 @@ mod tests {
     fn shadow_guard_requires_native_blackwell_and_an_affected_driver() {
         let name = "NVIDIA GeForce RTX 5070 Ti";
         let umd = |revision: u64| (32u64 << 48) | (16u64 << 16) | revision;
-        for (revision, expected) in [(1599, false), (1600, true), (1692, true), (2099, true), (2100, false)] {
+        // The 621 line too: the compiler OOM the guard is for is not fixed
+        // there (the -Od sidecar is the safe pick on it as on 616-620).
+        for (revision, expected) in
+            [(1599, false), (1600, true), (1692, true), (2099, true), (2100, false), (2147, true), (2999, true)]
+        {
             assert_eq!(needs_shadow_od(0x10de, name, || Some(umd(revision))), expected);
         }
         assert!(!needs_shadow_od(0x10de, name, || None));
