@@ -70,3 +70,12 @@
 - **磁盘**：target/x86_64-pc-windows-gnu/debug/incremental 会涨到 3.7G 填满根分区 — 会话中定期 `rm -rf` 它（仅重建成本）
 - harvest/ 四个克隆：larp(vodka)、lmb、legend、larpcity — 全部只读参考
 - **cwd 漂移教训**：所有脚本用绝对路径；shell 的 cwd 会在 harvest 与 devil 之间漂移
+
+
+## 六、会话收尾状态（追加）
+
+- 本窗口（Session J 后半）推送：`1292fad`（探针修复）、`156149b`（Legend G02 / lmb #9 DLSS 曝光）、`ae4463f`（G06 FMA 拆分）、`7cbf809`（G03 浅水清零）、`82e0861`（G05 级别验证）、`a6726af`（记录簿 docs）、`74b2370`（并行通道遗留的 release 构建 cfg(test) 红修复）
+- vodka 0f331e0（VRAM 警报压力门控）、bfc640e（F10 拆分）、164d9fa（启动器 GPU 架构）已由并行通道以 8536eb0/b90fa72/5882a08 落地 — 勿重做
+- CI：74b2370 的 Windows 构建验证中（此前 a097a30 红于 rain.rs 的 cfg(test)，已修）
+- #3641 三个崩溃签名已诊断（记录簿第三节）；下一步 = FG present 链的驱动内读保留页 + 冷缓存标题代码读，候选缓解已列
+- 磁盘注意：windows-gnu debug/incremental 会涨满根分区（已清一次 3.7G）
