@@ -29,7 +29,13 @@ struct Fields {
 impl Fields {
     fn host(&self) -> D3D12_SAMPLER_DESC {
         let linear = |f: u32| u32::from(f == 1 || f == 3);
-        let aniso = self.mag >= 2 || self.min >= 2;
+        // CreateSamplerX encodes point sampling as ANISO_POINT on both
+        // axes. At 1x this is one point tap. D3D12's anisotropic filter
+        // would blend neighbouring texels and force linear mip filtering
+        // (Legend: the ANISO_POINT blur of the title's real point
+        // samplers — roads and signs, sharper by not pretending).
+        let point_1x = self.mag == 2 && self.min == 2 && self.anisotropy == 1;
+        let aniso = !point_1x && (self.mag >= 2 || self.min >= 2);
         // The console compares when the instruction says so, with the
         // sampler's function; the host needs a comparison sampler for that.
         // A sampler given a real test (less ... greater-or-equal) is one;
@@ -113,6 +119,11 @@ fn secondary_bias(bits: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{console, secondary_bias};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT,
+        D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR,
+        D3D12_FILTER_MINIMUM_MIN_MAG_MIP_POINT,
+    };
 
     fn point_1x() -> [u32; 27] {
         let mut words = [0; 27];
@@ -176,5 +187,39 @@ mod tests {
         assert_eq!(console(&words).MipLODBias, -2.0625);
         words[11] = 0.03125_f32.to_bits();
         assert_eq!(console(&words).MipLODBias, -1.53125);
+    }
+
+    /// Legend's ANISO_POINT fix: at 1x the tap is one point, so the host
+    /// filter stays MIN_MAG_MIP_POINT (with the requested mip filter and
+    /// the comparison/reduction encodings intact), not anisotropic.
+    #[test]
+    fn one_tap_point_preserves_the_requested_mip_filter() {
+        let mut words = point_1x();
+        let desc = console(&words);
+        assert_eq!(desc.Filter, D3D12_FILTER_MIN_MAG_MIP_POINT);
+        assert_eq!(
+            (desc.MinLOD, desc.MaxLOD, desc.MaxAnisotropy),
+            (0.0, 12.0, 1)
+        );
+        words[3] = 2;
+        assert_eq!(
+            console(&words).Filter,
+            D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR
+        );
+    }
+
+    #[test]
+    fn one_tap_point_keeps_comparison_and_reduction() {
+        let mut words = point_1x();
+        words[16] = D3D12_COMPARISON_FUNC_LESS_EQUAL.0 as u32;
+        assert_eq!(
+            console(&words).Filter,
+            D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
+        );
+        words[5] = 1;
+        assert_eq!(
+            console(&words).Filter,
+            D3D12_FILTER_MINIMUM_MIN_MAG_MIP_POINT
+        );
     }
 }
