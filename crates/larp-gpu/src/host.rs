@@ -894,6 +894,7 @@ fn sweep() {
     crate::shadow::trim_uploads(finished, now);
     crate::heapfeed::trim_uploads(finished, now);
     crate::keptagain::second();
+    crate::mips::trim_if_needed();
 }
 
 /// Detach completed leases while the pool is locked. The native allocator

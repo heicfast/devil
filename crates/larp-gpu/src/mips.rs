@@ -2746,6 +2746,28 @@ pub(crate) fn kept_bytes() -> u64 {
     KEPT_BYTES.load(Relaxed)
 }
 
+/// Periodic sweep hook (after `keptagain::second` in the host sweep): trims
+/// kept mip textures when the card approaches or exceeds its budget target,
+/// even when no mip handle was released since the last frame - the
+/// #1445/#1687 VRAM-creep class, where kept mips ratchet up while every
+/// release-driven trim path stays quiet. (lmb v0.6.2 `trim_if_needed`,
+/// adapted: `keptagain::second` already runs at the top of this fork's
+/// sweep, and lmb's 30 s compaction log line rides this fork's own
+/// drivercache path instead; `Store::trim` deduplicates by frame, so a
+/// sweep call between submissions costs one figures query at most.)
+pub(crate) fn trim_if_needed() {
+    let tight = crate::cardmem::figures()
+        .is_some_and(|f| f.used.saturating_add(f.reserve()) >= f.target());
+    if !tight {
+        return;
+    }
+    with_mips(|m| {
+        if !m.store.kept.is_empty() {
+            m.store.trim();
+        }
+    });
+}
+
 /// The store's look at the card's memory once per frame (`Host::mips_send`,
 /// larpcity #3035): avoids acquiring the global `MIPS` mutex on every split
 /// submission within the same frame. Check the pools at most once a frame,
