@@ -1805,7 +1805,7 @@ mod tests {
         // The 621 line too: the compiler OOM the guard is for is not fixed
         // there (the -Od sidecar is the safe pick on it as on 616-620).
         for (revision, expected) in
-            [(1599, false), (1600, true), (1692, true), (2099, true), (2100, false), (2147, true), (2999, true)]
+            [(1599, false), (1600, true), (1692, true), (2099, true), (2100, true), (2147, true), (2999, true)]
         {
             assert_eq!(needs_shadow_od(0x10de, name, || Some(umd(revision))), expected);
         }
