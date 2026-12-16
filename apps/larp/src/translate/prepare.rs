@@ -1022,6 +1022,7 @@ mod tests {
         let mut prepared = Vec::new();
         let (n, _) = scan(
             &paths,
+            None,
             |bytes, _, _| {
                 prepared.push(bytes);
                 Ok(())
@@ -1053,6 +1054,7 @@ mod tests {
         assert_eq!(
             scan(
                 &paths,
+                None,
                 |bytes, _, _| {
                     prepared.push(bytes);
                     Ok(())
@@ -1072,7 +1074,7 @@ mod tests {
 
     #[test]
     fn empty_scan_ends_immediately() {
-        let (count, _) = scan(&[], |_, _, _| unreachable!(), |_, _| unreachable!()).unwrap();
+        let (count, _) = scan(&[], None, |_, _, _| unreachable!(), |_, _| unreachable!()).unwrap();
         assert_eq!(count, 0);
     }
 
@@ -1312,6 +1314,7 @@ mod tests {
                     });
                     let result = scan_with_interval(
                         std::slice::from_ref(path),
+                        None,
                         Duration::from_millis(10),
                         |bytes, hash, on_wait| {
                             submitted += 1;
@@ -1450,6 +1453,7 @@ mod tests {
                 let mut reporter = ScanReporter::new(|line| lock(reports).push(line));
                 scan_with_interval(
                     std::slice::from_ref(path),
+                    None,
                     Duration::ZERO,
                     |bytes, hash, on_wait| {
                         let n = submitted.fetch_add(1, Ordering::AcqRel) + 1;
