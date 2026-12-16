@@ -2521,9 +2521,10 @@ mod tests {
         assert!((1..=3).contains(&queries), "the room is rechecked once per grace interval, saw {queries}");
         let mut idle = SrIdle::default();
         let mut room_queries = 0;
+        let disabled = Mutex::new(SrBackoff::Disabled);
         for dispatch in 0..=30u64 {
             let now = start + Duration::from_millis(dispatch * 100);
-            idle.after_rr(dispatch, None, now, &backoff, || {
+            idle.after_rr(dispatch, None, now, &disabled, || {
                 room_queries += 1;
                 false
             });

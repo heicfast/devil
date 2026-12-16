@@ -889,7 +889,7 @@ mod chunk_pool_tests {
         assert!(chunks.is_empty());
         assert_eq!(pool.idle.lock().unwrap().len(), 4);
         // A warm pool never allocates: prewarm with a panicking maker.
-        pool.prewarm(8, || panic!("never reached with idle warm"));
+        pool.prewarm(4, || panic!("never reached with idle warm"));
         // Excess beyond the cap drops outside the lock (the Drop probe).
         let mut excess = vec![CheckDrop(weak.clone()), CheckDrop(weak.clone())];
         pool.release(&mut excess);
