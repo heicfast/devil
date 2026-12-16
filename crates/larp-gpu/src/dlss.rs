@@ -46,8 +46,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, AcqRel, Relaxed, Release}};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
@@ -480,6 +480,11 @@ pub(crate) type CreateFeature =
 pub(crate) type EvaluateFeature =
     unsafe extern "C" fn(list: *mut c_void, handle: *const c_void, params: *const Params, progress: *const c_void) -> u32;
 pub(crate) type ReleaseFeature = unsafe extern "C" fn(handle: *mut c_void) -> u32;
+// Note: `_nvngx.dll`'s direct `NVSDK_NGX_D3D12_Shutdown1` export takes a second
+// out-parameter (`remaining: *mut u32`, written unconditionally to report how
+// many initialized devices remain — NVIDIA's static `nvsdk_ngx_d.lib` wrapper
+// supplies this local pointer so it knows when to unload `_nvngx.dll`).
+type Shutdown1 = unsafe extern "C" fn(device: *mut c_void, remaining: *mut u32) -> u32;
 type LogCallback = unsafe extern "C" fn(message: *const u8, level: u32, feature: i32);
 
 /// `NVSDK_NGX_FeatureCommonInfo`.
@@ -630,10 +635,20 @@ pub(crate) struct Ngx {
     pub(crate) create: CreateFeature,
     pub(crate) evaluate: EvaluateFeature,
     pub(crate) release: ReleaseFeature,
+    shutdown1: Option<Shutdown1>,
+    device: usize,
+    _common_info: OwnedCommonInfo,
     pub(crate) layout: Layout,
     preset: u32,
     negate_jitter: bool,
     rr_available: bool,
+}
+
+/// Backing storage kept alive for `NVSDK_NGX_FeatureCommonInfo` without leaking.
+struct OwnedCommonInfo {
+    _wide_paths: Vec<Box<[u16]>>,
+    _path_ptrs: Box<[*const u16]>,
+    _info: Box<CommonInfo>,
 }
 
 // SAFETY: function pointers into the core, and plain values.
@@ -643,9 +658,107 @@ unsafe impl Sync for Ngx {}
 
 static NGX: OnceLock<Ngx> = OnceLock::new();
 
-/// The core, once [`prepare`] made it ready.
+/// Set once [`begin_shutdown`] starts tearing down NGX for the host device.
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+/// Set once `NVSDK_NGX_D3D12_Shutdown1` has been invoked.
+static SHUTDOWN_DONE: AtomicBool = AtomicBool::new(false);
+/// Number of NGX evaluations recorded into command lists that have not
+/// retired yet.
+static IN_FLIGHT_EVALS: AtomicUsize = AtomicUsize::new(0);
+
+struct EvalGuard;
+
+impl EvalGuard {
+    fn new() -> Self {
+        IN_FLIGHT_EVALS.fetch_add(1, Release);
+        Self
+    }
+}
+
+impl Drop for EvalGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT_EVALS.fetch_sub(1, Release);
+    }
+}
+
+/// Number of NGX evaluations currently recorded in unretired command lists.
+pub(crate) fn in_flight_evals() -> usize {
+    IN_FLIGHT_EVALS.load(Acquire)
+}
+
+/// Live DLSS Super Resolution features tracked weakly so [`finish_shutdown`]
+/// releases every feature via `NVSDK_NGX_D3D12_ReleaseFeature` before invoking
+/// `NVSDK_NGX_D3D12_Shutdown1` (even when the title exits without calling
+/// `ffxDestroyContext`).
+static LIVE_FEATURES: Mutex<Vec<Weak<Feature>>> = Mutex::new(Vec::new());
+
+/// The core, once [`prepare`] made it ready (and before [`begin_shutdown`]).
+/// Used for creating or evaluating features; returns `None` once shutdown starts.
 pub(crate) fn ngx() -> Option<&'static Ngx> {
+    if SHUTDOWN.load(Acquire) {
+        return None;
+    }
     NGX.get()
+}
+
+/// NGX for releasing an existing feature handle before `NVSDK_NGX_D3D12_Shutdown1`
+/// has run. Must be called under [`lock`]; returns `None` once `Shutdown1` has begun.
+pub(crate) fn ngx_for_release() -> Option<&'static Ngx> {
+    if SHUTDOWN_DONE.load(Acquire) {
+        return None;
+    }
+    NGX.get()
+}
+
+/// Phase 1 of NGX shutdown: prevents any new NGX feature creations or
+/// evaluations from being recorded into command lists. Returns `true` when
+/// NGX was initialized on this device.
+pub(crate) fn begin_shutdown() -> bool {
+    if NGX.get().is_none() {
+        return false;
+    }
+    let _held = lock();
+    SHUTDOWN.store(true, Release);
+    true
+}
+
+/// Phase 2 of NGX shutdown: releases all remaining live DLSS features and
+/// then invokes `NVSDK_NGX_D3D12_Shutdown1`, after the caller has drained all
+/// in-flight NGX command lists from the GPU.
+pub(crate) fn finish_shutdown() {
+    let Some(ngx) = NGX.get() else { return };
+    // Collect live features before taking `LOCK` so lock ordering stays acyclic.
+    let live: Vec<Arc<Feature>> = {
+        let mut tracked = LIVE_FEATURES.lock().unwrap_or_else(|e| e.into_inner());
+        tracked.drain(..).filter_map(|w| w.upgrade()).collect()
+    };
+    let _held = lock();
+    if SHUTDOWN_DONE.swap(true, AcqRel) {
+        return;
+    }
+    let mut released_count = 0usize;
+    for feature in &live {
+        if feature.release_locked(ngx) {
+            released_count += 1;
+        }
+    }
+    if released_count != 0 {
+        tracing::info!(features = released_count, "DLSS: released live features before NGX shutdown");
+    }
+    if let Some(shutdown1) = ngx.shutdown1 {
+        let mut remaining: u32 = 0;
+        // SAFETY: `device` is the live host D3D12 device passed to `Init_ProjectID`,
+        // `remaining` is a valid writable `u32` required by `_nvngx.dll`'s internal
+        // `Shutdown1(ID3D12Device*, uint32_t*)` ABI, all in-flight NGX command lists
+        // have completed on the GPU, all live features have been released, and `LOCK`
+        // prevents concurrent NGX calls.
+        let result = unsafe { shutdown1(ngx.device as *mut c_void, &mut remaining) };
+        if succeeded(result) {
+            tracing::info!(remaining, "DLSS: NGX shut down cleanly (NVSDK_NGX_D3D12_Shutdown1)");
+        } else {
+            tracing::warn!(result = format_args!("{result:#x}"), remaining, "DLSS: NVSDK_NGX_D3D12_Shutdown1 returned an error");
+        }
+    }
 }
 
 pub fn rr_available() -> bool {
@@ -847,6 +960,11 @@ pub fn prepare() -> Result<String, String> {
     let create = export(module, c"NVSDK_NGX_D3D12_CreateFeature")?;
     let evaluate = export(module, c"NVSDK_NGX_D3D12_EvaluateFeature")?;
     let release = export(module, c"NVSDK_NGX_D3D12_ReleaseFeature")?;
+    // Optional: an older core without the export still shuts down through
+    // the feature-release path, just without Shutdown1's own cleanup.
+    let shutdown1: Option<Shutdown1> = export(module, c"NVSDK_NGX_D3D12_Shutdown1")
+        .ok()
+        .map(|f| unsafe { std::mem::transmute::<usize, Shutdown1>(f) });
     // SAFETY: the core's exports, of these signatures (`nvsdk_ngx.h`).
     let (init, get_capability, allocate, destroy, create, evaluate, release): (
         InitProjectId,
@@ -884,23 +1002,22 @@ pub fn prepare() -> Result<String, String> {
         }
     }
     // Kept for the run: NGX may look in these folders after init returns.
-    let paths: &'static [*const u16] = Box::leak(
-        model
-            .iter()
-            .chain(&extra_dirs)
-            .map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr())
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-    );
+    // Owned by the `Ngx` from here on — no leaks (Legend cc1a33f).
+    let wide_paths: Vec<Box<[u16]>> = model
+        .iter()
+        .chain(&extra_dirs)
+        .map(|p| wide(p).into_boxed_slice())
+        .collect();
+    let path_ptrs: Box<[*const u16]> = wide_paths.iter().map(|p| p.as_ptr()).collect();
     let log = std::env::var_os("LARP_DLSS_LOG").is_some_and(|v| v == "1");
-    let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
-        paths: if paths.is_empty() { std::ptr::null() } else { paths.as_ptr() },
-        path_count: paths.len() as u32,
+    let info: Box<CommonInfo> = Box::new(CommonInfo {
+        paths: if path_ptrs.is_empty() { std::ptr::null() } else { path_ptrs.as_ptr() },
+        path_count: path_ptrs.len() as u32,
         internal: std::ptr::null_mut(),
         log: log.then_some(ngx_log as LogCallback),
         log_level: u32::from(log),
         other_sinks_off: false,
-    }));
+    });
     // NGX writes its own files (logs) under this folder.
     let data = wide(&std::env::temp_dir().to_string_lossy());
     // A project identifier of ours (GUID form), engine "custom".
@@ -915,7 +1032,7 @@ pub fn prepare() -> Result<String, String> {
             data.as_ptr(),
             host.device.as_raw(),
             NGX_VERSION_API,
-            info,
+            info.as_ref(),
         )
     };
     if !succeeded(result) {
@@ -959,6 +1076,9 @@ pub fn prepare() -> Result<String, String> {
         create,
         evaluate,
         release,
+        shutdown1,
+        device: host.device.as_raw() as usize,
+        _common_info: OwnedCommonInfo { _wide_paths: wide_paths, _path_ptrs: path_ptrs, _info: info },
         layout,
         preset,
         negate_jitter,
@@ -990,6 +1110,8 @@ pub fn mode_picked(picked: u32, answered: u32) {
 struct Feature {
     handle: usize,
     params: usize,
+    /// Idempotent release: set once `NVSDK_NGX_D3D12_ReleaseFeature` ran.
+    released: AtomicBool,
     /// Render and output size it was made for.
     render: [u32; 2],
     output: [u32; 2],
@@ -1002,12 +1124,17 @@ struct Feature {
     last_evaluated: AtomicU64,
 }
 
-impl Drop for Feature {
-    fn drop(&mut self) {
-        let Some(ngx) = NGX.get() else { return };
-        let _held = lock();
+impl Feature {
+    /// Releases the NGX handle and parameter map once. Caller must hold
+    /// [`lock`] and guarantee no GPU command list still references this
+    /// feature.
+    fn release_locked(&self, ngx: &Ngx) -> bool {
+        if self.released.swap(true, AcqRel) {
+            return false;
+        }
         // SAFETY: a handle and a map from the core, used by nothing that is
-        // still to run (every list that evaluated it held a share).
+        // still to run (every list that evaluated it held a share, or the GPU
+        // was drained before shutdown).
         unsafe {
             let result = (ngx.release)(self.handle as *mut c_void);
             if !succeeded(result) {
@@ -1016,6 +1143,15 @@ impl Drop for Feature {
             (ngx.destroy)(self.params as *mut Params);
         }
         RELEASED.fetch_add(1, Relaxed);
+        true
+    }
+}
+
+impl Drop for Feature {
+    fn drop(&mut self) {
+        let Some(ngx) = ngx_for_release() else { return };
+        let _held = lock();
+        self.release_locked(ngx);
     }
 }
 
@@ -1433,6 +1569,7 @@ fn make_feature(
     Some(Feature {
         handle: handle as usize,
         params: params as usize,
+        released: AtomicBool::new(false),
         render,
         output,
         quality,
@@ -1545,6 +1682,13 @@ fn ensure_feature(
         let _held = lock();
         make_feature(ngx, ctx, raw, request).map(Arc::new)
     };
+    if let Some(feature) = feature.as_ref() {
+        // Tracked weakly so finish_shutdown can release strays before
+        // NVSDK_NGX_D3D12_Shutdown1 (Legend cc1a33f).
+        let mut tracked = LIVE_FEATURES.lock().unwrap_or_else(|e| e.into_inner());
+        tracked.retain(|w| w.strong_count() > 0);
+        tracked.push(Arc::downgrade(feature));
+    }
     slot.refused = feature.is_none().then_some(request);
     let old = std::mem::replace(&mut slot.feature, feature.clone());
     // Dropping the last share calls NGX and takes its lock.
@@ -2011,7 +2155,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         pre_exposure,
         frame_ms,
     );
-    let Some(ngx) = NGX.get() else { return FFX_ERROR };
+    let Some(ngx) = ngx() else { return FFX_ERROR };
     let mut evaluated_reset = None;
     let mut ran = false;
     let (title_color, title_depth, title_vectors) = (color, depth, vectors);
@@ -2091,6 +2235,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 let vtc = view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted);
                 let rr_reset = reset || crate::rr::switching(true);
                 let rr_reactive = bias_mask::for_dispatch(true, reactive, guides.reactive.as_ref().map(Interface::as_raw));
+                let guard = EvalGuard::new();
                 let result = {
                     let _held = lock();
                     evaluate_with_history(&feature.last_evaluated, dispatch, rr_reset, |reset| {
@@ -2109,7 +2254,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     })
                 };
                 state.after_foreign(list);
-                list.hold(Box::new(feature));
+                list.hold(Box::new((feature, guard)));
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
                     let keep = keep_sr_with_rr();
@@ -2166,6 +2311,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             crate::cardzones::own(list, "layer: DLSS upscale");
             let sr_reset = reset || crate::rr::switching(false);
             let sr_reactive = bias_mask::for_dispatch(false, reactive, None);
+            let guard = EvalGuard::new();
             let result = {
                 let _held = lock();
                 evaluate_with_history(&feature.last_evaluated, dispatch, sr_reset, |reset| {
@@ -2176,7 +2322,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 })
             };
             state.after_foreign(list);
-            list.hold(Box::new(feature));
+            list.hold(Box::new((feature, guard)));
             evaluated_reset = result.map_err(|result| once_failed("evaluating", result)).ok();
             if evaluated_reset.is_some() {
                 crate::rr::took(false);

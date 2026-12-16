@@ -322,6 +322,10 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    // NGX released and shut down cleanly before the process ends: the
+    // alternative is the title dying mid-evaluate, which the driver can
+    // take as device removal (Legend cc1a33f).
+    larp_gpu::shutdown_nvidia();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

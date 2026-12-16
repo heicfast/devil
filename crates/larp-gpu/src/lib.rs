@@ -238,3 +238,33 @@ fn enabled_by_default(name: &str) -> bool {
         value == "0" || value.eq_ignore_ascii_case("off")
     })
 }
+
+/// The NVIDIA teardown at process end: blocks new NGX feature creations and
+/// evaluations, drains the evaluations recorded in unretired command lists,
+/// waits for the GRAPHICS queue to go idle, and then releases every live
+/// feature and calls `NVSDK_NGX_D3D12_Shutdown1` (Legend cc1a33f, adapted:
+/// this fork's frame generation is Streamline-transport and its own
+/// two-phase slShutdown is handled at its init sites; the NGX core here is
+/// the direct one). Called from `larp-hle`'s lifecycle `end()`, before
+/// `TerminateProcess` — the alternative is the title dying mid-evaluate,
+/// which the driver can take as device removal.
+pub fn shutdown_nvidia() {
+    if !dlss::begin_shutdown() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1000);
+    while dlss::in_flight_evals() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let evals_clear = dlss::in_flight_evals() == 0;
+    let gpu_idle = evals_clear && host::wait_graphics_idle_for_shutdown(remaining.max(std::time::Duration::from_millis(250)));
+    if gpu_idle {
+        dlss::finish_shutdown();
+    } else {
+        tracing::warn!(
+            in_flight_evals = dlss::in_flight_evals(),
+            "shutdown_nvidia: GPU work still active at exit; skipping NGX teardown to avoid device removal"
+        );
+    }
+}

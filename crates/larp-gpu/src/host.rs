@@ -2019,6 +2019,45 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Signals a fresh fence behind everything the GRAPHICS queue was given and
+/// waits for it to complete (or the deadline), so the NVIDIA teardown can
+/// run with no NGX evaluation still on the GPU (Legend cc1a33f). Returns
+/// `false` if the device is gone or the wait did not finish in time.
+pub(crate) fn wait_graphics_idle_for_shutdown(timeout: std::time::Duration) -> bool {
+    let Some(host) = host() else {
+        return true;
+    };
+    // SAFETY: valid live D3D12 device.
+    if unsafe { host.device.GetDeviceRemovedReason() }.is_err() {
+        return false;
+    }
+    // SAFETY: plain fence creation on the live host device.
+    let fence: ID3D12Fence = match unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) } {
+        Ok(fence) => fence,
+        Err(_) => return false,
+    };
+    // SAFETY: the host's graphics queue, alive for the call; the fence until
+    // after completion or timeout.
+    if unsafe { host.queues[crate::queues::GRAPHICS].Signal(&fence, 1) }.is_err() {
+        return false;
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        // SAFETY: `fence` is valid.
+        if unsafe { fence.GetCompletedValue() } >= 1 {
+            return true;
+        }
+        // SAFETY: valid live D3D12 device.
+        if unsafe { host.device.GetDeviceRemovedReason() }.is_err() {
+            return false;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 struct DeviceFailure {
     error: windows::core::Error,
     missing_barriers: bool,
