@@ -1,0 +1,72 @@
+# 会话记录簿 — 平行代理共享台账 (2026-12-16 Session J)
+
+> **用法**：其他代理开工前先读本表，跳过已处置条目；完成新条目后在对应分区追加一行（提交 SHA + 一句话）。
+
+## 一、本会话已推送的提交（勿重复）
+
+| SHA | 内容 | 来源 |
+|---|---|---|
+| `7680f62` | CI 红修复：-Od 守卫测试的 621.00 边界行 | 内部 |
+| `c05c9ce` | LARP_D3D12_BACKGROUND=off：FG 开启时 95-100% CPU 的根因（D3D12 后台再优化池） | vodka #3464 |
+| `ecc6435` | RR 活跃时释放空闲 DLSS SR（≤10GiB，3s+15s 回退，LARP_DLSS_KEEP_SR 三态） | vodka 90aeb8f |
+| `74ae029`+`8c15b8d` | detile 批处理默认开 + 查询块池化 + 预热 | vodka 3f1f5ef W2/W2b |
+| `5f50a75` | held-copy 快缓存 64×2 路、used 32 | vodka 3f1f5ef W3 |
+| `6747a7d` | CopyBatch：拷贝队列每相位一个列表 | vodka 3f1f5ef W3 |
+| `932f72b` | promoted-stage 缓存 64 组 MRU 活前缀写 | vodka 3f1f5ef W4 |
+| `41ca986` | 异步日志器（帧线程不等日志 I/O，LARP_SYNC_LOG 回退） | vodka 3f1f5ef W1 |
+| `1292fad` | 两个移植测试的探针状态修复（CI 抓出） | 内部 |
+| `156149b` | **DLSS 用标题曝光纹理**（重构 vs 纯放大的差异，严格 feature key） | **Legend G02 / lmb #9** |
+| `ae4463f` | **NVIDIA 上拆分融合乘加**（16×16 阴影块修复，LARP_FMA_SPLIT，入缓存键） | **Legend G06** |
+| `7cbf809` | **十个浅水 set-A 纹理 GPU 清零**（LARP_WATER_CLEAR=0 退出） | **Legend G03** |
+| `82e0861` | **显示级别需切片已读**（上传尾部验证 + 只前进不回退，LARP_LEVELS_AFTER_COPY） | **Legend G05** |
+
+## 二、Legend G 系列移植状态
+
+| Legend 提交 | 状态 | 说明 |
+|---|---|---|
+| G02 曝光 (3e8ae91) | ✅ 已移植 `156149b` | lmb #9 的核心 |
+| G03 浅水 (f097f56) | ✅ 已移植 `7cbf809` | 含 Ghidra 验证过的偏移 |
+| G04 别名边界 (4e39374) | ✅ **已在树中**（早期会话） | allowed_overlap + shoreline 对已存在，勿重做 |
+| G05 级别发布 (dedf8e4) | ✅ 已移植两处增量 `82e0861` | cullfirst 半段未取（我们的更丰富） |
+| G06 FMA 拆分 (4fca146) | ✅ 已移植 `ae4463f` | 入 SWITCHES 缓存键 |
+| G07 阴影分类器 (35699f9) | ⏳ **未移植** — shader-replace 大树（615 行，9 文件），下一个会话候选 | wave 分类器 + ballot |
+| G09 阳光叶面 alpha (2188da1) | ⏳ **未移植** — 1038 行 27 文件，含 atlas 变体 | LARP_SUN_LEAF_ALPHA |
+| G10 GI/Q3 (1d9684a) | ⏳ **未移植** — 2625 行 16 文件 | 全分辨率反射 + Q3 NaN 守卫 |
+| 29b7cee 灯影 atlas | ⏳ 未移植 | lamp shadow |
+| d382253 载具深度边缘 | ⏳ 未移植 | shadow work 保留 |
+
+## 三、vodka 最近 2 小时 issue 分诊（17 个）
+
+| # | 标题摘要 | 分诊 | 处置 |
+|---|---|---|---|
+| 3641 | 首启必崩、二启正常（5060 Ti, DLAA+MFG3x） | **ELIGIBLE-NVIDIA** | 已下载日志诊断：**3 个签名** — (a) 2× nvwgf2umx 驱动内读保留页（FG present 链：sl.dlss_g→NvPresent64→dxgi→驱动），(b) 1× larp-image（标题代码）在我们线程读未映射 0x7fff66bc…，冷缓存类。**下一步**：比对 0.7.5→0.7.6 FG present 路径改动；候选缓解 = FG 下启用 c05c9ce 的 D3D12 背景池关闭 + 检查 present 钩子的 swapchain 释放时序（本树已有 c6d66b1 defer-swapchain-changes） |
+| 3639 | ExecuteIndirect 0x887A0006（4060 Laptop, RT on, 0.7.6.1） | **ELIGIBLE-NVIDIA** | 设备移除类；DRED 无页错误 → 提交了坏参数/状态。**下一步**：核对 0.7.6 的 ExecuteIndirect 参数转换改动（0f331e0 窗口） |
+| 3627 | VRAM 耗尽+警告+卡顿（4080S 16GB, DLSS Q + MFG3x, 4K） | **ELIGIBLE-GENERAL** | 与 #989/#3622 同族（3622 已关 = 重复）。本树已落地：ecc6435（SR 释放）+ c05c9ce。**下一步**：核对 MFG3x 下的池外占用账目（cardmem pool-external） |
+| 3634 | RB 键失效回归（0.7.5→0.7.6） | **ELIGIBLE-GENERAL** | 输入回归，窗口 0f331e0。**下一步**：diff 0.7.5..0.7.6 的 input/pad 钩子 |
+| 3642 | 4050 Linux/Proton 移除 | **EXCLUDED-LINUX** | 跳过 |
+| 3638 | RX 9070 XT 崩溃 | **EXCLUDED-AMD** | 跳过 |
+| 3643/3631/3621/3612/3629 | 任务/灯光/方形阴影/镜面/视觉 bug | ELIGIBLE-GENERAL | 待复现日志；低优先 |
+| 3637 | 显卡未上报 | ELIGIBLE-GENERAL | 启动器检测类，待日志 |
+| 3623 | 未构建 BVH 被访问 | **ELIGIBLE-NVIDIA**（RT on） | **高价值**：shader-replace 与 RT 交互；待详细日志 |
+
+## 四、vodka 最近 2 小时 PR（39 个）— 分诊快照
+
+| PR | 标题 | 分诊/状态 |
+|---|---|---|
+| 3640 | formats: 3D depth_pitch 用逐切片字节跨度 | ELIGIBLE-SHADER，未移植 |
+| 3636 | gpu: FSR 帧生成的 present 队列（opt-in） | **EXCLUDED-AMD**（FSR） |
+| 3635 | shader: 负常量偏移的位域提取不折叠 | ELIGIBLE-SHADER，未移植 |
+| 3633 | gpu: 8C/16T 上延迟列表翻译器上限 6 | ELIGIBLE-INTEL（我们的 Demand 模式或已覆盖 — 需 diff） |
+| 3632 | hle: Tracy 时间线标 pad 输入 | ELIGIBLE-GENERAL（诊断），低优 |
+| 3630 | gpu: 显存摘要报告增长池 | ELIGIBLE-GENERAL（诊断 #3627 族） |
+| 3628 | mods: LARP_SCRIPT_HOOKS 各自文件夹 | ELIGIBLE-GENERAL |
+| 3626 | gpu,hle: SRV 布局 + DirectStorage worker 上限后续 | ELIGIBLE-GENERAL |
+| 3625 | launcher: 诊断模式开关 | ELIGIBLE-GENERAL |
+| 3624 | loader: call_site 失败释放桩 | ELIGIBLE-GENERAL（泄漏修复） |
+
+## 五、环境注意事项（沙盒回收后）
+
+- 工具链重建配方：`toolchain/env.sh` 尾部注释（rustup 1.98.1 minimal + windows-gnu target + clippy + 两个 mingw deb 解包）
+- **磁盘**：target/x86_64-pc-windows-gnu/debug/incremental 会涨到 3.7G 填满根分区 — 会话中定期 `rm -rf` 它（仅重建成本）
+- harvest/ 四个克隆：larp(vodka)、lmb、legend、larpcity — 全部只读参考
+- **cwd 漂移教训**：所有脚本用绝对路径；shell 的 cwd 会在 harvest 与 devil 之间漂移
