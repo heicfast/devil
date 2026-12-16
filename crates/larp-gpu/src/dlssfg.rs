@@ -1598,10 +1598,20 @@ fn own_frame(
     let mut presenting = held(&PRESENTING);
     if presenting.is_none() {
         *presenting = Presenting::new(host);
-        static PACER: std::sync::Once = std::sync::Once::new();
-        PACER.call_once(|| {
-            let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
+        // FSR could mark frame generation active after the pacing thread
+        // failed to start, and the next title present would pick up
+        // pictures queued without a live pacing thread (PR #3542,
+        // adapted): the startup result is checked before the presenting
+        // state is published, so the failure falls back to the caller's
+        // own present.
+        static PACER: OnceLock<std::io::Result<()>> = OnceLock::new();
+        let started = PACER.get_or_init(|| {
+            std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer).map(drop)
         });
+        if let Err(error) = started {
+            give_up(Generator::Mvfg, format_args!("could not start the frame pacer: {error}"));
+            return false;
+        }
     }
     let Some(p) = presenting.as_mut() else { return false };
     if changed {
