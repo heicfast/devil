@@ -1365,7 +1365,7 @@ impl PromotedTableSlot {
     }
 }
 
-const PROMOTED_STAGE_SETS: usize = 32;
+const PROMOTED_STAGE_SETS: usize = 64;
 const PROMOTED_STAGE_WAYS: usize = 2;
 const PROMOTED_STAGE_MAX_TABLES: usize = 4;
 const PROMOTED_STAGE_MAX_ARGS: usize = 24;
@@ -1406,7 +1406,7 @@ impl Default for PromotedStageArg {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct PromotedStageEntry {
     generation: u32,
     promoted_srv_shifts: u32,
@@ -1420,22 +1420,6 @@ struct PromotedStageEntry {
     args: [PromotedStageArg; PROMOTED_STAGE_MAX_ARGS],
 }
 
-impl Default for PromotedStageEntry {
-    fn default() -> Self {
-        Self {
-            generation: 0,
-            promoted_srv_shifts: 0,
-            stage_ptr: 0,
-            pso_raw: 0,
-            compute: false,
-            table_count: 0,
-            srv_table_len: 0,
-            total_len: 0,
-            tables: [PromotedTableSnapshot::default(); PROMOTED_STAGE_MAX_TABLES],
-            args: [PromotedStageArg::default(); PROMOTED_STAGE_MAX_ARGS],
-        }
-    }
-}
 
 impl PromotedStageEntry {
     #[inline]
@@ -1456,7 +1440,13 @@ impl PromotedStageEntry {
 struct PromotedStageCache {
     epoch: PromotedStageEpoch,
     generation: u32,
-    sets: Option<Box<[[PromotedStageEntry; PROMOTED_STAGE_WAYS]; PROMOTED_STAGE_SETS]>>,
+    sets: Option<Box<[PromotedStageSet]>>,
+}
+
+#[derive(Clone, Default)]
+struct PromotedStageSet {
+    ways: [PromotedStageEntry; PROMOTED_STAGE_WAYS],
+    mru: u8,
 }
 
 #[inline]
@@ -1579,7 +1569,7 @@ impl PromotedStageCache {
             self.generation = 1;
             if let Some(sets) = self.sets.as_mut() {
                 for set in sets.iter_mut() {
-                    for way in set.iter_mut() {
+                    for way in set.ways.iter_mut() {
                         way.generation = 0;
                     }
                 }
@@ -1598,20 +1588,17 @@ impl PromotedStageCache {
     ) -> Option<(usize, usize)> {
         let sets = self.sets.as_mut()?;
         let set_idx = promoted_stage_set(stage_ptr);
-        let ways = &mut sets[set_idx];
+        let set = &mut sets[set_idx];
         let generation = self.generation;
-        for way_idx in 0..PROMOTED_STAGE_WAYS {
-            let entry = &ways[way_idx];
+        for (way_idx, entry) in set.ways.iter().enumerate() {
             if entry.generation == generation
                 && entry.stage_ptr == stage_ptr
                 && entry.pso_raw == pso_raw
                 && entry.compute == compute
                 && entry.matches_tables(roots, table_slots)
             {
-                if way_idx != 0 {
-                    ways.swap(0, way_idx);
-                }
-                return Some((set_idx, 0));
+                set.mru = way_idx as u8;
+                return Some((set_idx, way_idx));
             }
         }
         None
@@ -1619,29 +1606,42 @@ impl PromotedStageCache {
 
     #[inline]
     fn entry(&self, set_idx: usize, way_idx: usize) -> &PromotedStageEntry {
-        &self.sets.as_ref().expect("lookup hit guarantees sets")[set_idx][way_idx]
+        &self.sets.as_ref().expect("lookup hit guarantees sets")[set_idx].ways[way_idx]
     }
 
-    fn insert(&mut self, mut entry: PromotedStageEntry) {
-        entry.generation = self.generation;
+    fn insert(&mut self, entry: PromotedStageEntry) {
+        let generation = self.generation;
+        let table_count = entry.table_count;
         let sets = self.sets.get_or_insert_with(|| {
-            Box::new([[PromotedStageEntry::default(); PROMOTED_STAGE_WAYS]; PROMOTED_STAGE_SETS])
+            vec![PromotedStageSet::default(); PROMOTED_STAGE_SETS].into_boxed_slice()
         });
-        let set_idx = promoted_stage_set(entry.stage_ptr);
-        let ways = &mut sets[set_idx];
-        if ways[0].generation == entry.generation
-            && ways[0].stage_ptr == entry.stage_ptr
-            && ways[0].pso_raw == entry.pso_raw
-            && ways[0].compute == entry.compute
-            && ways[0].table_count == entry.table_count
-            && ways[0].tables[..usize::from(entry.table_count)]
-                == entry.tables[..usize::from(entry.table_count)]
-        {
-            ways[0] = entry;
-            return;
-        }
-        ways[1] = ways[0];
-        ways[0] = entry;
+        let set = &mut sets[promoted_stage_set(entry.stage_ptr)];
+        let matching = set.ways.iter().position(|way| {
+            way.generation == generation
+                && way.stage_ptr == entry.stage_ptr
+                && way.pso_raw == entry.pso_raw
+                && way.compute == entry.compute
+                && way.table_count == entry.table_count
+                && way.tables[..usize::from(table_count)] == entry.tables[..usize::from(table_count)]
+        });
+        let way_idx = matching
+            .or_else(|| set.ways.iter().position(|way| way.generation != generation))
+            .unwrap_or_else(|| usize::from(set.mru ^ 1));
+        let dst = &mut set.ways[way_idx];
+        // Only these fields are read on replay; the tails of the fixed
+        // arrays stay from the old entry (never read past the live lens).
+        dst.generation = generation;
+        dst.promoted_srv_shifts = entry.promoted_srv_shifts;
+        dst.stage_ptr = entry.stage_ptr;
+        dst.pso_raw = entry.pso_raw;
+        dst.compute = entry.compute;
+        dst.table_count = entry.table_count;
+        dst.srv_table_len = entry.srv_table_len;
+        dst.total_len = entry.total_len;
+        dst.tables[..usize::from(entry.table_count)].copy_from_slice(&entry.tables[..usize::from(entry.table_count)]);
+        let total = usize::from(entry.total_len);
+        dst.args[..total].copy_from_slice(&entry.args[..total]);
+        set.mru = way_idx as u8;
     }
 }
 
