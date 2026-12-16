@@ -681,3 +681,9 @@ Session verdicts (checked against the tree, not assumed):
   needs its own adaptation pass.
 - **#1955** (audio buffer retention): deferred — a deep multi-part
   adaptation over this fork's evolved apu.rs/audio.rs.
+
+- `crates/larp-gpu/src/shader_replace.rs` (+9) — the Blackwell -Od
+  guard's driver range extended to 616+ (621.47 included; 621+ test
+  rows), from Krighz/DarlingLucia @ 17d4d8f (GPL-3.0-or-later, same
+  license as this tree). Commit: 825d187 (local; push pending token
+  rotation).

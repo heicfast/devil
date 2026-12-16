@@ -340,3 +340,26 @@ repos (DarlingLucia cloned alongside victory-bogdy, Revive, vodka-rdna):
 All three validated (check --tests zero warnings, clippy --lib -D
 warnings, workspace win-check) and pushed with provenance
 (7a74a3e+61a6e7b, 260fc1d+6a3162a, 56db654+ed8071e).
+
+
+## Session 18 (2026-12-16): sandbox recycle, toolchain rebuild, 621+ guard
+
+The sandbox was recycled between sessions: the devil/ and harvest/
+clones and the whole Rust toolchain were gone (download/, mingw root
+.a libs, scripts/ survived). Rebuilt without root: rustup 1.98.1 per
+the tree's rust-toolchain.toml + the windows-gnu std; the mingw
+gcc/g++/binutils debs downloaded and extracted to ~/mingw-local (the
+mingw-w64-common package turned out to hold the real headers — the
+dev package's are symlinks); larp-core/formats/gpu/hle checks and
+clippy all green again on the rebuilt toolchain.
+
+One more graft from DarlingLucia 17d4d8f landed locally (825d187, not
+yet pushed — the session token stopped answering 401 mid-session):
+- 825d187: the Blackwell -Od guard extended to the 621+ drivers. The
+  guard that picks the -Od shadow sidecar over the OOM-prone optimized
+  build (#249, #552, #576) matched 616-620 only; 621.47-on-Blackwell
+  got the OOM-prone -O3. Upstream's own extension of their
+  skip-replacement guard to version >= 61600 carries to this tree's
+  sidecar design at needs_shadow_od. The commit's rt.rs sweep half was
+  surveyed and declined: this tree's epoch-guarded SmallVec snapshot
+  already exceeds their SCRATCH shape.
