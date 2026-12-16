@@ -2275,6 +2275,37 @@ impl<T> LiveCache<T> {
 /// The [`Live`]s made last and the count of [`BOTTOMS`] they were made at.
 static LIVE: std::sync::RwLock<LiveCache<Live>> = std::sync::RwLock::new(LiveCache::new());
 
+/// (Vodka 658fe2e's stale-live sweep, adapted verbatim: the same cache
+/// shape.) Takes the whole cache when its generations are past the cutoff,
+/// so its resources retire outside the lock.
+fn take_stale_tables<T>(
+    cache: &std::sync::RwLock<LiveCache<T>>,
+    current: u64,
+    previous: &AtomicU64,
+) -> Option<LiveCache<T>> {
+    let cutoff = previous.swap(current, Ordering::Relaxed).min(current);
+    // Skip a busy cache. In particular a rebuild can be uploading a table.
+    let mut kept = cache.try_write().ok()?;
+    if kept.at >= cutoff || (kept.shared.is_none() && kept.scoped.iter().all(Option::is_none)) {
+        return None;
+    }
+    let empty = LiveCache {
+        at: current,
+        ..LiveCache::new()
+    };
+    Some(std::mem::replace(&mut *kept, empty))
+}
+
+/// Once per host sweep. Retire outside the cache lock. Recordings and
+/// standing top levels keep their own references to the resources they use
+/// (the stale RT retirement's table half, #2892).
+pub(crate) fn trim_live_tables() {
+    static PREVIOUS: AtomicU64 = AtomicU64::new(0);
+    if let Some(old) = take_stale_tables(&LIVE, BOTTOMS.load(Ordering::Acquire), &PREVIOUS) {
+        crate::host::retire(old);
+    }
+}
+
 /// The bottom levels alive now ([`Live`]): one made while no bottom level changed since that
 /// `list` may use, else made here (the map is locked for the reading of its entries only).
 fn live(list: u64) -> Arc<Live> {

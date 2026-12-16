@@ -660,11 +660,28 @@ impl AliasPolicy {
     }
 }
 
-/// Which heap a resource of `desc` goes in on a host whose heaps hold one
-/// kind: targets, other textures, buffers.
-/// On a host whose heaps hold one kind, a member with the render target
-/// flag added to its unordered access goes to the targets' heap
-/// (larpcity/larp #6604, adapted).
+/// A device-removal-time trim (vodka 658fe2e calls this after the nonblocking
+/// diagnostics). This fork's layouts already prune inside every retention
+/// pass — stale placements, freed reservations and their heaps go there — so
+/// there is nothing extra to trim here; the call stays for the diagnostic
+/// path's shape.
+/// View keys whose resources the title freed and may make again: their
+/// views are reset in a later pass (vodka 658fe2e's retry surface, this
+/// fork's ResetViews shape).
+pub(crate) fn retry_views(keys: std::collections::HashSet<u64>) {
+    if keys.is_empty() {
+        return;
+    }
+    let mut g = state();
+    let s = g.get_or_insert_with(State::default);
+    s.reset.keys.extend(keys);
+    s.reset.after = s.reset.after.max(crate::frame::current().saturating_add(3));
+    RESET_AFTER.store(s.reset.after, Release);
+}
+
+
+pub(crate) fn trim_layouts() {}
+
 #[cfg(test)]
 mod kind_tests {
     use super::*;
