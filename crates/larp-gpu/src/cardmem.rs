@@ -373,6 +373,14 @@ pub(crate) struct Pressure {
     bounces: u32,
     /// Frames since the last lowering (saturating).
     since_lower: u32,
+    /// The highest level refusals raised to (lowered with the level). Only
+    /// these levels the calm of a returning card cannot unwind: levels 3
+    /// and 4 raised by the card past its budget alone thin the *nearest*
+    /// textures, and once the card is back under its budget they give the
+    /// detail back after the usual calm (#2503, #2654, #2883) — a session
+    /// otherwise spends its last hour at level 4 with the near band
+    /// blurred for good.
+    refused_level: u32,
 }
 
 /// One frame's figures for [`Pressure::step`].
@@ -431,7 +439,7 @@ impl Default for Pressure {
 
 impl Pressure {
     /// At level 0, with no lowering behind it.
-    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
+    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX, refused_level: 0 };
 
     /// Steps by one frame's figures; the new level if it changed.
     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
@@ -448,12 +456,25 @@ impl Pressure {
                     self.bounces = (self.bounces + 1).min(MOST_BOUNCES);
                 }
                 self.level += 1;
+                if s.refused > 0 {
+                    self.refused_level = self.level;
+                }
                 return Some(self.level);
             }
             return None;
         }
         self.hot = 0;
-        if self.level == floor {
+        // At the floor the level is held — except a floor the card alone
+        // keeps above what the refusals raised to: levels 3 and 4 so
+        // raised thin the *nearest* textures, and a session whose card
+        // stays past its budget would hold them for good (#2503, #2654,
+        // #2883). Those accumulate the calm and lower after it, as below.
+        // Levels 1 and 2 (the far bands alone) stay held at the card's
+        // floor: unwinding them while the card is still past its budget
+        // would only oscillate.
+        let card_only_above_refused = s.refused == 0
+            && self.level > self.refused_level.max(CARD_OVER_MOST);
+        if self.level == floor && !card_only_above_refused {
             // The card past its target holds what it raised to; a full pool
             // that takes what it asks is calm (larp #6865).
             self.calm = 0;
@@ -463,6 +484,7 @@ impl Pressure {
         if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
             self.calm = 0;
             self.level -= 1;
+            self.refused_level = self.refused_level.min(self.level);
             self.since_lower = 0;
             if self.level == 0 {
                 self.bounces = self.bounces.saturating_sub(1);
@@ -1341,6 +1363,31 @@ mod tests {
             assert_eq!(run(&mut p, margin, LOWER_FRAMES * 3), [3, 2]);
             assert_eq!(run(&mut p, CALM, LOWER_FRAMES * 2), [1, 0]);
         }
+    }
+
+    /// vodka #2669 (refs #2503, #2654, #2883): a card-only raise to 3/4
+    /// (the levels that thin the *nearest* band) unwinds after the usual
+    /// calm once the card is back under its budget, while a level the
+    /// pool's refusals raised to is held: a full pool that keeps refusing
+    /// needs it. Our tree took #6865's calm test (no pool_milli), so the
+    /// hold is by `refused_level` alone.
+    #[test]
+    fn card_only_near_band_thinning_unwinds_with_a_full_pool() {
+        let mut p = Pressure::default();
+        let over = Sample { card_floor: MOST_PRESSURE, ..CALM };
+        assert_eq!(run(&mut p, over, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
+        // The card back within budget but past the target holds only 2.
+        let margin = Sample { card_floor: CARD_OVER_MOST, ..CALM };
+        assert_eq!(run(&mut p, margin, LOWER_FRAMES * 8), [3, 2]);
+        assert!(run(&mut p, margin, 10_000).is_empty());
+        assert_eq!(p.level, CARD_OVER_MOST);
+        // A refusal-raised level is held while the refusals continue, and
+        // still unwinds (as ever) once they stop.
+        let mut q = Pressure::default();
+        assert_eq!(run(&mut q, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
+        assert!(run(&mut q, PRESSED, 10_000).is_empty());
+        assert!(run(&mut q, CALM, LOWER_FRAMES * 8).is_empty());
+        assert_eq!(q.level, MOST_PRESSURE);
     }
 
     /// #2766: with `LARP_NEAR_THIN_OVER_BUDGET=0` a card past its budget
