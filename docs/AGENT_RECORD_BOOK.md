@@ -12,3 +12,21 @@
 
 ## 修复过工具链
 - mingw-root 重建（apt download gcc/g++-mingw-w64-x86-64-posix + binutils + mingw-w64-common/-dev → dpkg-deb -x → symlink 去 -posix 后缀）。持久于 /home/z/my-project/mingw-root。
+
+## 已合并（DLSS-fidelity + crash/stability lane，2026-12-17，head 6ef9cc7）
+- **vodka PR #3533**: XMemVirtualAlloc own-memory give-back（~64 块/秒的泄漏类）→ 80ada0a(→rebased)。x11 门 2 命中 = 0x11 十六进制偏移，已记档。
+- **vodka PR #3402**: frame_batch_take SEH guard（空上下文池 int3 恢复）→ 784f598(→rebased)；enable 放在 LARP_PARACHUTE_GUARD 门之外（自校验 hash+字节）。
+- **vodka PR #3575**: MEMORY_SOURCE 引用计数回归测试（我方守卫已与 PR 头逐字节一致，bug 从未存在）→ 01f1eab。
+- **vodka PR #3593**: move_data VirtualProtect 失败回滚 → e87a405→bce1d32。
+- **vodka PR #3569**: Neural Rendering VRAM 压力重试（cardmem::fresh_figures 准入）→ 0ca5a37→6e6ae3f。
+- **Legend DLSS 保真（lmb #9 类）4 提交**：exposure 严格键+首派发 reset（7ea6c42，与并行 lane 的 156149b 半重复、我方独有差异保留）；jitter floor 16（跳过——lane 的 9f34653 全等先落）；preset Auto(0)+校验（1a0f629）；三件套 jitter-trim/UPSCALER=0/统一 project id（ae0868e）；NGX 两阶段 Shutdown1 拆卸 + EvalGuard + LIVE_FEATURES（6ef9cc7）。
+- 与 lane 的 44 提交两次 rebase 竞速和解：重复全删（exposure 块/helper、jitter 提交整跳），独有 delta 保留；workspace --tests 全绿后推送。
+
+## 未完成（给下个 agent 的精确接续，按优先级）
+1. **Legend 791bc32**: DLSS-G 硬拒（eNoSuchFeature 类）整个 run 放弃——dlssfg.rs 失败表（"tag_failed"~2352 / "dlssg_on_failed"~2386）+ streamline tag 失败路径，refused_at_any_size 语义。
+2. **Legend 278c845**: FG Present 与 GRAPHICS 队列提交串行化（nvwgf2umx 崩溃类 #4785/#2568）——把 dlssfg 的 present 路由进 host 的队列锁 present；shutdown 侧的 wait_graphics_idle_for_shutdown（host.rs，6ef9cc7 后在位）已挡退出竞态，逐帧串行仍开放。
+3. **根因 #5**: exposure readback 环（Legend copyback/exposure.rs：8 GPU 槽 + CPU 槽、栅栏绑定、LARP_EXPOSURE_READ_SYNC=wait/hold 选入、Observe 默认零行为变化）。
+4. **vodka 队列（带移植方案）**: #3445 DXIL 重建戳 / #3461 watchable_pages / #3492+#3438 crash-note / #3512 WHEA（22 文件）/ #3633 8C16T 翻译线程上限 / #3630 池增长报告。
+5. **16B 丢失七项**（docs/OPTIMIZATION_SESSION_2026-12-16B.md）。
+6. **Legend 网格着色器组**: bccb2f0 / fc9bb4c / 1b44365 / b70d16f / eba0bf2（用户 planned-improvements 清单的 mesh 项）。
+7. lmb(gtahub) 与 larpcity 的 open issues 尚未分诊；sources/lmb.git 是单快照（树 diff）、larpcity.git 2294 提交同源。
