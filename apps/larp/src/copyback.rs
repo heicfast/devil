@@ -262,11 +262,33 @@ extern "system" fn target_create(object: u64, format: u64, width: u64, height: u
     0
 }
 
-/// In place of `tex_water_targets_a_clear_cpu_q()` 0x145EBEA10: nothing.
-/// The title zeroes set A's ten targets through their CPU pointers once,
-/// when it has made them; those pointers are readback buffers, zeros
-/// until their first copy. Its one caller tail-jumps to it.
+/// In place of `tex_water_targets_a_clear_cpu_q()` 0x145EBEA10: the ten GPU
+/// clears (Legend G03, after larp-dan via DelusionFix 1aa6a9f8 and
+/// RicerBoy/DropItLikeItsHot 3cce948, GPL-3.0-or-later). The title zeroes
+/// set A's ten targets through their CPU pointers once, when it has made
+/// them; those pointers are readback buffers — zero until their first copy,
+/// which left the GPU textures unwritten until the first dispatch read
+/// them. Resolve the stock readback addresses, zero the host textures
+/// through the object upload queue: one shared zero source, ten copies,
+/// the usual barrier/retirement/queue ordering. LARP_WATER_CLEAR=0 keeps
+/// the old no-op. Its one caller tail-jumps to it.
 extern "system" fn targets_a_clear() -> u64 {
+    if std::env::var("LARP_WATER_CLEAR").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off")) {
+        tracing::info!("water set A: GPU clear disabled (LARP_WATER_CLEAR=0)");
+        return 0;
+    }
+    let t = at();
+    let g = &t.c.globals;
+    // SAFETY: the installed build's globals, read at the same point as the original memset calls.
+    let (size, pointers) = unsafe {
+        (get::<[u32; 2]>(t.g(g.water_size)), std::array::from_fn(|i| {
+            get::<usize>(t.g(g.water_pointers[i % 2]) + (i / 2) * 0x20)
+        }))
+    };
+    match buffers::clear_water_set(size, pointers) {
+        Ok(bytes) => tracing::info!(?size, bytes, "water set A: queued ten GPU clears (LARP_WATER_CLEAR)"),
+        Err(why) => tracing::warn!(?size, why, "water set A: cannot queue complete GPU clear"),
+    }
     0
 }
 

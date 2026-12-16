@@ -520,6 +520,11 @@ pub struct CopyBackGlobals {
     /// and its flag (`+0x1440`).
     pub tls_thread_id: usize,
     pub tls_thread_id_set: usize,
+    /// Set A's `[width, height]` and the first CPU pointer in each bank
+    /// (five records at stride 0x20), verified against the ten memset
+    /// inputs of `targets_a_clear` (Legend G03).
+    pub water_size: usize,
+    pub water_pointers: [usize; 2],
 }
 
 /// Water set B as `tex_water_set_b_sample_cpu` reads it: a ring of three
@@ -1816,6 +1821,10 @@ const HOOKS: &[Hooks] = &[Hooks {
             context_begin: 0x1_2780,
             tls_thread_id: 0x1438,
             tls_thread_id_set: 0x1440,
+            // Verified against the ten memset inputs of targets_a_clear
+            // (Legend G03, fixafail @ f097f56).
+            water_size: 0x76B_41D8,
+            water_pointers: [0x76B_4260, 0x76B_4300],
         },
         // push r15, r14, r13, r12.
         region_sample: Function { rva: 0x51D_CFF0, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54], rip_relative: &[] },

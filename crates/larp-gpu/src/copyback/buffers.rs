@@ -232,6 +232,36 @@ struct Kepts {
 
 static KEPT: LazyLock<RwLock<Kepts>> = LazyLock::new(RwLock::default);
 
+// Set A clear after larp-dan via DelusionFix@1aa6a9f8e65bcebf7a19d6f239d749af8185c49a and
+// RicerBoy/DropItLikeItsHot@3cce94856fcf598fb5650cbaab9a08458ea77ba6 (GPL-3.0-or-later),
+// as written again by Legend G03 (fixafail @ f097f56).
+/// Only target addresses still owned by the water readback registry can be used.
+/// Take an owned host reference for each. The caller is the creation thread.
+pub fn clear_water_set(size: [u32; 2], pointers: [usize; 10]) -> Result<u64, &'static str> {
+    let resources = {
+        let map = kept();
+        let mut resources = [0; 10];
+        for (i, &ptr) in pointers.iter().enumerate() {
+            if ptr == 0 || pointers[..i].contains(&ptr) {
+                return Err("null or duplicate water pointer");
+            }
+            resources[i] = *map.by_resource.iter()
+                .find(|(_, k)| k.case == Case::WaterTarget && k.data == ptr)
+                .ok_or("no matching water target")?.0;
+        }
+        resources
+    };
+    let mut hosts = Vec::with_capacity(resources.len());
+    for r in resources {
+        let host = crate::resource::host_copy_made(r as crate::object::This).ok_or("water target has no live texture")?;
+        if hosts.iter().any(|other| std::sync::Arc::ptr_eq(other, &host)) {
+            return Err("duplicate water texture");
+        }
+        hosts.push(host);
+    }
+    crate::texevents::zero_water_set(size, hosts)
+}
+
 fn kept() -> std::sync::RwLockReadGuard<'static, Kepts> {
     KEPT.read().unwrap_or_else(|e| e.into_inner())
 }

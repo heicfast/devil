@@ -3467,6 +3467,62 @@ pub fn video_skipped(why: VideoSkip) {
 
 /// An upload into a title texture object's host copy, which the lists'
 /// state tracking moves ([`take_objects`]).
+// Set A clear after larp-dan via DelusionFix@1aa6a9f8e65bcebf7a19d6f239d749af8185c49a and
+// RicerBoy/DropItLikeItsHot@3cce94856fcf598fb5650cbaab9a08458ea77ba6 (GPL-3.0-or-later),
+// as written again by Legend G03 (fixafail @ f097f56).
+/// One zeroed upload can source all ten copies. Their destinations are distinct.
+/// Publish the complete batch under one queue lock, before the next submission.
+/// The usual object drain brackets each copy and retires both resource references.
+pub(crate) fn zero_water_set(
+    size: [u32; 2],
+    hosts: Vec<std::sync::Arc<crate::resource::HostTexture>>,
+) -> Result<u64, &'static str> {
+    if hosts.len() != 10 || size.contains(&0) {
+        return Err("invalid water set size");
+    }
+    let mut copies = Vec::with_capacity(10);
+    let mut bytes = 0u64;
+    let mut largest = 0;
+    let mut formats = [0; 10];
+    for (i, host) in hosts.into_iter().enumerate() {
+        // SAFETY: the owned texture outlives the query and the pending upload.
+        let d = unsafe { host.texture.GetDesc() };
+        if !water_shape(i, size, &d) {
+            tracing::warn!(i, ?d, "water set A: unexpected target");
+            return Err("unexpected water target shape or format");
+        }
+        formats[i] = d.Format.0;
+        let f = footprints(&d, 0, 0).ok_or("missing water footprint")?;
+        if f.total == 0 || f.total > isize::MAX as u64 || f.parts.len() != 1 || f.parts[0].footprint.Offset != 0 {
+            return Err("invalid water footprint");
+        }
+        bytes = bytes.checked_add(f.total).ok_or("water size overflow")?;
+        largest = largest.max(f.total);
+        copies.push((host, f.parts[0].footprint));
+    }
+    let (buffer, offset, data) =
+        upload_then(largest, |_| true, |_, cut| cut).ok_or("water zero upload unavailable")?;
+    // SAFETY: this is our private, mapped upload cut of exactly largest bytes.
+    // No CPU writes to title memory or to default-heap textures.
+    unsafe { std::ptr::write_bytes(data, 0, largest as usize) };
+    // Queued before the host copies are said fed: a list that finds them
+    // fed is submitted after this upload's drain.
+    lock(&OBJECT_UPLOADS).extend(copies.into_iter().map(|(host, mut footprint)| {
+        footprint.Offset = offset;
+        ObjectUpload { host, buffer: buffer.clone(), copies: vec![(0, footprint)] }
+    }));
+    tracing::info!(?formats, largest, "water set A: one shared zero source");
+    Ok(bytes)
+}
+
+fn water_shape(i: usize, size: [u32; 2], d: &D3D12_RESOURCE_DESC) -> bool {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    // R32_FLOAT and R32G32_FLOAT, including their typeless backing textures.
+    let format = if i.is_multiple_of(2) { matches!(d.Format.0, 39 | 41) } else { matches!(d.Format.0, 15 | 16) };
+    format && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Width == u64::from(size[0])
+        && d.Height == size[1] && d.MipLevels == 1 && d.DepthOrArraySize == 1 && d.SampleDesc.Count == 1
+}
+
 pub(crate) struct ObjectUpload {
     pub(crate) host: Arc<crate::resource::HostTexture>,
     /// The upload memory, and per subresource the footprint of its bytes
@@ -5966,6 +6022,26 @@ pub mod mips {
     #[cfg(test)]
     mod tests {
         use super::{JobFrame, JobFrames, JobWindow, N, unforced_refusal};
+
+    #[test]
+    fn water_set_alternates_single_and_dual_channel_targets() {
+        use super::water_shape;
+        use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D};
+        let mut d = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: 256, Height: 256, MipLevels: 1,
+            DepthOrArraySize: 1, ..Default::default()
+        };
+        d.SampleDesc.Count = 1;
+        for i in 0..10 {
+            d.Format.0 = if i % 2 == 0 { 41 } else { 16 };
+            assert!(water_shape(i, [256; 2], &d));
+            assert!(!water_shape(i ^ 1, [256; 2], &d));
+            assert!(!water_shape(i, [256, 128], &d));
+        }
+        d.MipLevels = 2;
+        assert!(!water_shape(1, [256; 2], &d));
+    }
+
 
         #[test]
         fn job_frames_count_retries_once_and_correlate_only_within_the_frame() {
