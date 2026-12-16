@@ -885,10 +885,12 @@ mod chunk_pool_tests {
         let mut chunks = (0..4)
             .filter_map(|_| pool.acquire(|| Some(CheckDrop(weak.clone()))))
             .collect::<Vec<_>>();
-        pool.prewarm(2, || panic!("never reached with idle full"));
         pool.release(&mut chunks);
         assert!(chunks.is_empty());
         assert_eq!(pool.idle.lock().unwrap().len(), 4);
+        // A warm pool never allocates: prewarm with a panicking maker.
+        pool.prewarm(8, || panic!("never reached with idle warm"));
+        // Excess beyond the cap drops outside the lock (the Drop probe).
         let mut excess = vec![CheckDrop(weak.clone()), CheckDrop(weak.clone())];
         pool.release(&mut excess);
         drop(pool);

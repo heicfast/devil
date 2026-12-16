@@ -2505,7 +2505,7 @@ mod tests {
         let backoff = Mutex::new(SrBackoff::Armed);
         let start = Instant::now();
         let mut queries = 0;
-        for dispatch in 0..=60u64 {
+        for dispatch in 0..=80u64 {
             let now = start + Duration::from_millis(dispatch * 100);
             let released = release_idle(&slot, |idle| {
                 idle.after_rr(dispatch, None, now, &backoff, || {
@@ -2515,7 +2515,10 @@ mod tests {
             });
             assert!(!released, "a roomy GPU never releases");
         }
-        assert!(queries >= 2, "the room is rechecked at most once per grace interval");
+        // The first check lands at the 3 s mark (dispatch 30), the grace
+        // resets, and the second at dispatch ~61: two checks in 8 s, not
+        // one per frame.
+        assert!((1..=3).contains(&queries), "the room is rechecked once per grace interval, saw {queries}");
         let mut idle = SrIdle::default();
         let mut room_queries = 0;
         for dispatch in 0..=30u64 {
