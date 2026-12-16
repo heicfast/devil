@@ -893,11 +893,11 @@ fn check_game_files(game_dir: &Path) -> Check {
             format!("Could not read a valid header from {GAME_EXE}. Check the game folder and verify the executable."),
         );
     }
-    let missing: Vec<&str> = GAME_FILES.iter().filter(|(p, _)| !game_dir.join(p).is_file()).map(|(_, l)| *l).collect();
+    let missing: Vec<&str> = GAME_FILES.iter().filter(|(p, _)| !game_dir.join(p).metadata().is_ok_and(|m| m.is_file() && m.len() > 0)).map(|(_, l)| *l).collect();
     if missing.is_empty() {
         Check::new("gamefiles", title, Status::Ok, "The files the game checks at start are there.")
     } else {
-        Check::new("gamefiles", title, Status::Bad, format!("Missing: {}. Re-copy your game dump.", missing.join(", ")))
+        Check::new("gamefiles", title, Status::Bad, format!("Missing or empty: {}. Re-copy your game dump.", missing.join(", ")))
     }
 }
 
@@ -1835,6 +1835,16 @@ mod tests {
         let missing = check_game_files(temp.path());
         assert_eq!(missing.status, Status::Bad);
         assert!(missing.detail.contains(GAME_FILES[0].1));
+        fs::write(temp.path().join(GAME_FILES[0].0), b"fixture").unwrap();
+
+        for (relative, label) in GAME_FILES {
+            let path = temp.path().join(relative);
+            fs::write(&path, b"").unwrap();
+            let empty = check_game_files(temp.path());
+            assert_eq!(empty.status, Status::Bad);
+            assert!(empty.detail.contains(*label));
+            fs::write(path, b"fixture").unwrap();
+        }
     }
 
     #[test]
