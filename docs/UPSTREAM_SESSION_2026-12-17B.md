@@ -160,3 +160,22 @@ their lane records, not here.
    target/*/debug/incremental; the parallel lane pushes continuously —
    pull immediately before pushing and record claimed items BEFORE
    working them.
+
+## Post-closeout addendum: PR #3630 + the pushed-red repairs
+
+- **vodka #3630** (head b093397) merged as ef779d3 — the card memory
+  summary line now reports the only-growing pools (placed_hosted,
+  placed_hosted_mb, idle_lists, pooled_allocators, loose_windows) in
+  every build, adapted to the fork's (address, description-words)
+  placed table. Session totals: **6 PRs, 82/200**.
+- The parallel lane's newest wave pushed a red head; this lane repaired
+  two of the three fault classes (15c0244: the DRS test's nonexistent
+  state() call; 0611a33: the mangled main.ts line + the world_drawn_for
+  re-export) and DOCUMENTED the third: the launcher tsc surface is red
+  (128 errors — b90fa72's port references vodka-layout modules the fork
+  does not carry: ./views, ../preparation, ./first-run,
+  ../runner-settings, ../feedback, and a Config.linux field the fork's
+  Config type lacks). Repairing that surface means porting the whole
+  vodka launcher view layer or reverting the lane's push — deferred to
+  the owning lane per the no-force rule; their own record book items 2/3
+  describe this exact architecture mismatch.

@@ -30,3 +30,8 @@
 5. **16B 丢失七项**（docs/OPTIMIZATION_SESSION_2026-12-16B.md）。
 6. **Legend 网格着色器组**: bccb2f0 / fc9bb4c / 1b44365 / b70d16f / eba0bf2（用户 planned-improvements 清单的 mesh 项）。
 7. lmb(gtahub) 与 larpcity 的 open issues 尚未分诊；sources/lmb.git 是单快照（树 diff）、larpcity.git 2294 提交同源。
+
+## 增补（2026-12-17 深夜）
+- **vodka #3630 池增长报告**已落地（ef779d3）：card memory summary 行新增 placed_hosted/placed_hosted_mb/idle_lists/pooled_allocators/loose_windows（全构建）。本 lane 合计 6 PR（82/200）。
+- **推送红头修复 2 处**（15c0244 DRS 测试的 state() 不存在；0611a33 main.ts 熔接行 + world_drawn_for 缺 re-export）。
+- **⚠️ launcher tsc 面仍红（128 错）**——b90fa72 起的移植引用 fork 没有的 vodka 布局模块（./views、../preparation、./first-run、../runner-settings、../feedback）与 Config.linux 字段。需 owning lane：要么补全这些模块，要么回退该移植；这是他们 record book 第 2/3 条描述的同一架构错配。Rust 侧全绿。
