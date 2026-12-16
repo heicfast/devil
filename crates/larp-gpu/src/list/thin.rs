@@ -1229,6 +1229,31 @@ impl Recording {
     }
 }
 
+/// At the last recording reference the title has reset or released its front
+/// and translation has finished. Detached work keeps its own host leases.
+/// Drop queue-borrow pins here, before an idle back can keep them
+/// indefinitely; an untaken back's payload (its uploads, earlier parts, gate
+/// and draw state) goes with it, outside the pool lock.
+/// (vodka #2817, refs #1896/#2761/#2814 — the idle backs' retained GPU
+/// references were a VRAM creep.)
+fn retire_back(list: &mut super::Recorded) -> Option<usize> {
+    list.pins.clear();
+    if !list.taken {
+        // Synchronous or abandoned: no queue took this payload or replaced
+        // its host with an empty spare. Release it outside the pool lock.
+        if let Some(host) = &list.host {
+            host.release();
+        }
+        list.uploads.clear();
+        list.earlier.clear();
+        list.gate.clear();
+        list.state.tables_done();
+    }
+    // A hostless back cannot be opened on reuse: the caller takes it by the
+    // pool its host belongs in, or drops it.
+    list.host.as_ref().map(|host| usize::from(host.compute))
+}
+
 impl Drop for Recording {
     fn drop(&mut self) {
         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
@@ -1237,14 +1262,16 @@ impl Drop for Recording {
                 // Left in the middle.
                 super::close(inner.back as This);
             }
-            let pool = usize::from(compute_for(self.kind));
-            let keep = {
+            // SAFETY: `back_list` transferred this box to the recording. At
+            // the final drop no recorder or submitter still borrows the back.
+            let mut back = unsafe { Box::from_raw(inner.back as *mut List) };
+            crate::dlssfg::discard_recording(inner.back as This);
+            let list = back.recorded.get_mut().unwrap_or_else(|e| e.into_inner());
+            if let Some(pool) = retire_back(list) {
                 let mut backs = held(&BACKS[pool]);
-                (backs.len() < BACKS_MOST).then(|| backs.push(inner.back)).is_some()
-            };
-            if !keep {
-                // SAFETY: `back_list` made it with `Box::into_raw`; nobody uses it.
-                unsafe { drop(Box::from_raw(inner.back as *mut List)) };
+                if backs.len() < BACKS_MOST {
+                    backs.push(Box::into_raw(back) as usize);
+                }
             }
         }
         // A partial recording can still refer to its words while close flushes it.
@@ -1257,19 +1284,11 @@ impl Drop for Recording {
 }
 
 /// A list of ours, closed (opened by its stream's first call, a reset).
-/// One kept is taken only if its host list is of the type `kind`'s queue
-/// takes ([`compute_for`]).
+/// [`retire_back`] picks a pool by the list's host type on return;
+/// [`compute_for`] selects the matching pool for this queue.
 fn back_list(kind: u32) -> This {
     let compute = compute_for(kind);
-    let kept = {
-        let mut backs = held(&BACKS[usize::from(compute)]);
-        let at = backs.iter().rposition(|&back| {
-            // SAFETY: a list of ours nobody uses.
-            let list = unsafe { super::recording(back as This) };
-            list.host.as_ref().is_some_and(|host| host.compute == compute)
-        });
-        at.map(|at| backs.swap_remove(at))
-    };
+    let kept = held(&BACKS[usize::from(compute)]).pop();
     if let Some(back) = kept {
         // SAFETY: a list of ours nobody uses.
         unsafe { (*(back as *mut List)).kind = kind };
@@ -3537,6 +3556,58 @@ mod upload_tests {
         // so idle back-lists cannot hoard Bind/upload VRAM.
         assert!(super::BACKS_MOST <= 48);
         assert!(super::BACKS_MOST * 2 <= 96);
+    }
+
+    /// vodka #2817: an idle back's queue-borrow pins go at the final
+    /// recording drop, without retiring what a queue took.
+    #[test]
+    fn idle_back_drops_borrow_pins_without_retiring_queued_work() {
+        use super::super::HostLease;
+        use std::sync::Arc;
+
+        let lease = || {
+            Arc::new(HostLease { host: None, ran: false.into() })
+        };
+        let queued = lease();
+        let completed = lease();
+        let done = Arc::downgrade(&completed);
+        let mut back = closed_list();
+        let list = back.recorded.get_mut().unwrap();
+        list.taken = true;
+        list.pins.extend([completed, Arc::clone(&queued)]);
+
+        // A taken back keeps its host slot for the queue that took it.
+        assert!(super::retire_back(list).is_none());
+        assert!(done.upgrade().is_none());
+        assert_eq!(Arc::strong_count(&queued), 1);
+        assert!(list.pins.is_empty());
+    }
+
+    /// vodka #2817: an untaken back's payload (uploads, earlier parts,
+    /// gate, dynamic slots) is discarded, not pooled with the back.
+    #[test]
+    fn idle_back_discards_undetached_parts_and_uploads() {
+        use super::super::{HostLease, Part};
+        use std::sync::Arc;
+
+        let mut back = closed_list();
+        let list = back.recorded.get_mut().unwrap();
+        let host = Arc::new(HostLease { host: None, ran: false.into() });
+        let part = Arc::downgrade(&host);
+        list.earlier.push(Part { waits: Vec::new(), host });
+        list.uploads.push(vec![42; 4096]);
+        list.gate.push(ValueWait {
+            address: 0,
+            comparison: 8,
+            reference: 0,
+            mask: None,
+        });
+
+        assert!(super::retire_back(list).is_none());
+        assert!(part.upgrade().is_none());
+        assert!(list.earlier.is_empty());
+        assert!(list.uploads.is_empty());
+        assert!(list.gate.is_empty());
     }
 
     #[test]
