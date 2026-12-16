@@ -216,9 +216,16 @@ fn refresh_look(l: &mut Look) {
     l.placed = 0;
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
-    if l.figures.is_some_and(|f| f.used > f.target()) || non_local_tight(l.non_local) {
+    if usable_figures(l.figures).is_some_and(|f| f.used > f.target()) || non_local_tight(l.non_local) {
         add(LOOKS_OVER, 1);
     }
+}
+
+/// A zero budget gives no usable limit. Keep the raw sample for accounting.
+/// (PR #3546, adapted: a DXGI budget of 0 must not lock the tight-card
+/// path or the compact block size in before a real budget arrives.)
+pub(crate) fn usable_figures(card: Option<Figures>) -> Option<Figures> {
+    card.filter(|f| f.budget != 0)
 }
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
@@ -850,7 +857,7 @@ pub(crate) fn share_pool() -> bool {
         static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let by_budget = match BY_BUDGET.get() {
             Some(&share) => share,
-            None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+            None => usable_figures(figures()).is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
         };
         by_budget || BY_NEED.get().is_some()
     })
@@ -884,7 +891,7 @@ pub(crate) fn may_share_by_need() -> bool {
 /// card's ([`figures`]), as the caller read it for the line it logs, so the
 /// line and the decision go by one figure.
 pub(crate) fn share_pool_of(own: u64, budget: Option<u64>) -> Option<&'static str> {
-    if figures().is_some_and(|f| f.budget < SHARE_UNDER) || BY_NEED.get().is_some() {
+    if usable_figures(figures()).is_some_and(|f| f.budget < SHARE_UNDER) || BY_NEED.get().is_some() {
         return Some(BY_CARD);
     }
     let why = shares_by_need(may_share_by_need(), budget?, own)?;
@@ -926,7 +933,7 @@ pub(crate) fn tight_budget() -> bool {
     static TIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     match TIGHT.get() {
         Some(&tight) => tight,
-        None => figures().is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
+        None => usable_figures(figures()).is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
     }
 }
 
@@ -1095,6 +1102,26 @@ mod tests {
         let (_, report) = window.observe(3 * SUMMARY_FRAMES, Some(Figures { used: 0, ..f }), 0).unwrap();
         assert_eq!((report.samples, report.over_target, report.at_budget, report.refused), (2, 1, 1, 15));
         assert_eq!(report.min_headroom_mb, Some(-1));
+    }
+
+    #[test]
+    fn a_zero_budget_is_not_a_tight_one_and_caches_only_the_first_usable_budget() {
+        // (PR #3546, adapted: the caches wait for the first usable budget.)
+        let roomy = Figures { budget: 14 * GIB, system: 14 * GIB, used: 4 * GIB };
+        let unknown = Figures { budget: 0, system: 0, ..roomy };
+        let tight = Figures { budget: EIGHT_GB_BUDGET, system: EIGHT_GB_BUDGET, ..roomy };
+        for (initial, expected) in [(roomy, false), (tight, true)] {
+            let cache = std::sync::OnceLock::new();
+            let first = |f: Figures| usable_figures(Some(f)).is_some_and(|g| *cache.get_or_init(|| g.budget < SHARE_UNDER));
+            assert!(!first(unknown));
+            assert_eq!(cache.get(), None, "a zero budget latches nothing");
+            assert_eq!(first(initial), expected);
+            assert_eq!(first(initial), expected, "the first usable budget latches for the run");
+        }
+        // The over-target look too only counts a usable budget.
+        let unknown_over = Figures { budget: 0, system: 0, used: 4 * GIB, ..roomy };
+        assert!(usable_figures(Some(unknown_over)).is_none());
+        assert!(usable_figures(Some(roomy)).is_some_and(|f| f.used < f.target()));
     }
 
     #[test]

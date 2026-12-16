@@ -108,7 +108,10 @@ fn select_block_size(override_mb: Option<&str>, figures: Option<crate::cardmem::
     {
         return mb << 20;
     }
-    match figures {
+    // A zero DXGI budget is no budget at all (PR #3546, adapted): it keeps
+    // the 64 MiB default instead of locking the compact 32 MiB block in
+    // before a real budget arrives.
+    match crate::cardmem::usable_figures(figures) {
         Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
             BLOCK_COMPACT
         }
