@@ -76,6 +76,7 @@ pub(crate) struct HostPolicy {
     pub whole_buffers: bool,
     pub limit_pager_budget: bool,
     pub drop_unbuilt_rt: bool,
+    pub compact_prebuilt_rt: bool,
     pub keep_updatable_rt_whole: bool,
     pub order_rt_position_copies: bool,
 }
@@ -120,6 +121,17 @@ impl HostPolicy {
             // The fork's RT walkers answer unbuilt structures with the empty
             // structure (#3262/#2845); dropping them wholesale is opt-in only.
             drop_unbuilt_rt: drop_unbuilt_for(setting("LARP_DROP_UNBUILT_RT").as_deref()),
+            // (vodka a88725f8) Restrict the prebuilt-copy compaction default
+            // to native NVIDIA — Clancy reported device loss on the RX 9000
+            // series during prebuilt copies. Upstream's keep_blas_compaction
+            // (AMD keeps the compaction flag) is out of scope here: this
+            // fork carries no AMD hosts, and the update-path strip stays
+            // unconditional, as before.
+            compact_prebuilt_rt: match setting("LARP_RT_COMPACT_PREBUILT").as_deref().map(str::trim) {
+                Some("0") => false,
+                Some("1") => true,
+                _ => native_nvidia,
+            },
             keep_updatable_rt_whole: nvidia_wine,
             order_rt_position_copies: nvidia_wine,
         }
@@ -158,6 +170,7 @@ impl HostPolicy {
             (self.whole_buffers, "whole-buffers"),
             (self.limit_pager_budget, "pager-cap"),
             (self.drop_unbuilt_rt, "drop-unbuilt-rt"),
+            (self.compact_prebuilt_rt, "compact-prebuilt-rt"),
             (self.keep_updatable_rt_whole, "whole-updatable-rt"),
             (self.order_rt_position_copies, "order-position-copies"),
             (emit::no_live_quads(), "no-live-quads"),
@@ -262,6 +275,10 @@ fn affected_shadow_driver(umd: Option<u64>) -> bool {
 mod tests {
     use super::*;
 
+    fn defaults(vendor: u32, id: u32, wine: bool) -> HostPolicy {
+        HostPolicy::defaults(Vendor::from(vendor), id, "", wine, || None)
+    }
+
     #[test]
     fn new_mappings_copy_first_only_when_asked() {
         for setting in [None, Some(""), Some("unknown"), Some(" 0 ")] {
@@ -334,6 +351,25 @@ mod tests {
             let p = HostPolicy::defaults(Vendor::from(pci), device, name, false, || None);
             assert_eq!((p.vendor, p.device_id, p.family), (vendor, device, family));
             assert_eq!(p.vendor.id(), pci);
+        }
+    }
+
+    #[test]
+    fn compaction_default_follows_the_vendor_policy_and_the_variable() {
+        for (pci, id) in [
+            (NVIDIA, 0x2684), (AMD, 0x73df), (AMD, 0x744c), (AMD, 0x7550),
+            (AMD, 0xffff), (0x8086, 0x7550), (0x1234, 0),
+        ] {
+            for wine in [false, true] {
+                let default = pci == NVIDIA && !wine;
+                assert_eq!(defaults(pci, id, wine).compact_prebuilt_rt, default);
+                for (value, expected) in [(" 1 ", true), ("0", false), ("unknown", default)] {
+                    let p = HostPolicy::detect(Vendor::from(pci), id, "", wine, || None, |key| {
+                        (key == "LARP_RT_COMPACT_PREBUILT").then(|| value.to_owned()).ok_or(VarError::NotPresent)
+                    });
+                    assert_eq!(p.compact_prebuilt_rt, expected);
+                }
+            }
         }
     }
 
