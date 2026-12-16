@@ -702,3 +702,24 @@ Session verdicts (checked against the tree, not assumed):
 - `apps/larp/src/subrender.rs` — PR #3543 (964e563a + 42b0b6c7, cherry-picked): mirror filter weights preserved across split lighting passes; mirror helpers verified as ByteChecks before split install.
 - `apps/larp/src/translate/prepare.rs` — fork's own repair (c97bbbb5): five stale scan() test call sites (pre-existing since v0.7.1).
 All upstream PR content is GPL-compatible with this tree (same project lineage). #3560 excluded: AMD/Intel upscaler naming, out of platform scope.
+
+## Optimization session (2026-12-16, perf/memory lane — this session)
+
+| Commit | File(s) | Upstream | License | What was adapted |
+|---|---|---|---|---|
+| `4459e3d` | `crates/larp-gpu/src/cardmem.rs` | vodka #2669 (refs #2503/#2654/#2883) | GPL-3.0-or-later (same lineage) | `Pressure` gains `refused_level`; the `level==floor` hold gets an exception — a floor the card alone holds above `refused_level.max(2)` (the levels 3/4 that thin the *nearest* band) accumulates the calm and unwinds after it, down to the card's floor 2. The PR's full-pool hold was this tree's to adapt: larp #6865 took the full-pool hold out of the calm test, so `refused_level`'s only work is the floor-branch exception. Fixes the #2883 class: a session whose card stays past its budget no longer spends its last hour at level 4 with the near band blurred for good. New test `card_only_near_band_thinning_unwinds_with_a_full_pool`; step semantics verified against the full existing suite shape by exhaustive mirror before compile |
+| `d784a77` | `crates/larp-gpu/src/list/thin.rs` | vodka #2817 (refs #1896/#2761/#2814) | GPL-3.0-or-later (same lineage) | `retire_back` at the final `Recording` drop: the queue-borrow pins go; an untaken back's payload (uploads, earlier parts, gate, dynamic slots via `state.tables_done()`) is discarded and its host released outside the pool lock; the back pool is picked by the host's own type on return and taken by a plain `pop` — the old per-candidate `recording()` scan under the pool lock is gone. A hostless back is never pooled. Fixes the idle-backs VRAM creep. Both portable tests ported (pins vs queued work, payload discard); the ignore-marked D3D12 reopen test is CI's to run |
+
+### #539 (45 ms/frame card waits in the hospital cutscene) — root-cause analysis, deferred as needing hardware validation
+
+Read the full issue, its comment evidence, and the relay code path twice. The wait is the
+**synchronous-submission settle** (`Host::submit`'s `!submit.late` arm → `settle` →
+`relay_wait` until `line.line.is_empty()`), not the flight-cap wait (LATE_MOST 256 is never
+hit at 1800-6500 draws/frame). The cutscene runs a *deferred* submission every frame that
+reads a range a flight's shaders may write (`late_blocked` → WHY_READ) — and the reporter's
+own numbers show fewer draws did not make it faster, which is the signature of the settle
+waiting for the *card's* outstanding work, not for the CPU's. The correct fix direction
+(narrow the WHY_READ settle to the flights that declared the read range, as `blocked_by(..,
+false)` already tries) is a behavior change on the title-visible write path that the
+reporter's 12-14 fps repro must validate — not something to land blind from a sandbox with
+no GPU. Tracked for the next session with this analysis; the reporter offered full logs.
