@@ -741,3 +741,47 @@ probe byte + once-warnings + boundary tests), #6855 already-carried
 declined (sendprep is this fork's Call/REPORT design; no frame-report
 tools), #6873/#6887/#6864+#6897 deferred-designed (cross-lineage
 architecture passes, per the standing session-F verdicts).
+
+## Session 21 (2026-12-17) — PR & issue lane, second pass (5 unique PRs + the race reconciliation)
+
+Ran the same newest-PRs-first directive in parallel with the lane that
+recorded itself as sessions 19/20/I; the rebase onto their head (e0cc98b)
+resolved the overlap — eight of this session's merges were duplicates of
+their landings and were dropped at rebase with marker verification first
+(their SHAs stand); five landed here. Full analysis in
+docs/UPSTREAM_SESSION_2026-12-17.md + docs/UPSTREAM_TRIAGE_2026-12-17.md.
+
+Unique landings (all from skuza-oss/vodka, GPL-3.0, same license as this tree):
+
+- 84aacf9: vodka #3521 (2fe4f55) whole — pager elastic step-down past the
+  card target; vendor-neutral VRAM policy (upstream reporters AMD).
+- c8a4e3f: vodka #3535 (876d3c09) whole — launcher/vite.config.ts postcss
+  isolation; closes vodka #3515.
+- 9784ef0: vodka #3449 (fa2a0900, the #2259 content, + 0d9d3a91) onto
+  byte-identical by_hash blobs — TemporalResolve1_Alpha patches 15->24
+  (car-window squares).
+- a081940: vodka #3493 (69811568) adapted — PC Setup rejects zero-byte
+  startup files; the bundled #3314 CI prereqs and linux/tests dropped with
+  cause.
+- 99f23cc: vodka #3495 (e700a4e6) port — HDR10 fallback reasons in F10 +
+  .gitattributes eol=lf; TEMP-fixture hunks dropped with cause.
+- be61cc6: vodka #3565 locale-value alignment only (12 lines to the PR's
+  verbatim translated strings, over the parallel lane's f0d497b landing) —
+  not counted as a merge.
+- 3a4f607: MSRV declaration corrected 1.88 -> 1.89 — apps/larp/build.rs's
+  std::fs::File::lock (stable 1.89) predates this session, so the declared
+  1.88 was unbuildable and clippy 1.98's incompatible_msrv failed
+  -D warnings. Fork infrastructure; not an upstream PR.
+
+Landed by the parallel lane during the race (verified by marker before my
+duplicates were dropped): #3547 (5227824), #3548 (543caf8), #3567 (13b102c),
+#3556 (498ae1d), #3555 (f881abc), #3543 (4fd24c5 + ebed982), #3565
+(f0d497b), #3540 (d7557ea — including the frame-level zero-width test this
+lane had dropped), #3546 (06645fd), #3542 (e52ae67, taken vendor-neutrally
+where this lane had excluded the FSR framing — verdict corrected), and the
+#3028 five-call-site test repair (ae23e8d), which this session had also
+re-landed independently (dropped as a duplicate at rebase).
+
+Issue dispositions: 25 (5 excluded-platform, 2 not-a-code-bug, 1
+already-fixed, 3 fixed-by-merge, 1 deferred-with-map, 13 in-diagnosis with
+named missing data); evidence cached under /home/z/my-project/upstream-work/diffs/.
