@@ -1577,8 +1577,6 @@ mod tests {
     }
 
     #[test]
-
-    #[test]
     fn hdr_refresh_waits_for_transient_hdr_off() {
         assert_eq!(hdr_startup(false, false), HdrStartup::Unavailable);
         assert_eq!(hdr_startup(true, false), HdrStartup::Wait);
@@ -1637,6 +1635,7 @@ mod tests {
             PendingHdrStep::Restore(100)
         );
     }
+    #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
         let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
         let mut opts = options(Path::new("settings.ini"), &file);
