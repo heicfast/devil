@@ -282,48 +282,90 @@ fn resolve_mfg_unlocker(
 /// The MFG Unlocker's overlay settings, beside the working directory.
 const MFG_UI_INI: &str = "RTX40MFG-UI.ini";
 
-/// `text` (an `RTX40MFG-UI.ini`) with `[Overlay] FirstLaunchMenuShown=1`, so
-/// the unlocker does not open its menu over the game on the first start, or
-/// `None` when it already says so. Users still open it with its hotkey.
+/// Default MFG Unlocker menu hotkey (`VK_INSERT`, 45), avoiding the
+/// unlocker's own Backspace default (`VK_BACK`, 8) that conflicts with
+/// the B/Cancel binding. (PR #3567, adapted.)
+const MFG_DEFAULT_TOGGLE_KEY: &str = "45";
+
+/// `text` (an `RTX40MFG-UI.ini`) with `[Overlay] FirstLaunchMenuShown=1` (so
+/// the unlocker does not open its menu over the game on the first start) and a
+/// default `ToggleKey=45` (`Insert`) when unset, or `None` when both are
+/// already configured. Existing `ToggleKey` values are preserved. Users
+/// still open the menu with its hotkey.
 fn mfg_menu_marked_seen(text: &str) -> Option<String> {
+    let eol = if text.contains("\r\n") || !text.contains('\n') {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let mut section = String::new();
     let mut overlay_end = None;
+    let mut has_seen = false;
+    let mut has_toggle_key = false;
+    let mut changed = false;
+
     for (i, line) in lines.iter_mut().enumerate() {
         let trimmed = line.trim();
+        if trimmed.starts_with(';') || trimmed.starts_with('#') {
+            if section == "[overlay]" {
+                overlay_end = Some(i + 1);
+            }
+            continue;
+        }
         if trimmed.starts_with('[') {
             section = trimmed.to_ascii_lowercase();
+            if section == "[overlay]" {
+                overlay_end = Some(i + 1);
+            }
             continue;
         }
         if section == "[overlay]" {
-            overlay_end = Some(i + 1);
+            if !trimmed.is_empty() {
+                overlay_end = Some(i + 1);
+            }
             if let Some((key, value)) = trimmed.split_once('=') {
-                if key.trim().eq_ignore_ascii_case("FirstLaunchMenuShown") {
-                    if value.trim() == "1" {
-                        return None;
+                let key = key.trim();
+                if !has_seen && key.eq_ignore_ascii_case("FirstLaunchMenuShown") {
+                    has_seen = true;
+                    if value.trim() != "1" {
+                        *line = "FirstLaunchMenuShown=1".to_owned();
+                        changed = true;
                     }
-                    *line = "FirstLaunchMenuShown=1".to_owned();
-                    return Some(lines.join("\r\n") + "\r\n");
+                } else if key.eq_ignore_ascii_case("ToggleKey") {
+                    has_toggle_key = true;
                 }
             }
         }
     }
-    match overlay_end.or_else(|| {
-        lines
-            .iter()
-            .position(|l| l.trim().eq_ignore_ascii_case("[overlay]"))
-            .map(|i| i + 1)
-    }) {
-        Some(at) => lines.insert(at, "FirstLaunchMenuShown=1".to_owned()),
-        None => {
-            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
-                lines.push(String::new());
+
+    let mut to_insert = Vec::new();
+    if !has_seen {
+        to_insert.push("FirstLaunchMenuShown=1".to_owned());
+    }
+    if !has_toggle_key {
+        to_insert.push(format!("ToggleKey={MFG_DEFAULT_TOGGLE_KEY}"));
+    }
+    if !to_insert.is_empty() {
+        changed = true;
+        match overlay_end {
+            Some(mut at) => {
+                for entry in to_insert {
+                    lines.insert(at, entry);
+                    at += 1;
+                }
             }
-            lines.push("[Overlay]".to_owned());
-            lines.push("FirstLaunchMenuShown=1".to_owned());
+            None => {
+                if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.push("[Overlay]".to_owned());
+                lines.extend(to_insert);
+            }
         }
     }
-    Some(lines.join("\r\n") + "\r\n")
+
+    changed.then(|| lines.join(eol) + eol)
 }
 
 fn mark_mfg_menu_seen(root: &Path) {
@@ -3367,26 +3409,44 @@ mod tests {
     }
 
     #[test]
-    fn mfg_first_launch_menu_is_marked_seen() {
+    fn mfg_first_launch_menu_is_marked_seen_and_seeds_the_toggle_key() {
+        // (PR #3567, adapted: the seed key is Insert; EOL style is preserved.)
         assert_eq!(
             mfg_menu_marked_seen("").unwrap(),
-            "[Overlay]\r\nFirstLaunchMenuShown=1\r\n"
+            "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=45\r\n"
         );
         assert_eq!(
             mfg_menu_marked_seen("[Overlay]\nLayoutScale=1.5\n[Diagnostics]\nLogging=0\n").unwrap(),
-            "[Overlay]\r\nLayoutScale=1.5\r\nFirstLaunchMenuShown=1\r\n[Diagnostics]\r\nLogging=0\r\n"
+            "[Overlay]\nLayoutScale=1.5\nFirstLaunchMenuShown=1\nToggleKey=45\n[Diagnostics]\nLogging=0\n"
         );
         assert_eq!(
             mfg_menu_marked_seen("[Overlay]\r\nFirstLaunchMenuShown=0\r\n").unwrap(),
-            "[Overlay]\r\nFirstLaunchMenuShown=1\r\n"
+            "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=45\r\n"
         );
         assert_eq!(
-            mfg_menu_marked_seen("[overlay]\nFirstLaunchMenuShown = 1\n"),
-            None
+            mfg_menu_marked_seen("[overlay]\nFirstLaunchMenuShown = 1\n").unwrap(),
+            "[overlay]\nFirstLaunchMenuShown = 1\nToggleKey=45\n"
+        );
+        // An explicit ToggleKey (even the Backspace default, 8) is preserved.
+        assert_eq!(
+            mfg_menu_marked_seen("[overlay]\nFirstLaunchMenuShown = 1\ntogglekey = 8\n").unwrap(),
+            "[overlay]\nFirstLaunchMenuShown = 1\ntogglekey = 8\n"
+        );
+        assert_eq!(
+            mfg_menu_marked_seen("[Overlay]\r\nFirstLaunchMenuShown=0\r\nToggleKey = 119\r\n").unwrap(),
+            "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey = 119\r\n"
+        );
+        // Commented-out keys are not keys: the seed lands after them.
+        assert_eq!(
+            mfg_menu_marked_seen(
+                "[Overlay]\n;ToggleKey=8\n# ToggleKey = 9\nFirstLaunchMenuShown=1\n[Other]\nToggleKey=8\n"
+            )
+            .unwrap(),
+            "[Overlay]\n;ToggleKey=8\n# ToggleKey = 9\nFirstLaunchMenuShown=1\nToggleKey=45\n[Other]\nToggleKey=8\n"
         );
         assert_eq!(
             mfg_menu_marked_seen("[Diagnostics]\nLogging=0").unwrap(),
-            "[Diagnostics]\r\nLogging=0\r\n\r\n[Overlay]\r\nFirstLaunchMenuShown=1\r\n"
+            "[Diagnostics]\nLogging=0\n\n[Overlay]\nFirstLaunchMenuShown=1\nToggleKey=45\n"
         );
     }
 
@@ -3669,19 +3729,25 @@ mod tests {
         );
         assert_eq!(fs::read(&ini).unwrap(), ansi);
 
-        // A missing file is still created, and a readable one still updated.
+        // A missing file is still created, and a readable one still updated
+        // (both with the seeded ToggleKey; PR #3567, adapted).
         fs::remove_file(&ini).unwrap();
         prepare_command(&config, &root, Kind::Play).unwrap();
         assert_eq!(
             fs::read(&ini).unwrap(),
-            b"[Overlay]\r\nFirstLaunchMenuShown=1\r\n"
+            b"[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=45\r\n"
         );
         fs::write(&ini, b"[Overlay]\r\nLayoutScale=1.5\r\n").unwrap();
         prepare_command(&config, &root, Kind::Play).unwrap();
         assert_eq!(
             fs::read(&ini).unwrap(),
-            b"[Overlay]\r\nLayoutScale=1.5\r\nFirstLaunchMenuShown=1\r\n"
+            b"[Overlay]\r\nLayoutScale=1.5\r\nFirstLaunchMenuShown=1\r\nToggleKey=45\r\n"
         );
+        // An explicit ToggleKey (including Backspace = 8) is preserved.
+        let custom = b"[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=8\r\n";
+        fs::write(&ini, custom).unwrap();
+        prepare_command(&config, &root, Kind::Play).unwrap();
+        assert_eq!(fs::read(&ini).unwrap(), custom);
     }
 
     #[test]
