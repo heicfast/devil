@@ -1417,6 +1417,19 @@ struct FeatureRequest {
     packed: Option<bool>,
 }
 
+// The exposure policy itself (use_auto_exposure, exposure_override,
+// auto_exposure_override, parse_auto_exposure_override) is the parallel
+// lane's 156149b, already landed above; the first-dispatch reset below
+// and the feature-key tests are this lane's unique deltas on top of it.
+
+#[cfg(test)]
+type FeatureKey = ([u32; 2], [u32; 2], bool);
+
+#[cfg(test)]
+fn feature_fits((max, output, auto): FeatureKey, (render, upscale, requested): FeatureKey) -> bool {
+    output == upscale && render[0] <= max[0] && render[1] <= max[1] && auto == requested
+}
+
 /// Choose the NGX mode from the active rectangle, never the allocation ceiling.
 /// A near-native or one-axis match is still super resolution.
 fn feature_request(
@@ -1639,7 +1652,11 @@ fn evaluate_with_history(
     reset: bool,
     evaluate: impl FnOnce(bool) -> u32,
 ) -> Result<bool, u32> {
-    let reset = reset || last_evaluated.load(Relaxed).checked_add(1) != Some(dispatch);
+    let last = last_evaluated.load(Relaxed);
+    // A fresh feature (or one whose last evaluation failed) has no history
+    // to build on: its first dispatch resets, as a missed dispatch does
+    // (Legend cc1a33f's next_dispatch starts 0 and never equals 1).
+    let reset = reset || last == 0 || last.checked_add(1) != Some(dispatch);
     let result = evaluate(reset);
     if succeeded(result) {
         last_evaluated.store(dispatch, Relaxed);
@@ -2281,14 +2298,34 @@ mod tests {
     }
 
     #[test]
+    fn exposure_policy_and_feature_key() {
+        use super::{exposure_override, feature_fits, use_auto_exposure};
+        assert_eq!(exposure_override(Some("0"), Some("1")), Some(false));
+        assert_eq!(exposure_override(Some("auto"), Some("1")), Some(true));
+        assert_eq!(exposure_override(None, None), None);
+        assert!(use_auto_exposure(false, Some(false)));
+        assert!(use_auto_exposure(true, Some(true)));
+        assert!(!use_auto_exposure(true, None));
+        for made in [false, true] {
+            for asked in [false, true] {
+                let key = ([1200, 800], [2400, 1600], made);
+                assert_eq!(feature_fits(key, ([960, 720], key.1, asked)), made == asked);
+                assert!(!feature_fits(key, ([1201, 720], key.1, asked)));
+                assert!(!feature_fits(key, (key.0, [1800, 1200], asked)));
+            }
+        }
+    }
+
+    #[test]
     fn frame_history_forwards_the_evaluated_reset_across_gaps_and_switches() {
         use super::{AtomicU64, evaluate_with_history};
         let sr = AtomicU64::new(0);
         let rr = AtomicU64::new(0);
         // The caller supplies the title reset or a change of mode. A gap
-        // in this feature's dispatch numbers can also force a reset.
+        // in this feature's dispatch numbers — or a fresh feature's very
+        // first dispatch — can also force a reset.
         for (feature, dispatch, requested, expected) in [
-            (&sr, 1, false, false),
+            (&sr, 1, false, true),
             (&sr, 2, false, false),
             (&sr, 4, false, true),
             (&sr, 5, false, false),
