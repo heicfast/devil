@@ -363,3 +363,55 @@ yet pushed — the session token stopped answering 401 mid-session):
   sidecar design at needs_shadow_od. The commit's rt.rs sweep half was
   surveyed and declined: this tree's epoch-guarded SmallVec snapshot
   already exceeds their SCRATCH shape.
+
+## Session 20 (2026-12-17): post-recycle recovery, the upstream tail's completion sweep
+
+The sandbox recycled between sessions again: the devil clone, the Rust
+toolchain and the mingw headers were gone; `sources/larp.git` survived
+with a broken `refs/` (repaired from its intact pack), the download/
+records survived, and the mingw bin/ tree survived without its header
+and import halves (mingw-w64-common + x86-64-dev re-extracted; full
+compile+link through d3d12.h verified before any graft).
+
+Upstream freshness was re-established first: the larp mirror fetched
+from its archive and from ajufeng/larp-copy plus the other full mirrors
+— upstream main is still `9704be8d` (LARP-Re's tip `ed28be4c` is an
+ancestor of it), so the port is at upstream's latest and the remaining
+work is exactly the unlanded tail.
+
+Then the tail was swept commit by commit against the tree. Landed, each
+its own provenance-headed commit, all rebased clean over the parallel
+lane's 24 same-day commits and pushed (CI 49872879462):
+
+- `2047212` — larp #6889: retained copyback sources (Back carries the
+  source texture beside the readback buffer through the submission; the
+  Resource drop removes pending first copies BEFORE taking the host
+  texture for retirement). Ownership test on the fork's real-device
+  idiom with the upstream child-process isolation.
+- `c6d66b1` — larp #6869: the swap-chain change defers while Streamline
+  refuses DLSS-G's off switch (streamline::resizing reports the verdict;
+  the present keeps the old buffers and retries at the next present).
+- `e503b24` — larp #6861: PadHaptics reconnect-resume (PLAYER_STARTED
+  latch as a Mutex with a PlayerExit unwind guard, generation-checked
+  mixer frames so a stale frame cannot reach the next session, the
+  collapsed set_live_mode arms). Both reconnect tests ported.
+- `f4aa3f1` — larp #1955: reused APU streams restart at the new
+  activation's pitch with per-channel-count spare buckets; the commit's
+  audio.rs buffer pool and FTZ/DAZ sharing were surveyed and stand
+  already-carried, so this graft carries the missing restart semantics
+  and the buckets, with two tests.
+
+Sweep verdicts (checked against the tree, not assumed): #6905
+already-carried (read_payload's probe byte, once-warnings, boundary
+tests); #6855 already-carried (PendingUploads design and its test);
+#6870/#6857 N/A (no hud_layout subsystem in this fork); #6886 N/A (no
+world-load marking subsystem — the fork's make.rs is its own
+selective-startup design); #6915 N/A (upstream docs files not carried);
+#6785 N/A (no safe-mode subsystem); #6872 declined (the fork's sendprep
+is its own Call/REPORT design with PLAN_US timing; the frame-report
+tools it feeds do not exist here); #6873, #6887, #6864+#6897 surveyed
+and confirmed as designed deferred ports — each a cross-lineage
+architecture pass (descriptor revalidation, RT source revalidation
+against this fork's 8,470-line rt.rs, and the Reflex
+Presentation/Token rework) needing its own session, matching the
+standing session-F verdicts.
