@@ -1905,7 +1905,13 @@ pub(crate) fn host() -> Option<&'static Host> {
 /// Called before starting title code, after the usual upscaler probes.
 /// Reuse their device or original failure without retrying initialization.
 pub fn require_gameplay_device() -> Result<(), &'static str> {
-    host_for(HostUse::Gameplay).map(|_| ())
+    host_for(HostUse::Gameplay)?;
+    static PREWARMED: std::sync::Once = std::sync::Once::new();
+    PREWARMED.call_once(|| {
+        crate::query::prewarm(8);
+        crate::detile_gpu::prewarm();
+    });
+    Ok(())
 }
 
 struct DeviceFailure {

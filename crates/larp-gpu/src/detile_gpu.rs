@@ -279,6 +279,30 @@ pub(crate) fn enabled() -> bool {
     *ON.get_or_init(|| crate::enabled_by_default("LARP_GPU_DETILE"))
 }
 
+fn make_scratch(size: u64) -> Option<ID3D12Resource> {
+    let host = crate::host::host()?;
+    crate::heaps::buffer(
+        &host.device,
+        crate::heaps::Kind::Card,
+        Pool::Streamed,
+        size,
+        D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    )
+    .or_else(|| host.uav_buffer(Pool::Streamed, size))
+}
+
+/// Call after gameplay host initialization (vodka 3f1f5ef): a full-size
+/// reservation cannot consume space in an active arena, so the first wave
+/// of detile dispatches never waits on the scratch's creation. Dropping it
+/// leaves the whole arena idle for the next taker.
+pub(crate) fn prewarm() {
+    if !enabled() || crate::cardmem::figures().is_some_and(|f| f.over_budget()) || pass().is_none() {
+        return;
+    }
+    drop(output_buffer_in(&SCRATCH, SCRATCH_BYTES, crate::frame::current(), 1, make_scratch));
+}
+
 /// The source upload and scratch output must live until the mip send finishes.
 #[derive(Clone)]
 pub(crate) struct Prepared {
@@ -310,7 +334,6 @@ pub(crate) fn prepare(
     if !enabled() || !supports(layout, mip) || pass().is_none() || source.len() > u32::MAX as usize {
         return None;
     }
-    let host = crate::host::host()?;
     let params = parameters(layout, mip, footprint.Footprint.RowPitch)?;
     // The last row may omit trailing pitch padding. Check the shader's
     // actual stores against the same footprint we reserve and later copy.
@@ -320,17 +343,7 @@ pub(crate) fn prepare(
     if row > pitch || last.checked_add(row)? > output_bytes {
         return None;
     }
-    let (output, output_at, scratch) = output_buffer(output_bytes, |size| {
-        crate::heaps::buffer(
-            &host.device,
-            crate::heaps::Kind::Card,
-            Pool::Streamed,
-            size,
-            D3D12_RESOURCE_STATE_COMMON,
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        )
-        .or_else(|| host.uav_buffer(Pool::Streamed, size))
-    })?;
+    let (output, output_at, scratch) = output_buffer(output_bytes, make_scratch)?;
     let (raw, raw_at, data) = crate::texevents::upload_memory(source.len() as u64)?;
     // SAFETY: upload_memory maps at least source.len() writable bytes at data.
     unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), data, source.len()) };
@@ -375,11 +388,17 @@ fn parameters(layout: &Layout, mip: u32, row_pitch: u32) -> Option<[u32; 24]> {
     Some(params)
 }
 
-// Runtime recording only. Keep this opt-in until matched performance and
-// visual checks are complete, outside the manifest's LARP_ inputs.
+// Runtime recording only, outside the manifest's LARP_ inputs. Default on
+// since the PIX overhaul (vodka 3f1f5ef): non-overlapping detile dispatches
+// batch with the PSO/root-signature binding hoisted once per batch;
+// `VODKA_BATCH_DETILE=0` is the kill switch.
+fn batch_setting(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
+}
+
 fn batch_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VODKA_BATCH_DETILE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| batch_setting(std::env::var("VODKA_BATCH_DETILE").ok().as_deref()))
 }
 
 enum Command<'a, O, D> {
