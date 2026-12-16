@@ -687,3 +687,18 @@ Session verdicts (checked against the tree, not assumed):
   rows), from Krighz/DarlingLucia @ 17d4d8f (GPL-3.0-or-later, same
   license as this tree). Commit: 825d187 (local; push pending token
   rotation).
+
+## Session 19 (2026-12-16): upstream PR merges (skuza-oss/vodka)
+
+- `crates/larp-formats/src/xma.rs` — PR #3540 (f0b70a0d): signed(0)=0 guard + zero-width frame test.
+- `crates/larp-gpu/src/cardmem.rs`, `texheap.rs` — PR #3546 (c5e7414c): usable_figures zero-budget filter at LOOKS_OVER, the share/tight caches, select_block_size.
+- `crates/larp-gpu/src/rootsize.rs`, `frame.rs` — PR #3547 (5d690864): stale carry cleared on window-past; test-only advance_frames.
+- `launcher/src-tauri/src/process.rs`, `pcsetup.rs` — PR #3548 (5e953c2e): NvProfileAttempt {Applied, Unavailable, Failed}; exit 3 ≠ success.
+- `launcher/src-tauri/src/process.rs` — PR #3567 (d4b73be1): MFG ToggleKey=45 (Insert) seed; EOL + explicit keys preserved.
+- `launcher/src/shaderStats.ts`, `tests/shaderStats.test.mjs` — PR #3556 (f5d737fa): COMPILE_LIMIT (\d+) with >0 guard.
+- `crates/larp-gpu/src/pipeline/make.rs` — PR #3555 (ffc65e67): HITCH_PSO_WAIT at the budgeted wait and wait_lasting.
+- `crates/larp-gpu/src/dlssfg.rs` — PR #3542 (663212d4): pacer spawn result checked before publishing presenting state.
+- `crates/larp-hle/.../mnk.rs`, `launcher/src/controls.ts`, 13 locales — PR #3565 (982f6fd6): "View (Controller)" label.
+- `apps/larp/src/subrender.rs` — PR #3543 (964e563a + 42b0b6c7, cherry-picked): mirror filter weights preserved across split lighting passes; mirror helpers verified as ByteChecks before split install.
+- `apps/larp/src/translate/prepare.rs` — fork's own repair (c97bbbb5): five stale scan() test call sites (pre-existing since v0.7.1).
+All upstream PR content is GPL-compatible with this tree (same project lineage). #3560 excluded: AMD/Intel upscaler naming, out of platform scope.
