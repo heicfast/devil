@@ -464,16 +464,16 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        // At the floor the level is held — except a floor the card alone
-        // keeps above what the refusals raised to: levels 3 and 4 so
-        // raised thin the *nearest* textures, and a session whose card
-        // stays past its budget would hold them for good (#2503, #2654,
-        // #2883). Those accumulate the calm and lower after it, as below.
-        // Levels 1 and 2 (the far bands alone) stay held at the card's
-        // floor: unwinding them while the card is still past its budget
-        // would only oscillate.
-        let card_only_above_refused = s.refused == 0
-            && self.level > self.refused_level.max(CARD_OVER_MOST);
+        // At the floor the level is held — except a floor of 2 (the card
+        // back within its budget but past the target) the card alone keeps
+        // above what the refusals raised to: levels 3 and 4 so raised thin
+        // the *nearest* textures, and a session whose card stays there
+        // would hold them for good (#2503, #2654, #2883). Those accumulate
+        // the calm and lower after it, as below — but never while the
+        // card is past its budget (floor 4 still holds what it raised).
+        let margin_only = floor <= CARD_OVER_MOST;
+        let card_only_above_refused =
+            s.refused == 0 && margin_only && self.level > self.refused_level.max(CARD_OVER_MOST);
         if self.level == floor && !card_only_above_refused {
             // The card past its target holds what it raised to; a full pool
             // that takes what it asks is calm (larp #6865).
@@ -1382,12 +1382,13 @@ mod tests {
         assert!(run(&mut p, margin, 10_000).is_empty());
         assert_eq!(p.level, CARD_OVER_MOST);
         // A refusal-raised level is held while the refusals continue, and
-        // still unwinds (as ever) once they stop.
+        // still unwinds (as ever, larp #6865's calm) once they stop.
         let mut q = Pressure::default();
         assert_eq!(run(&mut q, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         assert!(run(&mut q, PRESSED, 10_000).is_empty());
-        assert!(run(&mut q, CALM, LOWER_FRAMES * 8).is_empty());
-        assert_eq!(q.level, MOST_PRESSURE);
+        let unwound = run(&mut q, CALM, LOWER_FRAMES * 8);
+        assert_eq!(unwound, [3, 2, 1, 0]);
+        assert_eq!(q.level, 0);
     }
 
     /// #2766: with `LARP_NEAR_THIN_OVER_BUDGET=0` a card past its budget
