@@ -1375,4 +1375,5 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Üreticiyi seçmek için yukarıdaki kare üretimini açın.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Bu sürüm yalnızca NVIDIA içindir: DLSS ölçekleme ve kare üretimi bir RTX kartı gerektirir.",
   "DLSS needs an RTX card.": "DLSS bir RTX kartı gerektirir.",
+  "Auto (NVIDIA default)": "Otomatik (NVIDIA varsayılanı)",
 } satisfies Record<string, string>

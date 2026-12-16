@@ -1375,4 +1375,5 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Attiva la generazione di frame sopra per scegliere il generatore.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Questa build è solo NVIDIA: l’upscaling DLSS e la generazione di frame richiedono una scheda RTX.",
   "DLSS needs an RTX card.": "DLSS richiede una scheda RTX.",
+  "Auto (NVIDIA default)": "Automatico (predefinito NVIDIA)",
 } satisfies Record<string, string>

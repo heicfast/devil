@@ -1590,4 +1590,5 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "위의 프레임 생성을 켜면 생성기를 선택할 수 있습니다.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "이 빌드는 NVIDIA 전용입니다. DLSS 업스케일링과 프레임 생성에는 RTX 카드가 필요합니다.",
   "DLSS needs an RTX card.": "DLSS에는 RTX 카드가 필요합니다.",
+  "Auto (NVIDIA default)": "자동 (NVIDIA 기본값)",
 } satisfies Record<string, string>

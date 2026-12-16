@@ -1631,4 +1631,5 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Включите генерацию кадров выше, чтобы выбрать генератор.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Эта сборка только для NVIDIA: масштабирование DLSS и генерация кадров требуют карту RTX.",
   "DLSS needs an RTX card.": "DLSS требует карту RTX.",
+  "Auto (NVIDIA default)": "Авто (по умолчанию для NVIDIA)",
 } satisfies Record<string, string>

@@ -1575,4 +1575,5 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "先开启上方的帧生成，才能选择生成器。",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "此版本仅支持 NVIDIA：DLSS 超分与帧生成需要 RTX 显卡。",
   "DLSS needs an RTX card.": "DLSS 需要 RTX 显卡。",
+  "Auto (NVIDIA default)": "自动（NVIDIA 默认）",
 } satisfies Record<string, string>
