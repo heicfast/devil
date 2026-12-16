@@ -718,7 +718,6 @@ pub(crate) fn install(hash: &str, base: usize, size: usize, weather_hooked: bool
     );
 }
 
-#[cfg(test)]
 // Check dynamic title pointers before forming references. The weather thread
 // owns the lifetime of the active table and its records throughout this hook.
 fn query_mapped_region(addr: usize, len: usize, write: bool) -> Option<MappedRegion> {
