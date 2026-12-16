@@ -785,3 +785,34 @@ re-landed independently (dropped as a duplicate at rebase).
 Issue dispositions: 25 (5 excluded-platform, 2 not-a-code-bug, 1
 already-fixed, 3 fixed-by-merge, 1 deferred-with-map, 13 in-diagnosis with
 named missing data); evidence cached under /home/z/my-project/upstream-work/diffs/.
+
+## Session 22 (2026-12-16, cross-project borrow lane)
+
+Reference repos cloned to `refs/` (read-only): larp-more-better
+(gtahub.st, single-commit snapshot), Legend (github.com/fixafail/Legend,
+GPL-3.0-or-later, 1536 commits), larpcity (git.larpcity.xyz,
+GPL-3.0-or-later, 2294 commits).
+
+- `d5702ff` — lmb #9's root cause, fixed: the DLSS jitter phase count
+  (ceil + 16-phase floor, after the NVIDIA DLSS Programming Guide and
+  Legend 0f66450/cc1a33f) and the exposure feature key (title texture
+  wins; `use_auto_exposure`, strict key, `LARP_DLSS_AUTO_EXPOSURE` /
+  `LARP_UPSCALER_AUTO_EXPOSURE` overrides; after Legend 3e8ae91 "G02",
+  sov87 #248, RicerBoy/DropItLikeItsHot 3cce948 — all
+  GPL-3.0-or-later, same lineage). Preset default stays K per this
+  fork's transformer mandate.
+- `da0f127` — vodka #3633 adapted: our `(cpus/2).clamp(2,8)` pool cap
+  becomes 6 (8C/16T runs 8 recorders + 6 translators).
+- `d2c588b` — vodka #3624 ported: VirtualFree + SITES.pop on a failed
+  detour install.
+- `84b5088` — vodka #3635 ported: the ubfe constant folder guards with
+  `(0..32).contains` so a sign-extended negative offset never folds.
+- `515942c` — Legend d1b2ab5 (G09) adapted onto our
+  shaders/replace/sun_leaf_alpha.hlsli: GetDimensions-bounded stream
+  reads, absent (0) instead of clamped garbage; shipped .dxil unaffected
+  until rebuilt.
+- Verified already-absorbed (no new commit): larpcity c5f9a1d1a
+  (meshlet decode bounds-check + NaN/Inf vertex sanitize before BLAS)
+  is present in rt.rs.
+- Excluded by scope: vodka #3636 (FSR frame generation present queue),
+  #3620 (Linux CI artifact), larpcity daa8e617b (Intel Arc).
