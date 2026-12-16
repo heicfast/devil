@@ -224,3 +224,24 @@ lanes as designed.
 - 50 needs-new-fix items with root causes + sketches are queued in the
   triage doc; the P0 head is #3573 (SRL-prestream null-child walk) and the
   #3623 RT-tier≤1.1 dropped-dispatch class.
+
+## Session 22B addendum — the combined-tree position after the race rebase
+
+- The rebase onto the parallel lanes' 74-commit wave (sessions 22-25) dropped
+  this lane's thin-yield commit as a true duplicate of their 07e281e
+  (substance verified identical before dropping); the five remaining commits
+  replayed clean and carry new SHAs (60d24fa, b43b603, 1bdc385, 944c306,
+  b91d114).
+- #3402 raced session 23: their SEH guard and this lane's full pool-wait
+  recovery both live (replayed cleanly atop theirs; the recovery handles the
+  breakpoint first and the SEH fallback still catches a give-up).
+- Pushed-red repaired here: the VRAM-fit wave's missing locale key ('Auto
+  (NVIDIA default)') — node --test is 123/123 on the combined tree.
+- STILL RED, owned by the next launcher lane: tsc carries 128 errors from the
+  half-ported GPU-arch/VRAM-fit wave — state.ts/budget.ts/graphics-presets.ts/
+  main.ts/pages/play.ts import upstream vodka's launcher layout (./api/
+  diagnostics, ./api/saves, ./views, ../preparation, Config.linux) and main.ts
+  holds duplicate fovSetting/titleSwitchOff identifiers. The port of upstream's
+  launcher modules (854e646/ddcd4b5/536a173/0ec7f2b families) or a fork-layout
+  rework of those five files is the repair; this issue lane does not attempt
+  it inside the 200+ directive.
