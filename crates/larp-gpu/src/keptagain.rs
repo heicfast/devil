@@ -229,8 +229,9 @@ mod tests {
         g.dropped(B, 0);
         g.asked(B, 1_000, 8);
         assert_eq!(g.holding(), 1);
-        // No use for PROTECT_MS: the pass-over drops it instead.
-        assert!(!g.pass_over(B, 4 << 20, 301_000));
+        // No use for PROTECT_MS (300 s on this tree, longer than lmb's
+        // 30 s line): the pass-over drops it instead.
+        assert!(!g.pass_over(B, 4 << 20, 302_000));
         assert_eq!(g.holding(), 0);
     }
 

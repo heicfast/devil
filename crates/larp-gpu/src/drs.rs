@@ -212,6 +212,11 @@ mod tests {
     #[test]
     fn a_spiked_second_alone_moves_nothing() {
         reset(1);
+        // CI runs without LARP_DRS and sample() stands down unless the
+        // switch was read on. start() is never called in the tests, so
+        // the OnceLock is free to set: arm it, or the spiked second is
+        // never recorded and the average the assert looks for stays None.
+        let _ = ON.set(true);
         sample(Some(0.99), true);
         assert_eq!(MODE.load(Relaxed), 1);
         // One sample seeds the average without moving the mode.

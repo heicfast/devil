@@ -84,6 +84,11 @@ impl Fields {
 /// and threshold, comparison, border color, then tuning words.
 pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     let f = |i: usize| f32::from_bits(words[i]);
+    // A secondary bias that contributes nothing (absent, zero or the NaN
+    // reset) must leave the title's own bias bit for bit: adding a zero
+    // would normalize -0.0 to +0.0 (lmb #9's word-12 port vs the
+    // unchanged-passthrough contract).
+    let secondary = secondary_bias(words[12]);
     Fields {
         mag: words[1],
         min: words[2],
@@ -94,7 +99,7 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         max_lod: f(10),
         // D3D12 exposes one bias per sampler. This is the full-strength
         // setting, independent of the bound view's TexturePerfModulation.
-        bias: f(11) + secondary_bias(words[12]),
+        bias: if secondary == 0.0 { f(11) } else { f(11) + secondary },
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
