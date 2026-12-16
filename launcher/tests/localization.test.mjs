@@ -159,6 +159,41 @@ test('Frame Warp and reach stay localized for the F10-facing strings and runtime
   // settings.ini, see the settings.rs contract), so there is no launcher
   // title-setting row to render. What the launcher does owe the user:
   // localized descriptions, tab ordering, and the latewarp runtime entry.
+  const warp = { key: 'frame_warp', label: 'Reflex 2 Frame Warp' }
+  const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach' }
+  assert.equal(upscalingTabFields[upscalingTabFields.indexOf(warp.key) + 1], reach.key)
+  assert.equal(runtimeHighlights['dlss-latewarp'], 'RTX Reflex 2 Frame Warp')
+  const hint = 'Frame Warp with Frame Generation requires DLSS Frame Generation.'
+  for (const code of languages) {
+    await setLanguage(code, null)
+    const description = t(friendlyDescriptions.frame_warp)
+    assert.notEqual(description, friendlyDescriptions.frame_warp, code)
+    assert.ok(description.includes('nvngx_latewarp.dll'), code)
+    for (const term of ['RTX', 'DLSS', 'FSR', 'XeSS']) assert.ok(description.includes(term), code)
+
+    const help = t(friendlyDescriptions.frame_warp_reach)
+    assert.notEqual(help, friendlyDescriptions.frame_warp_reach, code)
+    assert.ok(help.includes('NGX') && /1[.,]9°/.test(help), code)
+
+    const catalog = (await import('../src/locales/' + code + '.ts')).default
+    for (const text of [
+      runtimeHighlights['dlss-latewarp'],
+      'Reduces camera input latency on RTX cards (optional).',
+      hint,
+      'Frame Warp reach',
+    ]) {
+      assert.ok(catalog[text]?.trim(), code + ' ' + text)
+    }
+    // Brand-like titles may stay in English; sentences must not.
+    for (const text of [
+      'Reduces camera input latency on RTX cards (optional).',
+      hint,
+      'Frame Warp reach',
+    ]) {
+      assert.notEqual(t(text), text, code + ' ' + text)
+    }
+  }
+})
 
 test('Perf Alerts follows overlay size and localizes the native F11 hint and all three modes', async () => {
   const key = 'perf_alerts'

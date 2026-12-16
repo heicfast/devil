@@ -775,7 +775,9 @@ fn gather(fps: Option<f32>) -> AdvisorSample {
         startup: crate::pipeline::startup_active(),
         cap: Some(FRAME_CAP.load(Ordering::Relaxed)).filter(|&c| c > 0),
         neural_rendering: crate::dlss::nr::asked(),
-        frame_generation: crate::dlssfg::generated_each() > 0 || crate::xefg::status().is_some(),
+        // This fork runs NVIDIA only (platform scope): DLSS Frame Generation is
+        // the only frame-generation path, so the advisor does not ask any other.
+        frame_generation: crate::dlssfg::generated_each() > 0,
     }
 }
 
