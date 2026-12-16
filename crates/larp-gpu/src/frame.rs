@@ -366,6 +366,12 @@ pub(crate) extern "system" fn statistics(
     S_OK
 }
 
+/// Tests only: frames begun, as the frames of frame waits that ended.
+#[cfg(test)]
+pub(crate) fn advance_frames(by: u64) {
+    FRAME.fetch_add(by, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
