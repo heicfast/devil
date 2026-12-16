@@ -105,6 +105,9 @@ struct Now<H> {
     heap: H,
     next: u64,
     book: Arc<Book>,
+    /// Wall-clock stamp of the last place hit (the idle-sweep's criterion;
+    /// vodka f226c2b9's bins carried it per-bin as `last_used`).
+    last_used: u64,
 }
 
 /// The heaps copies are placed in, of `H` (a host heap; a stand-in in the
@@ -141,6 +144,7 @@ impl<H: Clone> Slabs<H> {
             && let Some((at, end)) = fit(n.next, bytes)
         {
             n.next = end;
+            n.last_used = crate::host::moment();
             counts.live.fetch_add(bytes, Relaxed);
             let placed = Placed {
                 book: n.book.clone(),
@@ -168,6 +172,7 @@ impl<H: Clone> Slabs<H> {
             heap: heap.clone(),
             next: end,
             book,
+            last_used: crate::host::moment(),
         });
         out.placed = Some((heap, at, placed));
         out
@@ -467,5 +472,28 @@ mod tests {
             placed > 0 && committed > 0,
             "placed {placed} committed {committed}"
         );
+    }
+}
+
+/// Called by the once-per-second host sweep (vodka f226c2b9, adapted to this
+/// fork's single-`now` slab: without lane M's bins family, trimming means
+/// releasing the one idle `now` heap so the next place() rebuilds it).
+/// External resource references still retain their heap independently.
+pub(crate) fn sweep() {
+    if !enabled() {
+        return;
+    }
+    let Some(f) = crate::cardmem::figures().filter(|f| f.budget != 0) else { return };
+    let (ms, frames) = if f.used > f.target() {
+        (2_000, 60)
+    } else if crate::cardmem::tight_budget() {
+        (10_000, 300)
+    } else {
+        return;
+    };
+    let Ok(mut locked) = SLABS.try_lock() else { return };
+    let idle = |stamp: u64| crate::host::long_ago(stamp, ms, frames);
+    if let Some(n) = locked.now.take_if(|n| Arc::strong_count(&n.book) == 1 && idle(n.last_used)) {
+        drop(n);
     }
 }
