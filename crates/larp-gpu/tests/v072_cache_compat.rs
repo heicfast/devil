@@ -216,7 +216,7 @@ fn replacement_inputs() {
     pin(
         "replacement sources",
         sources,
-        "6270bf269633809a4c1127c0191ef044ee336d27cb51f78db76999dab5ad2285",
+        "202e2bdb3e930939677a7b7b8781505aae9f856c386074998a43f0001acb44c6",
     );
     let build = include_str!("../../../apps/larp/build.rs");
     pin(
@@ -226,7 +226,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements("),
             section(build, "fn replacements()", "compile_pending(jobs,"),
         ],
-        "6df7d587831758ed4141826746ec2c5293bf52f4a905db7ef5f6c6427cd0270e",
+        "cb1b17e58c058a01e120439fef3129d6fcb06a8e53aad1c11bb984a93fa44ca3",
     );
 }
 
