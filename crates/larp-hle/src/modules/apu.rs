@@ -246,6 +246,27 @@ impl Stream {
         Ok(Stream { decoder, converter })
     }
 
+    /// The channel count this stream serves: the decoder's for decoding
+    /// kinds, the converter's for plain conversion.
+    fn channels(&self) -> usize {
+        match (&self.decoder, &self.converter) {
+            (Some(d), _) => d.channels(),
+            (_, Some(c)) => c.channels,
+            _ => unreachable!("a stream has a decoder or converter"),
+        }
+    }
+
+    /// A new activation, with no decoded history or queued converted
+    /// samples, pitched as this activation asked: a reused stream
+    /// restarts at the new `start_pitch`, not the one the previous
+    /// activation left (larp #1955).
+    fn restart(&mut self, start_pitch: f32) {
+        if let Some(converter) = &mut self.converter {
+            converter.start_pitch = Converter::initial_pitch(start_pitch);
+        }
+        self.reset(false);
+    }
+
     /// Back to as activated: the decoder and the converter, or with
     /// `RESET_DECODER` the decoder only.
     fn reset(&mut self, decoder_only: bool) {
@@ -269,8 +290,10 @@ struct Shared {
     chunk: usize,
     streams: Vec<Mutex<Option<Stream>>>,
     /// Deactivated streams kept for reuse, matching the connection's
-    /// process kind and channel count.
-    spare: Mutex<Vec<Stream>>,
+    /// process kind and channel count: at most one connection's worth
+    /// per channel count, so activating from the right bucket needs no
+    /// linear search (larp #1955).
+    spare: Mutex<[Vec<Stream>; 2]>,
     /// Commands queued and not yet run: disconnecting waits for them.
     in_flight: AtomicU32,
     /// Signalled results done and not yet dequeued (LarpCity `#3858`).
@@ -379,24 +402,14 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
             tracing::trace!(stream, channels, pitch = start_pitch, process = shared.process, "audio stream: activated");
             result.error = if slot.is_some() {
                 ALREADY_ACTIVE
+            } else if !(1..=2).contains(&channels) {
+                E_INVALIDARG
             } else {
-                // A spare from this connection's process kind, or a new one.
-                let reused = {
-                    let mut spare = shared.spare.lock().unwrap_or_else(|e| e.into_inner());
-                    spare
-                        .iter()
-                        .rposition(|s| match (&s.decoder, &s.converter) {
-                            // Decoding kinds: the decoder knows its channels.
-                            (Some(d), _) => d.channels() == channels as usize,
-                            // PCM conversion has no decoder; the converter knows.
-                            (None, Some(c)) => c.channels == channels as usize,
-                            (None, None) => false,
-                        })
-                        .map(|at| spare.swap_remove(at))
-                };
+                // A spare from this connection's channel bucket, or a new one.
+                let reused = shared.spare.lock().unwrap_or_else(|e| e.into_inner())[channels as usize - 1].pop();
                 match reused {
                     Some(mut s) => {
-                        s.reset(true);
+                        s.restart(start_pitch);
                         *slot = Some(s);
                         S_OK
                     }
@@ -415,7 +428,11 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
         }
         Command::Deactivate => {
             if let Some(s) = slot.take() {
-                shared.spare.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+                let mut spare = shared.spare.lock().unwrap_or_else(|e| e.into_inner());
+                let bucket = &mut spare[s.channels() - 1];
+                // Every stream originates in one of the connection's slots.
+                debug_assert!(bucket.len() < bucket.capacity());
+                bucket.push(s);
             }
         }
         Command::Reset { decoder_only } => {
@@ -505,7 +522,7 @@ pub extern "system" fn XApuConnect(
             process: input.process,
             chunk: input.frames_per_output as usize,
             streams: (0..streams).map(|_| Mutex::new(None)).collect(),
-            spare: Mutex::new(Vec::with_capacity(streams * 2)),
+            spare: Mutex::new(std::array::from_fn(|_| Vec::with_capacity(streams))),
             in_flight: AtomicU32::new(0),
             owed: AtomicU32::new(0),
         }),
@@ -659,9 +676,14 @@ struct Converter {
 }
 
 impl Converter {
+    /// The pitch an activation begins at, clamped to the range the
+    /// converter works in; a non-finite ask is a unity pitch.
+    fn initial_pitch(start_pitch: f32) -> f32 {
+        if start_pitch.is_finite() { start_pitch.clamp(*PITCHES.start(), *PITCHES.end()) } else { 1.0 }
+    }
+
     fn new(channels: usize, start_pitch: f32) -> Converter {
-        let start_pitch =
-            if start_pitch.is_finite() { start_pitch.clamp(*PITCHES.start(), *PITCHES.end()) } else { 1.0 };
+        let start_pitch = Converter::initial_pitch(start_pitch);
         Converter {
             channels,
             start_pitch,
@@ -1424,5 +1446,58 @@ fn out_of_order_worker_completion_only_publishes_the_ready_prefix() {
     assert_eq!(connection.shared.owed.load(Ordering::Acquire), 0);
     assert_eq!(XApuDisconnect(handle), S_OK);
     worker.join().unwrap();
+}
+
+/// A reused stream restarts at the new activation's pitch, not the one
+/// the previous activation left behind, with no decoded history or
+/// queued converted samples (larp #1955).
+#[test]
+fn a_reused_stream_restarts_at_the_new_activation_pitch() {
+    let mut s = Stream::new(CONVERT_PCM, 2, 0.5).unwrap();
+    let c = s.converter.as_mut().unwrap();
+    // The previous activation ran: queued output, an advanced cursor, a
+    // new pitch, and un-compacted input.
+    c.output.push_back(1.0);
+    c.pos = 42.0;
+    c.pitch = 4.0;
+    c.input = vec![0.0; 16];
+    c.input_head = 8;
+    s.restart(2.0);
+    let c = s.converter.as_ref().unwrap();
+    assert_eq!((c.start_pitch, c.pitch), (2.0, 2.0));
+    assert_eq!(c.pos, 0.0);
+    assert!(c.output.is_empty());
+    assert!(c.input.is_empty());
+    assert_eq!(c.input_head, 0);
+    // A non-finite ask is a unity pitch, as a fresh stream's would be.
+    s.restart(f32::NAN);
+    let c = s.converter.as_ref().unwrap();
+    assert_eq!((c.start_pitch, c.pitch), (1.0, 1.0));
+}
+
+/// Activate, deactivate and activate again through the command path: the
+/// stream comes back from the connection's channel bucket (larp #1955's
+/// buckets: no linear search, bounded by the slot count).
+#[test]
+fn deactivated_streams_reuse_their_bucket() {
+    let (handle, _) = connect(CONVERT_PCM, 256, 0);
+    let first = activate(0, 2, 1.0);
+    let error = run_command(handle, (&raw const first).cast()).error;
+    assert_eq!(error, S_OK);
+    let deactivate = id(DEACTIVATE, 0);
+    let error = run_command(handle, &raw const deactivate).error;
+    assert_eq!(error, S_OK);
+    let second = activate(0, 2, 2.0);
+    let error = run_command(handle, (&raw const second).cast()).error;
+    assert_eq!(error, S_OK);
+    // A stream already active is refused a second activation.
+    let third = activate(0, 2, 1.0);
+    let error = run_command(handle, (&raw const third).cast()).error;
+    assert_eq!(error, ALREADY_ACTIVE);
+    // A channel count no bucket serves is refused without searching.
+    let bad = activate(0, 3, 1.0);
+    let error = run_command(handle, (&raw const bad).cast()).error;
+    assert_eq!(error, E_INVALIDARG);
+    assert_eq!(XApuDisconnect(handle), S_OK);
 }
 }
