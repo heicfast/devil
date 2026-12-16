@@ -54,7 +54,8 @@ pub fn run(
     // Translations of earlier builds and pipeline blobs of earlier drivers
     // are never asked for again: the entries no run has used for a while go,
     // in the background. Only the game run does this, not shader preparation.
-    larp_hle::modules::d3d12x::prune_unused_cache_entries(shaders);
+    larp_hle::modules::d3d12x::prune_unused_cache_entries(shaders.clone());
+    crate::translate::install_startup_journal(shaders, crate::BUILD_ID);
     // Our replacement shaders, before the title starts.
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
@@ -363,6 +364,7 @@ pub fn run(
     // textures, including the first water readback. Stop before spawn_main
     // with the original initialization error instead of aborting there.
     larp_gpu::require_gameplay_device().map_err(anyhow::Error::msg)?;
+    crate::translate::activate_startup_journal(temp.with_file_name("crashes.log"))?;
     apply_denoiser_patches(&hash, image.base(), rr_at_start);
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
