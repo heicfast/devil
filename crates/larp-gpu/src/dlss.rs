@@ -2609,6 +2609,11 @@ mod tests {
         // resets, and the second at dispatch ~61: two checks in 8 s, not
         // one per frame.
         assert!((1..=3).contains(&queries), "the room is rechecked once per grace interval, saw {queries}");
+        // A session whose backoff was disabled (SR re-needed soon after a
+        // release) never asks the room again — set up as upstream's own
+        // `sr_explicit_overrides` path sets it, which the ported phase had
+        // dropped while keeping the expectation.
+        *backoff.lock().unwrap_or_else(|e| e.into_inner()) = SrBackoff::Disabled;
         let mut idle = SrIdle::default();
         let mut room_queries = 0;
         let disabled = Mutex::new(SrBackoff::Disabled);

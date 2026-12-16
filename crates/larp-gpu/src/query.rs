@@ -871,6 +871,12 @@ mod chunk_pool_tests {
 
     #[test]
     fn failed_warmup_can_retry_and_excess_drops_unlocked() {
+        // Upstream 3f1f5ef's own contract (the ported rewrite had invented a
+        // "warm pool never allocates" expectation prewarm(8) with four idle
+        // breaks by design — prewarm fills to the target it is asked for):
+        // a failed warmup (a maker that says None) leaves the pool empty so
+        // a retry can make the chunks, and a release past the cap drops the
+        // excess outside the lock, which the Drop probe asserts.
         struct CheckDrop(std::sync::Weak<ChunkPool<CheckDrop>>);
         impl Drop for CheckDrop {
             fn drop(&mut self) {
@@ -880,19 +886,10 @@ mod chunk_pool_tests {
             }
         }
         let pool = std::sync::Arc::new(ChunkPool::new());
-        let weak = std::sync::Arc::downgrade(&pool);
-        pool.prewarm(4, || None);
-        let mut chunks = (0..4)
-            .filter_map(|_| pool.acquire(|| Some(CheckDrop(weak.clone()))))
-            .collect::<Vec<_>>();
-        pool.release(&mut chunks);
-        assert!(chunks.is_empty());
-        assert_eq!(pool.idle.lock().unwrap().len(), 4);
-        // A warm pool never allocates: prewarm with a panicking maker.
-        pool.prewarm(4, || panic!("never reached with idle warm"));
-        // Excess beyond the cap drops outside the lock (the Drop probe).
-        let mut excess = vec![CheckDrop(weak.clone()), CheckDrop(weak.clone())];
-        pool.release(&mut excess);
-        drop(pool);
+        pool.prewarm(8, || None);
+        assert!(pool.idle.lock().unwrap().is_empty());
+        pool.prewarm(MAX_POOLED_CHUNKS, || Some(CheckDrop(std::sync::Arc::downgrade(&pool))));
+        pool.release(&mut vec![CheckDrop(std::sync::Arc::downgrade(&pool))]);
+        assert_eq!(pool.idle.lock().unwrap().len(), MAX_POOLED_CHUNKS);
     }
 }
