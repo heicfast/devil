@@ -212,6 +212,8 @@ fn replacement_inputs() {
                 fs::read_to_string(path).unwrap(),
             ]
         });
+    // The pinned build sections include compiler selection and the DXC
+    // freshness stamp. A compiler switch rebuilds the same shader sources.
     let build = include_str!("../../../apps/larp/build.rs");
     pin(
         "replacement sources and compiler options",
@@ -220,7 +222,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "5fc67a35cd0ec558b111bb1950595351194f64a3c460249b43cd7dca0b94d6fb",
+        "6f81442f9dd0b6894fa70febd51ce7264e273836b05d3d91f5761e0abe938a62",
     );
 }
 
