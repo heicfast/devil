@@ -1314,8 +1314,12 @@ impl Presenting {
             self.retire(Box::new(panel));
         }
         if ran {
-            // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-            crate::host::presented(unsafe { swap_chain.Present(0, crate::host::present_flags()) });
+            // SAFETY: our swap chain, whose current buffer a list on the queue
+            // writes; presented under the host's graphics-queue lock, so the
+            // pacer thread cannot race the title submission thread's queue
+            // calls (nvwgf2umx crash class, upstream #4785/#2568; Legend
+            // 278c845).
+            crate::host::presented(host.present_swap_chain(&swap_chain, 0, crate::host::present_flags()));
             PRESENTED.fetch_add(1, Relaxed);
         }
     }
@@ -2674,6 +2678,7 @@ mod tests {
     #[test]
     fn dlss_refusals_give_up_only_at_eight_in_a_row() {
         use super::{FAILURES_TO_GIVE_UP, SL_REFUSALS_IN_A_ROW};
+        use std::sync::atomic::Ordering::Relaxed;
         assert_eq!(FAILURES_TO_GIVE_UP, 8);
         // The counting side of `refused_in_a_row`: the eighth consecutive
         // refusal is the exact give-up point, and one generated frame
