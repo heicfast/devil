@@ -457,6 +457,10 @@ const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
 /// Performance, L for Ultra Performance) — not forcing the heavier
 /// transformer model onto every mode (Legend cc1a33f, 823a7ad).
 const PRESET_DEFAULT: u32 = 0;
+/// `NVSDK_NGX_DLSS_Hint_Render_Preset_K`: the first transformer model, asked
+/// by `auto` on RTX 20/30, whose tensor cores have no FP8 math: there K runs
+/// faster than the second transformer model (larpcity eeac34170, ported).
+const PRESET_K: u32 = 11;
 
 /// `NVSDK_NGX_SUCCEED`.
 pub(crate) fn succeeded(result: u32) -> bool {
@@ -883,27 +887,39 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
+/// The preset `auto` asks on this host: K (`PRESET_K`) on an Ampere or Turing
+/// adapter, whose tensor cores have no FP8 math — there the first transformer
+/// model runs faster than the second; NVIDIA's per-mode default (`0`) from
+/// Ada on and on any adapter larp does not place.
+fn default_preset() -> u32 {
+    match crate::arch::arch() {
+        crate::arch::Arch::AmpereTuring => PRESET_K,
+        _ => PRESET_DEFAULT,
+    }
+}
+
 /// The preset asked (`LARP_DLSS_PRESET`: `auto`/`default`, a letter `A`..`O`,
-/// or a number `0`..`15`), else NVIDIA's per-mode `Default` (`0`).
+/// or a number `0`..`15`), else the host's `default_preset`.
 /// Read once, at NGX's start: a value it does not know is said once.
 fn preset() -> u32 {
     let value = std::env::var("LARP_DLSS_PRESET").ok();
-    parse_preset(value.as_deref()).unwrap_or_else(|v| {
+    parse_preset(value.as_deref(), default_preset()).unwrap_or_else(|v| {
         tracing::warn!(
-            "LARP_DLSS_PRESET=\"{v}\" is no preset NGX has (auto/default, A to O, or 0 to 15): NVIDIA default (0) is asked"
+            "LARP_DLSS_PRESET=\"{v}\" is no preset NGX has (auto/default, A to O, or 0 to 15): the host's default preset is asked"
         );
-        PRESET_DEFAULT
+        default_preset()
     })
 }
 
 /// `LARP_DLSS_PRESET`'s value as NGX's preset number: `A`..`O` are 1..15,
 /// and a number is taken as it is if NGX has it (0, its per-mode default, to 15).
-/// Unset, blank, `auto`, or `default` maps to `0` (`NVSDK_NGX_DLSS_Hint_Render_Preset_Default`);
+/// Unset, blank, `auto`, or `default` maps to `default` (the host's
+/// `default_preset`: K before Ada, NVIDIA's per-mode `0` from Ada on);
 /// anything else is the trimmed value, refused.
-fn parse_preset(value: Option<&str>) -> Result<u32, &str> {
+fn parse_preset(value: Option<&str>, default: u32) -> Result<u32, &str> {
     let v = value.unwrap_or("").trim();
     if v.is_empty() || v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("default") {
-        return Ok(PRESET_DEFAULT);
+        return Ok(default);
     }
     match v.parse::<u32>() {
         Ok(n @ 0..=15) => Ok(n),
@@ -2508,25 +2524,27 @@ mod tests {
     #[test]
     fn the_dlss_preset_is_a_letter_or_a_number_ngx_knows_else_refused() {
         use super::{parse_preset, preset_name};
-        // Unset, blank, auto, or default -> 0 (NVIDIA per-mode default).
+        // Unset, blank, auto, or default -> the default handed in (on a host
+        // that asks K, auto is K; on one that asks 0, auto is 0).
         for value in [None, Some(""), Some("  "), Some("\t"), Some("auto"), Some("AUTO"), Some("default"), Some(" Default ")] {
-            assert_eq!(parse_preset(value), Ok(0), "{value:?}");
+            assert_eq!(parse_preset(value, 0), Ok(0), "{value:?}");
+            assert_eq!(parse_preset(value, 11), Ok(11), "{value:?}");
         }
         assert_eq!(preset_name(0), "Auto (NVIDIA default)");
-        assert_eq!(parse_preset(Some("L")), Ok(12));
-        assert_eq!(parse_preset(Some(" k ")), Ok(11));
-        assert_eq!(parse_preset(Some("m")), Ok(13));
-        assert_eq!(parse_preset(Some("13")), Ok(13));
-        assert_eq!(parse_preset(Some("0")), Ok(0));
-        assert_eq!(parse_preset(Some("15")), Ok(15));
+        assert_eq!(parse_preset(Some("L"), 0), Ok(12));
+        assert_eq!(parse_preset(Some(" k "), 0), Ok(11));
+        assert_eq!(parse_preset(Some("m"), 0), Ok(13));
+        assert_eq!(parse_preset(Some("13"), 0), Ok(13));
+        assert_eq!(parse_preset(Some("0"), 11), Ok(0));
+        assert_eq!(parse_preset(Some("15"), 0), Ok(15));
         // Refused, with the trimmed value for the warning: the caller asks Default (0).
-        assert_eq!(parse_preset(Some("Z")), Err("Z"));
-        assert_eq!(parse_preset(Some(" z ")), Err("z"));
-        assert_eq!(parse_preset(Some("KL")), Err("KL"));
-        assert_eq!(parse_preset(Some("16")), Err("16"));
-        assert_eq!(parse_preset(Some("99")), Err("99"));
-        assert_eq!(parse_preset(Some("-1")), Err("-1"));
-        assert_eq!(parse_preset(Some("1.5")), Err("1.5"));
+        assert_eq!(parse_preset(Some("Z"), 0), Err("Z"));
+        assert_eq!(parse_preset(Some(" z "), 0), Err("z"));
+        assert_eq!(parse_preset(Some("KL"), 0), Err("KL"));
+        assert_eq!(parse_preset(Some("16"), 0), Err("16"));
+        assert_eq!(parse_preset(Some("99"), 0), Err("99"));
+        assert_eq!(parse_preset(Some("-1"), 0), Err("-1"));
+        assert_eq!(parse_preset(Some("1.5"), 0), Err("1.5"));
     }
 
     #[test]
