@@ -84,7 +84,19 @@ fn mode() -> Mode {
     *MODE.get_or_init(|| std::env::var(SWITCH).map_or(Mode::Off, |v| parse(&v)))
 }
 
-/// Updates the render-to-display width ratio used by `LARP_MIP_BIAS=auto`
+///     #[test]
+    fn a_nan_bias_is_normalised_so_the_verdict_matches_the_sampler() {
+        let nan = desc(|w| w[11] = f32::NAN.to_bits());
+        let (d, v) = apply(nan, -2.0);
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(d.MipLODBias, -2.0);
+        let (d, v) = apply(nan, 0.0);
+        assert_eq!(v, Verdict::Same);
+        assert_eq!(d.MipLODBias, 0.0);
+    }
+
+    #[test]
+    fn to-display width ratio used by `LARP_MIP_BIAS=auto`
 /// and `auto-soft`. Pass `Some(render_width / display_width)` while an
 /// upscaler is active, or `None` when off. A change of the offset the ratio
 /// names re-makes the sampler slots made with the old one ([`note_sampler`]).
@@ -247,11 +259,20 @@ fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verd
         Verdict::FlatLod
     } else if filter & 0x40 == 0 && filter & 0x14 == 0 {
         Verdict::Point
+    } else if desc.MipLODBias.is_nan() {
+        // A NaN bias would reach CreateSampler as-is; normalise it so the
+        // verdict matches what the sampler actually gets (vodka #3698).
+        desc.MipLODBias = 0.0;
+        if offset == 0.0 {
+            Verdict::Same
+        } else {
+            desc.MipLODBias = offset.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+            Verdict::Changed
+        }
     } else if offset == 0.0 {
         Verdict::Same
     } else {
-        let bias = if desc.MipLODBias.is_nan() { 0.0 } else { desc.MipLODBias };
-        let new = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+        let new = (desc.MipLODBias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
         if new == desc.MipLODBias {
             Verdict::Same
         } else {
