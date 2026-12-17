@@ -155,6 +155,23 @@ fn large_bytes() -> u64 {
 /// How long a large buffer made whole stands with no piece before it goes, in microseconds.
 const EMPTY_US: u64 = 5_000_000;
 
+/// The same buffer stands for only this long while the card's memory is at
+/// its target (#3541's Geometry class: retirement was time-only, so a card
+/// that went past its budget between trims got nothing back from the
+/// pieces' pools however long it stood there).
+const EMPTY_TIGHT_US: u64 = 1_500_000;
+
+/// The whole-buffer retirement age: [`EMPTY_US`], or [`EMPTY_TIGHT_US`] while
+/// the card's used memory and reserve reach its target — the same tightness
+/// `crate::mips::trim_if_needed` trims the kept store at.
+fn empty_retires_after(card: Option<crate::cardmem::Figures>) -> u64 {
+    if card.is_some_and(|f| f.used.saturating_add(f.reserve()) >= f.target()) {
+        EMPTY_TIGHT_US
+    } else {
+        EMPTY_US
+    }
+}
+
 /// [`large_bytes`] for whole buffers by default.
 const WHOLE_MB: u64 = 64;
 
@@ -580,17 +597,18 @@ impl State {
                 }
             }
         }
-        // A large buffer made whole that has had no piece for [`EMPTY_US`] goes (its memory is
-        // all the card's while it stands), but for the lowest, which first fit fills first: its
-        // pieces' spaces have all settled, so no list started before holds them. A reserved one
-        // holds memory where it has pieces only, and stands.
+        // A large buffer made whole that has had no piece for [`empty_retires_after`] goes (its
+        // memory is all the card's while it stands), but for the lowest, which first fit fills
+        // first: its pieces' spaces have all settled, so no list started before holds them. A
+        // reserved one holds memory where it has pieces only, and stands.
         let now = crate::host::now_us();
+        let empty_after = empty_retires_after(crate::cardmem::figures());
         let lowest = self.buffers.iter().find(|(_, b)| b.free.is_some()).map(|(&slot, _)| slot);
         let gone: Vec<u32> = self
             .buffers
             .iter()
             .filter(|&(&slot, b)| {
-                Some(slot) != lowest && b.sparse.is_none() && b.empty_at.is_some_and(|at| at + EMPTY_US <= now)
+                Some(slot) != lowest && b.sparse.is_none() && b.empty_at.is_some_and(|at| at + empty_after <= now)
             })
             .map(|(&slot, _)| slot)
             .collect();
@@ -1165,6 +1183,19 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
 #[cfg(test)]
 mod upload_tests {
     use super::*;
+
+    #[test]
+    fn whole_buffers_retire_faster_while_the_card_is_tight() {
+        // (#3541: the Geometry pool's whole-buffer retirement was time-only;
+        // under the same tightness the kept-mip trim runs at, it now stands
+        // for 1.5 s instead of 5 s. Figures cannot be injected into settle's
+        // global read, so the threshold itself carries the branch.)
+        let loose = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 4 << 30 };
+        let tight = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 8 << 30 - 1 };
+        assert_eq!(empty_retires_after(None), EMPTY_US);
+        assert_eq!(empty_retires_after(Some(loose)), EMPTY_US);
+        assert_eq!(empty_retires_after(Some(tight)), EMPTY_TIGHT_US);
+    }
 
     fn copy(len: u64) -> crate::host::CopyUp<()> {
         crate::host::CopyUp {
