@@ -144,3 +144,35 @@ counted once in the ledger.
 
 Token handling per protocol: env-only, rotated by the operator after the
 session.
+
+
+## Third batch — 16B's lost seven, fully recovered
+
+- `0e3a4bf` — **the safe start** (db849fe): a Play that ends in the
+  device-removed family (0x887A0005-07) arms a one-shot marker; the next
+  Play consumes it at read and runs frame generation off for that single
+  start, telling the player. Near misses never arm it; the registration
+  of LARP_FRAME_GENERATION (03cc02b) keeps the safe start from wiping the
+  warm manifest.
+- `73f3d10` — **the preload card ceiling** (164cbb0): the drawn
+  keep-list stops at six tenths of the card's budget — strictly below
+  the copies' four-fifths may_place band — with the resume interlock
+  requiring both floors, and preload_card_stopped on all three progress
+  lines. The 6/10-vs-4/5 algebra is pinned at the exact byte.
+- `a40307b` — **the crash-dump activation** (b33a54d): every Play and
+  Shaders run sets LARP_LOG_FILE (<data>/logs/{play,shaders}.log, the
+  runtime truncates per start) and LARP_CRASH_DUMP_DIR (the same folder,
+  pruned to the newest five dumps); a failed run that wrote one names it
+  in the notes. Both variables join the launcher's managed keys.
+
+With these, session 16B's lost seven are all accounted for: four
+re-landed by this lane (the manifest knobs, the measuring stick, the
+safe start, the ceiling, the activation), the denormal flush verified
+already in-tree, the clippy baseline superseded by the src-tauri compile
+repair, and the #3028 piece re-landed by session 19 as 60e65c3.
+
+Race bookkeeping: the K/26 lanes pushed twice more during the batch
+(#3680 detile arenas, #3686 sparse retention at maximum pressure,
+#3687's full cursor-sweep half, #3688's post-release mip trim, #3699's
+split, #3679's 8 GB mode, the #3623 ray-query refinement) — no overlap
+with this lane's files; both rebases replayed clean.
