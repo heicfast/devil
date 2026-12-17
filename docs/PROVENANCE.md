@@ -947,3 +947,27 @@ GPL-3.0-or-later, same lineage). Landed on main as the fast-forward
 | b91d114 | fork-authored (vodka #2490 root-caused) | — | allowed_update_url takes the mirror's 302 asset host (lucia.st) with a naming comment; allow-list test gains redirect-target + look-alike cases. SHA256 + Ed25519 release-signature verification unchanged. |
 
 New third-party files: none. (The sixth commit of this lane, the thin-yield opt-in restoration, was dropped at the race rebase as a true duplicate of the parallel lane's 07e281e — same opt_in_flag, same VIrage A/B comment, same test assertions; substance verified before dropping.)
+
+## Session 23 (2026-12-17, reference-borrow lane II — new repos)
+
+Reference repos: GimzzyLarp (git.gtahub.st/gimzzy/GimzzyLarp,
+GPL-3.0-or-later, same lineage, 410 commits) and XSEmu
+(github.com/zortos293/XSEmu, independent codebase, core discontinued
+2026-12-07) cloned under refs/ and audited with parallel read-only
+agents.
+
+- `a98379c` — Gimzzy af0a142 (larp #6864) ported: Reflex markers move
+  to where each thing happens — SubmitEnd when the present copy list is
+  sent, Present markers bracketing only the swap chain's Present call,
+  and a late-close path for presents that never reach their call.
+- `096c651` — Gimzzy 63dc7d6 ported: layouts of freed alias-pool
+  reservations now evict their heaps once in-flight submissions run
+  (~500 MB reclaimed per upscaler/mode change on 8 GB cards).
+- `1e7b731` — vodka #3698 ported: a NaN title MipLODBias is normalised
+  before CreateSampler so the verdict matches the sampler.
+- Verified already-absorbed (no commit): Gimzzy 5c5010e, 7d8f6ea,
+  ba56d46, d66e317, 12582e3; Legend 61ad5b8.
+- Deferred with reasons: vodka #3699 (mixed; its StandIn is an AMD
+  driver workaround — excluded path), #3691 (FG pacing, 387 lines),
+  Legend 2913e33 (q3_guard.rs absent here), d382253 (2.6k-line
+  replacement shader, needs on-title validation).
