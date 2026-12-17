@@ -93,11 +93,38 @@ pub const WIDE: u32 = 4096;
 /// Reuse raw SRV loads across blocks dominated by the original load, while
 /// every path preserves its memory.
 pub const DOM_LOADS: u32 = 8192;
+/// Native SM 6.2 16-bit float (`half`) lowering, where the host device's
+/// rounding was found to be the console's (opt-in; no pass over the module,
+/// so not in [`MODULE`]). The source pass's bit 1024 is taken here by
+/// [`IDIOMS`], so this tree carries it as 32768 (bit 16384 is [`CLASS_CONE_MUL`] in emit/mod.rs).
+pub const NATIVE_F16: u32 = 32768;
 /// The passes over the module.
 pub const MODULE: u32 =
     DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | IDIOMS | GUARDS | WIDE | DOM_LOADS;
-/// Every pass.
-pub const ALL: u32 = MODULE | FIRST;
+/// Decodes IEEE-754 binary16 bits into `f32` (preserving Inf/NaN classification).
+pub(crate) fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let mant = u32::from(bits & 0x03FF);
+    let out = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            let shift = mant.leading_zeros() - 21;
+            let e = 127 - 14 - shift;
+            let m = (mant << (shift + 13)) & 0x7F_FFFF;
+            sign | (e << 23) | m
+        }
+    } else if exp == 0x1F {
+        sign | 0x7F80_0000 | (mant << 13) | u32::from(mant != 0)
+    } else {
+        sign | ((exp + 112) << 23) | (mant << 13)
+    };
+    f32::from_bits(out)
+}
+
+/// Every pass, including the opt-in native-FP16 lowering bit.
+pub const ALL: u32 = MODULE | FIRST | NATIVE_F16;
 
 /// `LARP_ABI_WIDE_LOADS` (default on; `0`, `off` or `false` turns it off):
 /// raw buffer reads are widened across what cannot change a buffer (texture
@@ -942,6 +969,10 @@ impl AdaObservation {
 }
 
 impl Module {
+        /// Whether `bits` is an IEEE 754 binary16 signaling NaN (`0x7c01..=0x7dff` or `0xfc01..=0xfdff`).
+        pub(super) fn is_f16_snan(bits: u16) -> bool {
+            (bits & 0x7e00) == 0x7c00 && (bits & 0x01ff) != 0
+        }
     /// Computes natural loop depth for every block in `self.blocks`.
     fn loop_depths(&self, tree: &Tree) -> Vec<u32> {
         let nb = self.blocks.len();
@@ -3108,7 +3139,7 @@ impl Module {
         }
     }
 
-    fn int_bits(&self, ty: Ty) -> Option<u32> {
+    pub(crate) fn int_bits(&self, ty: Ty) -> Option<u32> {
         match self.types[ty.0 as usize] {
             TypeDef::Int(bits) => Some(bits),
             _ => None,

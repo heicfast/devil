@@ -4,6 +4,11 @@
 
 use super::bitcode::{Attr, Md, Module, Ty, V};
 use super::container::{self, Binding, Psv, SigElement};
+thread_local! {
+    /// The last module listing, for tests that assert emitted half constants
+    /// (see lower/fp16.rs; the diagnostics dump refreshes it).
+    pub(crate) static LISTING: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
 
 mod nonuniform;
 
@@ -425,6 +430,25 @@ pub(crate) struct Shader {
 }
 
 impl Shader {
+    /// Calls `dx.op.rawBufferLoad.i32` (opcode 139) returning
+    /// `%dx.types.ResRet.i32`.
+    pub fn raw_buffer_load_i32(
+        &mut self,
+        block: usize,
+        handle: V,
+        byte_offset: V,
+        mask: u8,
+        align: u32,
+        _proven_in_bounds: bool,
+    ) -> V {
+        let i32t = self.t.i32;
+        let ret = self.m.named_struct("dx.types.ResRet.i32", vec![i32t, i32t, i32t, i32t, i32t]);
+        let iu = self.m.undef(i32t);
+        let m = self.m.i8(mask);
+        let a = self.m.i32(align);
+        self.op(block, "rawBufferLoad.i32", Attr::ReadOnly, ret, 139, &[handle, byte_offset, iu, m, a])
+    }
+
     /// Whether a compute shader's thread group is declared as one row (see
     /// [`Shader::host_threads`]).
     pub fn flat_group(&self) -> bool {

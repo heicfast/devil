@@ -229,6 +229,68 @@ pub(crate) fn is_intel_vendor() -> bool {
     HOST_INTEL_VENDOR.load(Ordering::Relaxed)
 }
 
+
+/// `LARP_HOST_NATIVE16`: `0` skips the check and turns the native `half`
+/// code off, `1` turns it on without the check (the offline translator's
+/// way); unset probes the device at startup.
+pub fn native16_env_override() -> Option<bool> {
+    match std::env::var("LARP_HOST_NATIVE16").as_deref() {
+        Ok("0" | "off" | "false") => Some(false),
+        Ok("1" | "on" | "true") => Some(true),
+        _ => None,
+    }
+}
+
+/// Combines what the probe found with the override into the translator's
+/// native-`half` answer: the override wins, the probe gates the rest.
+fn resolve_host_native16(checked: Option<bool>, asked: Option<bool>) -> bool {
+    asked.or(checked).unwrap_or(false)
+}
+
+/// Whether the startup probe should run at all: only when the shader-opt bit
+/// asks for native `half` (an unasked probe is a wasted dispatch) and no
+/// override answered instead.
+fn should_probe_native16(asked: Option<bool>, opt_asked: bool) -> bool {
+    asked.is_none() && opt_asked
+}
+
+/// Reads the host device's 16-bit float behavior once and tells the
+/// translator: [`larp_shader::emit::set_host_native16`]. `checked` is what
+/// [`probe_device_native16`] found, `None` where no device was probed.
+pub fn apply_host_native16(checked: Option<bool>, asked: Option<bool>) -> bool {
+    let on = resolve_host_native16(checked, asked);
+    larp_shader::emit::set_host_native16(on);
+    on
+}
+
+/// Runs the fp16 probe shader on `device` (through `queue`, which nothing
+/// else may use) and reports whether the device's native `half` operations
+/// give the console's results in every bit. `asked` short-circuits the
+/// dispatch when `LARP_HOST_NATIVE16` already answered.
+pub fn probe_device_native16(
+    device: &ID3D12Device,
+    queue: Option<&ID3D12CommandQueue>,
+    asked: Option<bool>,
+) -> Option<bool> {
+    let opt_asked = larp_shader::emit::native_f16_asked();
+    if !should_probe_native16(asked, opt_asked) {
+        return asked;
+    }
+    let ok = larp_shader::emit::fp16_probe::check(device, queue);
+    match ok {
+        Ok(()) => {
+            tracing::info!("native 16-bit float check passed: half code on");
+            Some(true)
+        }
+        Err(text) => {
+            // The bit was asked for and the device rounds differently (or the
+            // dispatch failed): the integer code keeps every program exact.
+            tracing::warn!("native 16-bit float check refused: {text}");
+            Some(false)
+        }
+    }
+}
+
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
@@ -2750,7 +2812,13 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         if policy.static_sampler_order_nvidia {
             crate::pipeline::samplers::prime(&device);
         }
-        Ok(Host {
+        
+        // The native-16-bit probe rides the compute queue before the host
+        // owns it (larpcity #232: under a millisecond on a warm driver; a
+        // wrong device would fail every 16-bit program).
+        let native16 = probe_device_native16(&device, Some(&compute), native16_env_override());
+        apply_host_native16(native16, native16_env_override());
+Ok(Host {
             device,
             queues: [queue, compute],
             graphics_queue_lock: Mutex::new(()),

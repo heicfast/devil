@@ -97,6 +97,8 @@
 //!   It binds nothing.
 
 mod abi;
+#[cfg(any(feature = "host", all(test, windows)))]
+pub mod fp16_probe;
 mod alike;
 mod bitcode;
 /// The wave-wide retry of SCC joined behind a per-lane skip, by thread-group size.
@@ -134,7 +136,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::{SamplerAudit, StaticSampler};
 pub use lower::{
-    host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia,
+    host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_native16, set_host_native16, host_nvidia,
     set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
 };
 pub use lower::{ray_query_stub, ray_query_stub_hit_list, ray_query_stub_hits, set_ray_query_stub};
@@ -244,8 +246,46 @@ pub(crate) const CLASS_CONE_MUL: u32 = 16384;
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
+    #[cfg(test)]
+    if let Some(mask) = TEST_SHADER_OPT.with(std::cell::Cell::get) {
+        return mask;
+    }
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *PASSES.get_or_init(|| shader_passes(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+}
+
+/// Whether [`shader_opt`] has the native 16-bit float pass (bit 32768).
+pub fn native_f16_asked() -> bool {
+    shader_opt() & bitcode::opt::NATIVE_F16 != 0
+}
+
+/// Whether translations use native `half` code: asked for, and the host
+/// device gives the console's results with it.
+pub fn native_f16() -> bool {
+    native_f16_asked() && lower::host_native16()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SHADER_OPT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_shader_opt<R>(mask: u32, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<u32>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SHADER_OPT.with(|c| c.set(self.0));
+        }
+    }
+    let prev = TEST_SHADER_OPT.with(|c| c.replace(Some(mask)));
+    let _guard = Reset(prev);
+    f()
+}
+
+
+pub(crate) fn parse_shader_opt(value: Option<&str>) -> u32 {
+    shader_passes(value)
 }
 
 fn shader_passes(value: Option<&str>) -> u32 {
