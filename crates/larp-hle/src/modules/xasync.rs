@@ -11,6 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::cell::{RefCell, UnsafeCell};
+use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -898,6 +899,11 @@ struct CallState {
     queue: Option<Arc<Queue>>,
     // Host work or a scheduled task handing off to deferred completion.
     work: Option<WorkGuard>,
+    // A completed call left behind with an unfetched result, kept reserved
+    // in `CALLS` until `OP_CLEANUP` returns, while the title reuses its
+    // zeroed block for a new call (GimzzyLarp e6ab125, after larpcity
+    // #6493). Lock order: `CALLS` -> `call.state`.
+    retiring: bool,
 }
 
 /// One call in flight, until its result is taken or it fails.
@@ -992,6 +998,9 @@ impl Call {
 
     fn cleanup(&self) -> Option<Arc<Queue>> {
         self.provider(OP_CLEANUP, 0, std::ptr::null_mut());
+        // A retiring call keeps its slot until its own cleanup: the new call
+        // filed over the zeroed block removed it from `CALLS` when it took
+        // the address, and this one only clears its flag.
         lock(&CALLS).remove(&(self.block.0.get() as usize));
         lock(&self.state).queue.take()
     }
@@ -1047,6 +1056,24 @@ enum Registration {
     HostStatus,
 }
 
+/// Whether the block's system area is all zero, as in a freshly initialized
+/// `AsyncBlock`. A completed call still awaiting `XAsyncGetResult` keeps a
+/// non-zero result size in `internal[2]`.
+fn zeroed(block: *mut AsyncBlock) -> bool {
+    // SAFETY: `block` is a valid non-null `AsyncBlock`; `internal` is 4 `usize`-aligned words.
+    unsafe {
+        let internal = std::ptr::addr_of!((*block).internal).cast::<AtomicUsize>();
+        // Acquire pairs with Release stores on the status/size words.
+        (0..4).all(|i| (*internal.add(i)).load(Ordering::Acquire) == 0)
+    }
+}
+
+fn retiring(calls: &HashMap<usize, Arc<Call>>, block: *mut AsyncBlock) -> bool {
+    calls
+        .get(&(block as usize))
+        .is_some_and(|c| lock(&c.state).retiring)
+}
+
 fn register(
     block: *mut AsyncBlock,
     context: *mut c_void,
@@ -1057,8 +1084,26 @@ fn register(
         return Err(E_INVALIDARG);
     }
     let mut calls = lock(&CALLS);
-    let std::collections::hash_map::Entry::Vacant(slot) = calls.entry(block as usize) else {
-        return Err(E_INVALIDARG);
+    // A completed call left behind with an unfetched result is kept
+    // reserved in `CALLS` (`retiring = true`, lock order `CALLS` ->
+    // `call.state`) until `OP_CLEANUP` returns outside `CALLS`, so
+    // neither a concurrent `XAsyncBegin` nor a re-entrant completion or
+    // result query can disturb the slot before the new call is filed
+    // (GimzzyLarp e6ab125, after larpcity #6493).
+    let slot = loop {
+        match calls.entry(block as usize) {
+            Vacant(slot) => break slot,
+            Occupied(prev) => {
+                let mut state = lock(&prev.get().state);
+                if !(state.result.is_some() && !state.retiring && zeroed(block)) {
+                    return Err(E_INVALIDARG);
+                }
+                state.retiring = true;
+                drop(state);
+                // Retire the left-behind call: its cleanup frees the slot.
+                drop(prev.remove());
+            }
+        }
     };
     // SAFETY: the caller supplies a live block and handle at registration.
     let (handle, user_context, routine) =
