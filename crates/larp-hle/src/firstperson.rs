@@ -74,8 +74,14 @@ pub unsafe fn selecting(mode: *mut u32) {
 mod tests {
     use super::*;
 
+    /// The tests share the module's globals (HELD, SAVED, MODE_AT) and each
+    /// points MODE_AT at its own local: they must not interleave, or one
+    /// test's restore writes the other's buffer.
+    static TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn switching_off_between_selector_runs_restores_the_title_at_once() {
+        let _held = TESTS.lock().unwrap_or_else(|e| e.into_inner());
         // (vodka #2782: the toggle went off after a selector run; the view
         // must leave first person without waiting for another run.)
         let mut mode = 1u32;
@@ -96,6 +102,7 @@ mod tests {
 
     #[test]
     fn holds_first_person_and_gives_the_titles_mode_back() {
+        let _held = TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let mut mode = 1u32;
         // SAFETY: a u32 of the test's own.
         let mut select = || unsafe {
