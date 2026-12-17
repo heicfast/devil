@@ -1501,7 +1501,14 @@ fn made_ahead(hosted: &Arc<Hosted>) {
     let given = texture_maker().map_or(Given::Stopped, |maker| maker.give(TextureJob::Early(hosted.clone())));
     if given != Given::Queued {
         add(if given == Given::Full { EARLY_FULL } else { EARLY_NO_THREAD }, 1);
-        hosted.not_given_early();
+        // lmb v0.6.2 (GPL-3.0-or-later, same lineage): the detiling worker
+        // itself can make the texture — a full queue (or no worker yet) no
+        // longer leaves the texture to `Host::submit`'s synchronous
+        // creation, the render-thread burst lmb measured 28–31 ms against
+        // 0.027 ms on this path. The early track is dealt with rather than
+        // re-armed after a full queue.
+        let _ = hosted.texture(crate::texevents::Maker::Thread);
+        hosted.early_dealt_with();
     }
 }
 
