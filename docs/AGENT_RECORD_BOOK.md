@@ -35,3 +35,18 @@
 - **vodka #3630 池增长报告**已落地（ef779d3）：card memory summary 行新增 placed_hosted/placed_hosted_mb/idle_lists/pooled_allocators/loose_windows（全构建）。本 lane 合计 6 PR（82/200）。
 - **推送红头修复 2 处**（15c0244 DRS 测试的 state() 不存在；0611a33 main.ts 熔接行 + world_drawn_for 缺 re-export）。
 - **⚠️ launcher tsc 面仍红（128 错）**——b90fa72 起的移植引用 fork 没有的 vodka 布局模块（./views、../preparation、./first-run、../runner-settings、../feedback）与 Config.linux 字段。需 owning lane：要么补全这些模块，要么回退该移植；这是他们 record book 第 2/3 条描述的同一架构错配。Rust 侧全绿。
+
+## 已合并（Session 29，mesh-shader + 借用队列 lane，2026-12-17）
+- **839c294** Legend b70d16f（签名行保声明序）+ **b178aac** Legend 1b44365（未读线性像素输入随平坦兄弟对齐）— 用户 planned-improvements 清单的 mesh 组收官；fc9bb4c/eba0bf2/持久缓存/三角校验/波分裂减免全部核实已在树（docs/UPSTREAM_SESSION_2026-12-17H.md 的对照表）。
+- **08796ee** #3250 的失唤醒窗口（lpt_defer_wake 缓冲的 SetEvent 无 flush 路径）— 本 lane 根因 + 修复；标题内部优先级/EcoQoS 半仍在诊断。
+- **f77c97a** Legend 791bc32 适配（Streamline 逐帧拒绝→8 连败放弃 DLSS-G，菜单如实报不可用）。
+- **56c4056** Legend 278c845 适配（GRAPHICS 队列调用与全部 Present 串行化，nvwgf2umx 崩溃类 #4785/#2568）。
+- **4ecf222** larp app 14 条 clippy 基线清零（并行 lane 的推送遗留）。
+- 沙盒回收重建配方更新：mingw 需 **mingw-w64-x86-64-dev**（crt2.o/libkernel32.a，否则测试二进制链接失败）；**Linux DXC**（DirectXShaderCompiler v1.8.2502 官方 Linux tarball）→ DXC 环境变量喂给 apps/larp 的 build script，15 个 v0.7.6 之后新增的 fork shader 真·编译（不用 dxc\0 标记 + 预置 dxil 那套了）；95 个预置来自 v0.7.6 release zip。
+
+## 给下个 agent 的接续（按优先级）
+1. **#6366**（larpcity：血/泥/污覆盖层接缝块状伪影，RTX 4080 + i7-13700K）— 新入账的保真类，未分诊过。
+2. **#6361**（RT 开启 + 6GB RTX 4050 → 0x887A0006）— 低 VRAM RT 压力家族，与 8826ff1 的 8GB 实验模式对照。
+3. **#3573** 仍需标题镜像字节（伞形护栏加宽的字节验证）；PR #3683 已改判 excluded-amd（RX 7000 workaround，上游自己都没验证）。
+4. **P1 队列**：#3255 placement_cap（cardmem.rs:986 / larpcity #6345 同类）、#3544 keep_sr_room（dlss.rs:1732）、#3111 lighting-split A2-before-A1、#794 诊断入口门、#2782 firstperson selecting()（上游 PR #2365）、#2711/#764/#1339/#2068/#2580/#2762/#2185/#2254/#2445。
+5. lmb/larpcity 分诊已归档（2026-12-17H）；其 AMER perf 候选（#6358/#6357/#6356/#6355）全部核实已在树，无需再借。

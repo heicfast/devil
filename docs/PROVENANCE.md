@@ -1032,3 +1032,35 @@ per-record; the wave JSONs carry the full cluster root causes.
 - `f1a93f8` (perf, larpcity 3c9c2d918): warm-manifest identity stops
   re-hashing LARP_HOST_FLOAT / LARP_HOST_NVIDIA raw spellings (already
   represented resolved); avoids needless manifest invalidation.
+## Session 29-H (2026-12-17, mesh-shader + borrow-queue lane)
+
+- **Legend b70d16f** (signature rows keep declaration order;
+  LowBacon/NonbigR 13c8a6b1 documented the stable sort) → 839c294,
+  local re-application: identical `signature()` shape, upstream
+  regression test carried whole.
+- **Legend 1b44365** (unread linear pixel input follows its flat row
+  sibling) → b178aac, applied as written on the matching `finish()`.
+- **Legend fc9bb4c / eba0bf2 / bccb2f0** — verified-in-tree /
+  verified-in-tree / deferred-offline-only (the session doc's table has
+  the file-level evidence: link_mesh/link_pixel/packed_shifts/
+  coalesce_raw_loads/keptagain-class mesh plan machinery).
+- **Legend 791bc32** (GTALAB vodka #3280/#4418 class: NGX feature
+  refusal gives DLSS FG up for the run) → f77c97a, adapted: consecutive
+  per-present Streamline refusals replace Legend's NGX result-code gate
+  (this fork's path surfaces no code distinction); same give-up, menu
+  and log semantics.
+- **Legend 278c845** (gtahub #5673: GRAPHICS queue + Present
+  serialization, nvwgf2umx crash class of vodka #4785/#2568) → 56c4056,
+  adapted onto the fork's `residency::execute` wrapper, send/send_groups,
+  the tiles send and both Present sites; the concurrency test carried
+  whole.
+- **vodka #3250** — 08796ee: the subrender LPT lost-wakeup window
+  (deferred SetEvents with no flush path) closed; the title-internal
+  priority/EcoQoS half stays in-diagnosis with the symbolication table
+  in the session doc.
+- **vodka PR #3683** — EXCLUDED-AMD: RX 7000 hang workaround,
+  off-by-default upstream, unproven there; no NVIDIA-side evidence.
+- **lmb gtahub / larpcity open issues** — 30 + 50 dispositioned against
+  this tree (the session doc's two paragraphs); the AMER perf
+  candidates (#6358/#6357/#6356/#6355) all verified already-in-tree
+  with file-level cites.
