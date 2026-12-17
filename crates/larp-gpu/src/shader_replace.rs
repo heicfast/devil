@@ -440,9 +440,11 @@ fn wide_heap() -> bool {
 /// The build to use for `base` on a heap known to be wide or not: a
 /// source that takes the view heap layout has a `heap-2097152/` build
 /// beside it for the wide heap, and without one the program's own shader is
-/// used rather than a replacement reading the wrong slots.
+/// used rather than a replacement reading the wrong slots. A source whose
+/// declarations do not read the view heap (`base.heap` false) needs no
+/// variant: its one build is correct on either host.
 fn pick_for_heap<'a>(wide: bool, hash: &str, stage: &str, base: &'a File) -> Option<&'a File> {
-    if wide {
+    if wide && base.heap {
         if base.wide.is_none() {
             tracing::debug!(
                 hash, stage,
@@ -556,7 +558,8 @@ impl Replacements {
         let mut selected = Vec::with_capacity(self.files.len());
         for &key in self.files.keys() {
             let file = self.active_for_heap(wide, key, use_od);
-            let guarded = self.needs_sidecar(key, use_od) || (wide && self.files[&key].wide.is_none());
+            let guarded = self.needs_sidecar(key, use_od)
+                || (wide && self.files[&key].heap && self.files[&key].wide.is_none());
             if file.is_some() || guarded {
                 selected.push((key, file, guarded));
             }
