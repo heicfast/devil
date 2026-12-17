@@ -1212,15 +1212,26 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 f(run.0, run.1);
             }
         }
-        match *run {
-            (0, _) | (_, 0) => {}
-            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
-            _ => {
-                write(block, 0x638, Kind::Bool, 1.0);
-                write(block, 0x63C, Kind::U32, 3840.0);
-                write(block, 0x640, Kind::U32, 2160.0);
-            }
-        }
+        apply_ui_plane(block, *run);
+    }
+}
+
+/// Writes the UI overlay plane fields (`uiOverlay` +0x638 and `uiResolution`
+/// +0x63C, +0x640) for a settled non-zero output size (PR #2808, refs
+/// #2711: the plane stays on at 3840x2160 too, so the scene plane the
+/// presenter hands to Reflex 2 Frame Warp and DLSS-G is HUD-less at every
+/// size instead of only below 4K).
+///
+/// # Safety
+/// `block` must be a writable settings block.
+unsafe fn apply_ui_plane(block: *mut u8, run: (u32, u32)) {
+    match run {
+        (0, _) | (_, 0) => {}
+        _ => unsafe {
+            write(block, 0x638, Kind::Bool, 1.0);
+            write(block, 0x63C, Kind::U32, 3840.0);
+            write(block, 0x640, Kind::U32, 2160.0);
+        },
     }
 }
 
@@ -1574,6 +1585,25 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_layout_keeps_separate_4k_ui_plane_enabled_at_4k_output() {
+        // (PR #2808, refs #2711: the plane stays on at every size.)
+        let mut block = vec![0u8; BLOCK_SIZE];
+        let b = block.as_mut_ptr();
+        unsafe {
+            apply_ui_plane(b, (0, 0));
+            assert_eq!(read(b, 0x638, Kind::Bool), 0.0);
+
+            for size in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+                write(b, 0x638, Kind::Bool, 0.0);
+                apply_ui_plane(b, size);
+                assert_eq!(read(b, 0x638, Kind::Bool), 1.0, "{size:?}");
+                assert_eq!(read(b, 0x63C, Kind::U32), 3840.0);
+                assert_eq!(read(b, 0x640, Kind::U32), 2160.0);
+            }
+        }
+    }
 
     #[test]
     fn upscaler_reset_applies_at_a_live_frame_reset_and_can_be_deferred() {

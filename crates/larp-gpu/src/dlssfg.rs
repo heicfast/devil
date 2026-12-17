@@ -2244,11 +2244,18 @@ fn streamline_frame(
     let wires = p.wires_for(host, &inputs.copies.depth);
     let mut tagged = false;
     let mut warped_for_present: Option<ID3D12Resource> = None;
-    let path = crate::framewarp::generation_path(p.field_refused);
+    // A single-plane present has the HUD baked into the picture: warping it
+    // moves the HUD, so the warp stands down (PR #2808, refs #2711).
+    let has_ui_plane = !over.is_empty();
+    let path = has_ui_plane
+        .then(|| crate::framewarp::generation_path(p.field_refused))
+        .flatten();
     if crate::framewarp::active() {
         // Say why no warp is recorded under DLSS-G; a recorded one says its own.
         use crate::framewarp::{WarpState, note};
-        if hudless.is_some() && stretch {
+        if !has_ui_plane {
+            note(WarpState::NoUiPlane);
+        } else if hudless.is_some() && stretch {
             note(WarpState::Stretched);
         } else if path.is_none() && !crate::framewarp::each_picture_asked() {
             note(if p.field_refused { WarpState::FieldRefused } else { WarpState::BlockedByFg });

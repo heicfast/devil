@@ -17028,6 +17028,14 @@ impl Host {
                 && crate::framewarp::active()
                 && !crate::framewarp::each::recent()
             {
+                if !drawn {
+                    // Single-plane present has the HUD baked into `shown`;
+                    // drain any pending depth/camera inputs and skip the warp
+                    // so the HUD stays still (PR #2808, refs #2711).
+                    let _ = crate::dlssfg::take_for_framewarp();
+                    crate::framewarp::note(crate::framewarp::WarpState::NoUiPlane);
+                    None
+                } else {
                 crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
                     let mut work = crate::framewarp::WarpWork::default();
                     let target = crate::framewarp::record_warp(
@@ -17044,6 +17052,7 @@ impl Host {
                     copy.hold(Box::new((fw_in.depth, work)));
                     res
                 })
+                }
             } else {
                 None
             };
