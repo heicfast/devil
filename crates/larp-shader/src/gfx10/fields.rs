@@ -300,7 +300,13 @@ impl Instruction {
                             | "ds_gws_sema_release_all"
                     ) {
                     0
-                } else if pair || name.contains("cmpst") || name.contains("mskor") {
+                } else if pair
+                    || name.contains("cmpst")
+                    || name.contains("mskor")
+                    || name.starts_with("ds_wrap")
+                {
+                    // (ds_wrap_rtn_b32 takes the wrap limit and the value
+                    // to add: data0 and data1.)
                     2
                 } else {
                     1
@@ -774,7 +780,8 @@ fn data_dwords(name: &str) -> u8 {
 }
 
 /// Address dwords of an image opcode: offset, bias, compare, derivatives,
-/// coordinates, then LOD/clamp/mip, packed in pairs with `a16`.
+/// coordinates, then LOD/clamp/mip. A16 packs coordinates and LOD/clamp/mip;
+/// the G16 opcode independently packs each direction of derivatives.
 fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
     // (coordinates, derivatives per direction) for 1D 2D 3D CUBE 1D_ARRAY
     // 2D_ARRAY 2D_MSAA 2D_MSAA_ARRAY.
@@ -803,6 +810,10 @@ fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
         _ => {}
     }
     let (mut whole, mut derivs, mut packed): (u8, u8, u8) = (0, 0, coords);
+    // The G16 opcode packs each direction of derivatives two to a dword,
+    // independently of A16's packing of coordinates and LOD/clamp/mip
+    // (GimzzyLarp 1fe93d3).
+    let mut g16 = false;
     if let Some(rest) = name
         .strip_prefix("image_sample")
         .or_else(|| name.strip_prefix("image_gather4"))
@@ -812,15 +823,14 @@ fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
                 "o" | "b" | "c" => whole += 1,
                 "d" | "cd" => derivs = grads,
                 "l" | "cl" => packed += 1,
+                "g16" => g16 = true,
                 _ => {}
             }
         }
     } else if name.contains("_mip") {
         packed += 1;
     }
-    if a16 {
-        whole + 2 * derivs.div_ceil(2) + packed.div_ceil(2)
-    } else {
-        whole + 2 * derivs + packed
-    }
+    let derivs = if g16 { 2 * derivs.div_ceil(2) } else { 2 * derivs };
+    let packed = if a16 { packed.div_ceil(2) } else { packed };
+    whole + derivs + packed
 }
