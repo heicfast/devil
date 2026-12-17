@@ -49,3 +49,10 @@
 3. **Gimzzy 00ab1fc wave32 lane_uniform**（RTX 50 32-lane 上的静默错编译类）
 4. **Gimzzy 1fe93d3 g16/ds_wrap 解码**（#3641 同号）
 5. **Legend G09/G10**（大 shader-replace 树）
+
+
+## 六、会话末状态
+
+- 远端在会话末继续快速前进（多通道并行：9b1a3a6 等 5+ 新提交，含 vodka #3623 射线查询替换、crash-dump 激活、启动器清理）— 我的两个提交（2639aa0, 7500f59）已在其历史中
+- CI：构建队列持续被新推送重排（并行通道推送频率 > 构建时长，单一 run 裁决一直 pending）；**下一会话第一件事 = 查最新 settled run**，若 2639aa0/7500f59 之后的 settled 有红，拉 logs 按惯用方法修
+- halves-merge（7500f59）的编译门 = CI 的 apps/larp/build.rs DXC 编译（沙盒无 DXC）；静态检查已过（括号平衡、_gs_ 数组声明/发布/读取各就位、无 per-half 残留）
