@@ -176,6 +176,19 @@ pub(crate) fn sample(busy: Option<f32>, impaired: bool) {
 }
 
 
+/// What the diagnostics report says: the mode the controller sits at and
+/// its scale, with the busy average once a sample has arrived. `None`
+/// while the controller is off.
+pub(crate) fn state() -> Option<(&'static str, f64, Option<f32>)> {
+    if !*ON.get().unwrap_or(&false) {
+        return None;
+    }
+    let mode = MODE.load(Relaxed);
+    let (name, scale) = MODES.get(mode as usize)?;
+    let drift = DRIFT.lock().unwrap_or_else(|e| e.into_inner());
+    Some((name, *scale, drift.average))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +234,19 @@ mod tests {
         assert_eq!(MODE.load(Relaxed), 1);
         // One sample seeds the average without moving the mode.
         assert!(DRIFT.lock().unwrap_or_else(|e| e.into_inner()).average.is_some());
+    }
+
+
+    #[test]
+    fn state_reports_the_mode_and_average_once_on() {
+        reset(1);
+        assert_eq!(state(), None, "off: the report says nothing");
+        let _ = ON.set(true);
+        sample(Some(0.5), false);
+        let (name, scale, average) = state().expect("on: the mode and the average");
+        assert_eq!(name, "quality");
+        assert!((scale - 0.667).abs() < 1e-9);
+        assert!(average.is_some_and(|a| a > 0.0));
     }
 
     #[test]

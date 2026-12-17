@@ -222,6 +222,15 @@ pub fn system(title_dir: &Path, cache_dir: Option<&Path>) -> String {
                 .to_owned(),
         );
     }
+    if let Some((mode, scale, average)) = crate::drs::state() {
+        lines.push(format!(
+            "render scale   dynamic ({mode} {scale:.3}); GPU {} average over the LARP_DRS samples",
+            match average {
+                Some(busy) => format!("{busy:.0}% busy"),
+                None => "not sampled yet".to_owned(),
+            }
+        ));
+    }
     for (what, path) in [("game", Some(title_dir)), ("cache", cache_dir)] {
         let Some(path) = path else { continue };
         if let Some((root, penalty, free)) = drive(path) {
