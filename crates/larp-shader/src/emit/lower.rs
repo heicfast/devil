@@ -2066,9 +2066,22 @@ pub(super) fn lane_uniform(p: &Program, st: &Structured, all: &[bool]) -> HashSe
                         && v.sdwa.is_none()
                         && !name.starts_with("v_mbcnt")
                         && !name.starts_with("v_cmpx")
-                        && !name.contains("lane") =>
+                        && !name.contains("lane")
+                        && !name.starts_with("v_div_fmas") =>
                 {
-                    v.src.clone()
+                    // v_fmac/v_mac/v_swap and the v_dot family read their dst
+                    // VGPR as an implicit operand (the accumulator): a per-lane
+                    // dst makes the output per-lane however uniform the named
+                    // sources are (GimzzyLarp 00ab1fc, after larpcity #2096).
+                    let reads_dst = matches!(
+                        name,
+                        "v_fmac_f32" | "v_mac_f32" | "v_fmac_f16" | "v_mac_f16" | "v_swap_b32" | "v_swap_b16"
+                    ) || name.starts_with("v_dot");
+                    let mut ops = v.src.clone();
+                    if reads_dst && let Some(dst) = v.dst {
+                        ops.push(dst);
+                    }
+                    ops
                 }
                 _ => continue,
             };
@@ -13408,11 +13421,14 @@ impl<'a> Lower<'a> {
             }
         }
         if let Some((rows, banks)) = masks {
-            // Row (16 lanes) and bank (4 lanes of a row) write masks.
+            // Row (16 lanes, 0..3 across the 64-lane console wave) and bank
+            // (4 lanes of a row) write masks. Must use `console_lane()` so
+            // lanes 32..63 on wave32 test row_mask bits 2..3 instead of 0..1.
+            let clane = self.console_lane();
             let (four, two, three) = (k(self, 4), k(self, 2), k(self, 3));
-            let ri = self.s.m.bin(c, Bin::LShr, lane, four);
+            let ri = self.s.m.bin(c, Bin::LShr, clane, four);
             let ri = self.s.m.bin(c, Bin::And, ri, three);
-            let bi = self.s.m.bin(c, Bin::LShr, lane, two);
+            let bi = self.s.m.bin(c, Bin::LShr, clane, two);
             let bi = self.s.m.bin(c, Bin::And, bi, three);
             let (rm, bm) = (k(self, u32::from(rows)), k(self, u32::from(banks)));
             let rb = self.s.m.bin(c, Bin::LShr, rm, ri);
