@@ -1064,3 +1064,27 @@ per-record; the wave JSONs carry the full cluster root causes.
   this tree (the session doc's two paragraphs); the AMER perf
   candidates (#6358/#6357/#6356/#6355) all verified already-in-tree
   with file-level cites.
+
+## Session N (2026-12-18, graphics/stutter lane — session L continuation)
+
+- **vodka f95c0ab** (SplitMix64 texture-reader sharding, RDNA #99's
+  vendor-neutral mechanism + lock-free paged RangeSet for WC/coherent
+  heaps) → 719b8cd, taken whole and byte-equivalent to upstream's stat
+  (466+/68-): texevents.rs shard_index finalizer + the shard spread /
+  drain-fallback / worker-panic test set; regions.rs Page/RangeSet and
+  the WC_HEAPS/COHERENT conversion with the six reservation-set tests
+  (labels oracle, page boundaries, torn-slot readers, poison recovery,
+  concurrent prefixes). The RDNA-gated default was NOT taken (the
+  mechanism is vendor-neutral; our NVIDIA-only pool enables it
+  unconditionally). Upstream issue reference is provenance only.
+- **Issue dispositions**: #3763 (the "39 fps on RTX 3070" question —
+  answered with the changelog benchmarks' exact configs and the
+  reporter's 3060/617/720p/no-FG deltas; not-a-code-bug), #3752
+  (CPU-100% primary thread: v0.7.7 PGO fix-family direction +
+  larp.log request), #3753 (duplicate of #3752, same text same
+  account).
+- **Deferred with divergence maps** (record book section "DIVERGENCE
+  MAPS"): a88725f, 0e53bc9 (split rules recorded), 658fe2e, f87f5a6,
+  a635166. The a88725f vendor.rs half was landed during the session
+  and then REVERTED — compact_prebuilt_rt without its rt.rs engine
+  would be an inert knob that lies to the user.
