@@ -218,12 +218,21 @@ pub fn missing(upscaler: u32, why: &str) {
 
 /// Asks for a render size of `scale` of the output size (see
 /// [`render_size`]); from any thread, taken at the title's frame
-/// reset.
+/// reset. The title's own asks go here: what it set is the dynamic
+/// render scale's ceiling; the controller climbs back to it and waits
+/// (crate::drs).
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
-    // What the title set is the dynamic render scale's ceiling; the
-    // controller climbs back to it and waits (crate::drs).
     crate::drs::user_changed(scale);
+}
+
+/// The dynamic render scale controller's own ask (crate::drs): the
+/// render size moves, but the user's ceiling stands — the controller
+/// steps toward it, never past it. Deliberately does NOT re-enter
+/// `drs::user_changed`: the controller asks with its drift lock
+/// released, and its own step must not reset the controller.
+pub(crate) fn ask_scale_controlled(scale: f64) {
+    ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
 }
 
 /// The scale the title last asked for (`ask_scale`), as set.

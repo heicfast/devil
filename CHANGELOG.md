@@ -4,12 +4,12 @@
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
 preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
-shader rebuild from any of the 543 commits in this range. The warm manifest
+shader rebuild from any of the 544 commits in this range. The warm manifest
 carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
 wave 1 re-verified the pins for this fork's replacement set).
 
-This is the fork's first stable release: 543 commits since v0.7.1, 457 files
-changed (+137.5k / -31.8k lines), one pinned toolchain (rustc 1.98.1, MSVC +
+This is the fork's first stable release: 544 commits since v0.7.1, 457 files
+changed (+137.6k / -31.8k lines), one pinned toolchain (rustc 1.98.1, MSVC +
 windows-gnu), and a CI that now validates every pushed commit end to end —
 release build, tests, clippy `-D warnings`, packaging, signer, and the
 game-copy harness — with no run ever cancelled by the next push.
@@ -98,6 +98,17 @@ game-copy harness — with no run ever cancelled by the next push.
   errors are named (#3492/#3512); preparation keeps its last checkpoint
   (#3438); the card-wait abort discriminates a lost signal from a stuck
   GPU (#2897's class).
+- **The DRS controller's own step deadlocked it:** asking the engine for
+  a scale happened under the controller's drift lock, and the ask path
+  re-enters the module on the title's asks (`user_changed`) — a
+  non-reentrant lock taken twice on one thread froze the advisor at its
+  first step, and with it the whole test lane (the two climbing tests
+  hung every gate run to its time ceiling since the feature landed). The
+  step is now decided under the lock and asked after it drops, through
+  a controlled ask that never re-enters — and the controller's own steps
+  no longer reset the controller, so the climb-back keeps the user's
+  ceiling and actually climbs (4→3→2→1 and stands at what the player
+  set).
 - **Smaller but reporter-visible:** two wheel notches stay apart after a
   late poll (#3702), a NaN title MipLODBias is normalised before
   `CreateSampler` (#3698), a corrupted BDD table fails its own program
