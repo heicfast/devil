@@ -2256,6 +2256,9 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
 
     let mut last_error = None;
     let usable = adapters.into_iter().filter_map(|(adapter, desc)| {
+        // The card-state minute line wants the chosen card's PCI ids
+        // (NVML names the device by them).
+        crate::cardstate::adapter(desc.VendorId, desc.DeviceId);
         match checked_device(&adapter, desc.VendorId, usage) {
             Ok((device, integrated)) => Some(((device, adapter, desc), integrated)),
             Err(error) => {
@@ -16430,6 +16433,7 @@ impl Meter {
         crate::nullviews::line(frames);
         crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
         crate::hostmem::second();
+        crate::cardstate::second();
         crate::heaps::second();
         crate::placedrt::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);

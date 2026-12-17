@@ -35,6 +35,7 @@ mod heaps;
 mod refill;
 mod sparse;
 pub mod cardmem;
+mod cardstate;
 mod hostmem;
 mod poolheap;
 mod placedrt;
