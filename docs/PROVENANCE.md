@@ -1012,3 +1012,23 @@ Ledger provenance: master_ledger23.json = master_ledger22.json + the eight
 23B waves (review23/W23*.json) reconciled with platform-evidence precedence;
 209 new dispositions, 7 upgrades, 39 re-verifications. Evidence quotes
 per-record; the wave JSONs carry the full cluster root causes.
+
+## Session 29 (2026-12-17, perf + UI lane)
+
+- `8945fe6` (UI): rainFix toggle wired to LARP_RAIN_FIX (process.rs +
+  MANAGED_LARP_ENV_KEYS); 19 dead Linux/Proton/Wine/vkd3d/FSR-runtime
+  locale keys removed from all 13 locales (verified unreferenced).
+- `4cbf638` (perf, larpcity eeac34170): new crates/larp-gpu/src/arch.rs
+  (adapter-name DXGI classification, Blackwell/Ada/AmpereTuring/Other,
+  GPL-3.0-or-later same lineage); DLSS preset auto -> K (transformer) on
+  RTX 20/30 (no FP8 tensor math: K faster than M there); Ada+ keeps
+  NVIDIA's per-mode 0; explicit LARP_DLSS_PRESET still wins.
+- `965c568` (perf, larpcity 8f9c7e96b): system commit guard reads
+  GlobalMemoryStatusEx instead of K32GetPerformanceInfo (same two
+  numbers, no per-process walk: ~4 ms saved per pipeline creation).
+- `5937c2f` (perf, larpcity 245c7f9d2): BLAS updates take the full
+  build's kept decoded index buffers (Kept, bounded map, same_decodes
+  guard) instead of re-decoding and re-uploading them per update.
+- `f1a93f8` (perf, larpcity 3c9c2d918): warm-manifest identity stops
+  re-hashing LARP_HOST_FLOAT / LARP_HOST_NVIDIA raw spellings (already
+  represented resolved); avoids needless manifest invalidation.
