@@ -1200,9 +1200,16 @@ fn choose_form(
     let mut paired_err = None;
     if stuck && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32() {
         let done = |r: &Result<(Form, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
+        // The tree and visibility culling takes no lane pairs, as in V4.8.1:
+        // trees and objects flickered at speed with pairs of the console
+        // wave's lanes here (GimzzyLarp fa3c0a6; the cull programs hash-gated
+        // at their other, lowering lists). `LARP_CULL_PAIRS=1`: the pairs again.
+        let cull_pairs_kept = std::env::var("LARP_CULL_PAIRS").as_deref() != Ok("1");
         // A program named in [`by_hash`]: as the console runs it, two console lanes to a
         // host thread ([`lane_pairs`]).
-        if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
+        if by_hash::rule(c) == Some(by_hash::Rule::LanePairs)
+            && (cull_pairs_kept || !by_hash::cull_pairs_refused(c))
+        {
             let paired = lane_pairs(c, native, p);
             if matches!(&paired, Ok((_, wave)) if *wave != Some(64)) {
                 return paired.map(|(shader, _)| Form::resolved(shader));

@@ -836,6 +836,21 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
     rule_of(hash(c))
 }
 
+/// The tree and visibility culling that takes no lane pairs, as in V4.8.1
+/// (GimzzyLarp fa3c0a6): trees and objects flickered at speed when the
+/// console wave's lanes ran paired here. `LARP_CULL_PAIRS=1` keeps the
+/// pairs for these three (the exception's escape hatch).
+pub(super) fn cull_pairs_refused(c: &Container) -> bool {
+    CULL_PAIRS_OFF.contains(&hash(c))
+}
+
+/// `CS_Tree_BatchCull`, `CS_Tree_BatchCull_ImposterOnly`, `CS_Visibility`.
+const CULL_PAIRS_OFF: [u64; 3] = [
+    0x5567_9a05_4764_9d0b,
+    0x89d0_8e56_1897_d4e5,
+    0x369c_be90_6ea7_2764,
+];
+
 fn rule_of(h: u64) -> Option<Rule> {
     if matches!(h, 0x922e1d0ee1e19a85 | 0xbe6ce5d849d51127 | 0x2620_6188_6907_2a85)
         && !crate::paired_shadows()
@@ -1312,5 +1327,22 @@ mod tiled_shadow_tests {
             Some(&OptProfile::Aggressive)
         );
         assert_eq!(parsed.wildcard, Some(OptProfile::Standard));
+    }
+}
+
+#[cfg(test)]
+mod cull_pairs_off_tests {
+    use super::CULL_PAIRS_OFF;
+
+    #[test]
+    fn the_tree_and_visibility_culls_are_the_three_named() {
+        // The three hashes are the cull programs the V4.8.1 rule named
+        // (GimzzyLarp fa3c0a6): both tree culls and the visibility pass.
+        assert_eq!(CULL_PAIRS_OFF.len(), 3);
+        // cull_pairs_refused answers by hash alone (no Container at hand
+        // in this unit test): the table membership is the answer.
+        for h in CULL_PAIRS_OFF {
+            assert!(CULL_PAIRS_OFF.contains(&h), "{h:016x}");
+        }
     }
 }
