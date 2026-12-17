@@ -1378,6 +1378,18 @@ impl<T> Versions<T> {
         self.pending.iter().rev().find(|g| g.list == list).or(self.submitted.as_ref())
     }
 
+    /// What a top level recorded on `list` names at this address: [`Versions::for_list`], else
+    /// the newest build of another list that is not submitted yet, with true beside it.
+    ///
+    /// The title records the lists of a frame at the same time and names a bottom level as soon
+    /// as its build is recorded. With those left out, the second top levels of the world had
+    /// 0 of 1,221 instances, the bottom levels of all of them being on lists the first frame had
+    /// not submitted yet. Such a list can still be reset, so it is asked for again when the top
+    /// level itself is submitted ([`Live::settle`]).
+    fn for_instances(&self, list: u64) -> Option<(&Arc<Generation<T>>, bool)> {
+        self.for_list(list).map(|g| (g, false)).or_else(|| self.pending.last().map(|g| (g, true)))
+    }
+
     fn readers(&self) -> impl Iterator<Item = &Arc<Generation<T>>> {
         self.pending.iter().chain(self.submitted.iter())
     }
@@ -1511,6 +1523,23 @@ mod generation_tests {
         v.submit(&other, false).unwrap();
         assert!(Arc::ptr_eq(v.for_list(4).unwrap(), &other));
         assert_eq!(foreign.data, 0x1000);
+    }
+
+    #[test]
+    fn foreign_tlas_names_a_first_build_before_it_is_submitted() {
+        let mut v = Versions::<u64>::new();
+        assert!(v.for_instances(2).is_none());
+        let first = v.record_on(0x1000, false, 1);
+        let again = v.record_on(0x2000, false, 3);
+        // The newest of the other lists, to be asked for again; a list's own is certain.
+        let (g, unsubmitted) = v.for_instances(2).unwrap();
+        assert!(Arc::ptr_eq(g, &again) && unsubmitted);
+        let (g, unsubmitted) = v.for_instances(1).unwrap();
+        assert!(Arc::ptr_eq(g, &first) && !unsubmitted);
+        // With a submitted build the answer is for_list's: a replacement can be cancelled.
+        v.submit(&first, false).unwrap();
+        let (g, unsubmitted) = v.for_instances(2).unwrap();
+        assert!(Arc::ptr_eq(g, &first) && !unsubmitted);
     }
 
     #[test]
@@ -2021,6 +2050,16 @@ struct LiveGpu {
     offsets_gpu: u64,
 }
 
+impl LiveGpu {
+    /// Makes the card address of the table's entry `i` 0: no structure.
+    fn forget(&self, i: usize) {
+        let at = (self.table_gpu - self.slab.gpu) as usize + 16 * i + 8;
+        // SAFETY: an entry of this snapshot's own slice of the slab's mapping, on 8 bytes. The
+        // card does not read it yet ([`Live::settle`]).
+        unsafe { self.slab.data.add(at).cast::<u64>().write(0) };
+    }
+}
+
 fn upload_live_tables(table: &[u64], offsets: &[u32]) -> Option<LiveGpu> {
     let (offsets_at, total) = live_table_layout(table.len(), offsets.len());
     let existing = {
@@ -2089,11 +2128,45 @@ struct Live {
     gpu: Option<LiveGpu>,
     holds: Arc<Holds>,
     ranges: Arc<Vec<Arc<Range>>>,
+    /// The entries whose build was not submitted when they were named, and whether they have
+    /// been asked for again ([`Live::settle`]).
+    awaited: Vec<Awaited>,
+    settled: std::sync::atomic::AtomicBool,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Live {}
 // SAFETY: as above.
 unsafe impl Sync for Live {}
+
+/// An entry of a [`Live`]'s table that names a build of a list not submitted yet
+/// ([`Versions::for_instances`]).
+struct Awaited {
+    entry: usize,
+    title: u64,
+    build: Arc<Generation>,
+}
+
+impl Live {
+    /// Run as the list this table belongs to is submitted, behind the steps of the lists before
+    /// it: an awaited entry whose build is still not submitted names bytes that are no structure
+    /// when the card gets here (its list was reset, or comes later), and is made one without a
+    /// card address, which the instance pass takes for a bottom level it does not find. Once: the
+    /// card may read the table from here on, also while the list is submitted again.
+    fn settle(&self) {
+        if self.awaited.is_empty() || self.settled.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        // (without a table of its own on the card: [`upload_instance_table`])
+        let Some(gpu) = &self.gpu else { return };
+        let m = map_read();
+        for a in &self.awaited {
+            let submitted = m.as_ref().and_then(|m| m.get(&a.title)).and_then(|v| v.submitted.as_ref());
+            if submitted.and_then(|g| bottom(g)) != bottom(&a.build) {
+                gpu.forget(a.entry);
+            }
+        }
+    }
+}
 
 /// [`Live`]s made, for the report.
 static TABLES: AtomicU64 = AtomicU64::new(0);
@@ -2171,7 +2244,7 @@ fn live(list: u64) -> Arc<Live> {
         return live;
     }
     let mut kept = LIVE.write().unwrap_or_else(|e| e.into_inner());
-    let (at, scoped, table, offsets, buffers, ranges, leases, spans) = {
+    let (at, scoped, table, offsets, buffers, ranges, leases, spans, awaited) = {
         let m = map_read();
         let at = BOTTOMS.load(Ordering::Acquire);
         if let Some(live) = kept.get(at, list) {
@@ -2188,6 +2261,7 @@ fn live(list: u64) -> Arc<Live> {
         // part of the levels: grown as found, not sized for every entry.
         let mut leases: Vec<Arc<Lease>> = Vec::new();
         let mut spans: Vec<Arc<Span>> = Vec::new();
+        let mut awaited: Vec<Awaited> = Vec::new();
         if let Some(m) = m.as_ref() {
             // Single pass directly into output vectors, deduplicating slab
             // ID3D12Resources by raw COM pointer BEFORE cloning (avoids thousands
@@ -2197,7 +2271,13 @@ fn live(list: u64) -> Arc<Live> {
                     let submitted = versions.submitted.as_ref().and_then(|g| bottom(g));
                     scoped = versions.pending.iter().any(|g| bottom(g) != submitted);
                 }
-                let Some(s) = versions.for_list(list).filter(|g| !g.top) else { continue };
+                let Some((s, unsubmitted)) = versions.for_instances(list).filter(|(g, _)| !g.top) else { continue };
+                if unsubmitted {
+                    // (a pending build that differs from what is submitted: the table is
+                    // this list's alone already)
+                    debug_assert!(scoped);
+                    awaited.push(Awaited { entry: offsets.len(), title: a, build: s.clone() });
+                }
                 table.push(a);
                 table.push(s.gpu);
                 offsets.push(s.range.as_ref().map_or(NONE, |r| r.at as u32));
@@ -2215,7 +2295,7 @@ fn live(list: u64) -> Arc<Live> {
                 }
             }
         }
-        (at, scoped, table, offsets, buffers, ranges, leases, spans)
+        (at, scoped, table, offsets, buffers, ranges, leases, spans, awaited)
     };
     let entries = (table.len() / 2) as u32;
     let gpu = upload_live_tables(&table, &offsets);
@@ -2229,6 +2309,8 @@ fn live(list: u64) -> Arc<Live> {
         gpu,
         ranges: Arc::new(ranges),
         holds: Arc::new(Holds { buffers, leases, spans }),
+        awaited,
+        settled: std::sync::atomic::AtomicBool::new(false),
     });
     TABLES.fetch_add(1, Ordering::Relaxed);
     let old = kept.put(at, live.list, live.clone());
@@ -2271,6 +2353,10 @@ fn upload_instance_table(list: &HostList, live: &Live) -> Option<[u64; 2]> {
     unsafe {
         std::ptr::copy_nonoverlapping(live.table.as_ptr(), data.cast(), live.table.len());
         std::ptr::copy_nonoverlapping(live.offsets.as_ptr(), data.add(offsets_at).cast(), live.offsets.len());
+        // This copy is not looked at again: what is not submitted yet is left out of it.
+        for a in &live.awaited {
+            data.cast::<u64>().add(2 * a.entry + 1).write(0);
+        }
     }
     Some([gpu, gpu + offsets_at as u64])
 }
@@ -5549,6 +5635,16 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         l4.ResourceBarrier(&after);
     }
     recording.attach(l);
+    // The builds the tables named before they were submitted (one table for the whole batch, as
+    // a rule) are asked for again when this list is.
+    let mut asked: Option<&Arc<Live>> = None;
+    for (_, t) in &tables {
+        if !t.live.awaited.is_empty() && !asked.is_some_and(|a| Arc::ptr_eq(a, &t.live)) {
+            let live = t.live.clone();
+            l.defer_host(move || live.settle());
+            asked = Some(&t.live);
+        }
+    }
     give_sizes(l, post.as_ref(), &jobs, &descs);
     if let Some(scratch) = &scratch {
         l.keep(scratch);
@@ -6404,7 +6500,8 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// that address replaced by its host structure's, found in the table of (title, host) pairs
 /// sorted by title address, and with the flags byte (+55) cut to the four D3D12 instance flags
 /// (the title's `rt_instance_flags_to_d3d12` can set 0xC0 there, which is no D3D12 flag). An instance whose structure is not there gets mask 0 and no
-/// structure (it stays in its place, so instance indices do not move), and is counted.
+/// structure (it stays in its place, so instance indices do not move), and is counted. So does
+/// one whose entry has no card address ([`Live::settle`]).
 ///
 /// Beside the table, a dword an entry (t2), the pool
 /// offset of the entry's copy or [`NONE`]; instance i's goes to dword i of the instance array
@@ -6442,7 +6539,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint2 found_gpu = uint2(0u, 0u);
         if (lo < entries) {
             uint4 entry = table.Load4(16u * lo);
-            found = entry.x == blas.x && entry.y == blas.y;
+            found = entry.x == blas.x && entry.y == blas.y && (entry.z != 0u || entry.w != 0u);
             found_gpu = entry.zw;
         }
         if (found) {
@@ -8142,9 +8239,10 @@ mod cpu_overhaul_tests {
     }
 
     use super::{
-        AcceptedBuild, COPY_ACCESS, DestBatch, HEAP_SLOTS, ListAccess, LiveCache, PostCopyBarriers, PublishedInto,
-        Recordings, SLOTS_EPOCH, Shown, SlotNow, Structure, Titles, Versions, heap_slots_mut, live_slab_capacity,
-        map, map_read, publish_builds, readers_into, slot_owners, slots_snapshot, still_previous,
+        AcceptedBuild, Awaited, COPY_ACCESS, DestBatch, HEAP_SLOTS, ListAccess, Live, LiveCache, LiveGpu, LiveSlab,
+        PostCopyBarriers, PublishedInto, Recordings, SLOTS_EPOCH, Shown, SlotNow, Structure, Titles, Versions,
+        heap_slots_mut, live, live_slab_capacity, map, map_read, publish_builds, readers_into, slot_owners,
+        slots_snapshot, still_previous,
     };
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -8478,6 +8576,66 @@ mod cpu_overhaul_tests {
         assert!(many.buffers.spilled(), "more than the inline eight");
         assert_eq!(many.buffers.len(), buffers.len());
         assert_scoped(&many.barriers(), &buffers.iter().collect::<Vec<_>>());
+    }
+
+    /// A bottom level recorded on a list that is not submitted yet is named by another list's
+    /// top levels, and no longer once that list is submitted without it.
+    #[test]
+    fn unsubmitted_builds_are_named_and_asked_for_again() {
+        let Some(device) = warp_device() else {
+            eprintln!("no WARP device: awaited builds check skipped");
+            return;
+        };
+        let resource = warp_buffer(&device).expect("a WARP buffer");
+        // Unique addresses and lists: MAP is process-wide.
+        let [runs, reset, late] = [0x7A5E_0010_1000u64, 0x7A5E_0010_2000, 0x7A5E_0010_3000];
+        let ours = 0x7A5E_0010u64;
+        let record = |at: u64, list: u64| {
+            let mut recording = Recordings::default();
+            let mut m = map();
+            recording.put(m.get_or_insert_with(BTreeMap::new), at, list, structure(&resource, at, false));
+            recording
+        };
+        let of_runs = record(runs, ours + 1);
+        let of_reset = record(reset, ours + 2);
+        let of_late = record(late, ours + 3);
+
+        let named = live(ours);
+        assert_eq!(named.list, Some(ours), "a table with awaited entries is one list's");
+        let awaited = |title: u64| named.awaited.iter().find(|a| a.title == title).expect("named");
+        // A copy of the table's awaited entries in a slab of ours, as the card would read them.
+        let titles = [runs, reset, late];
+        let mut memory: Vec<u64> = titles.iter().flat_map(|&t| [t, t]).collect();
+        let slab = Arc::new(LiveSlab {
+            resource: None,
+            data: memory.as_mut_ptr().cast(),
+            gpu: 0x1_0000,
+            cap: memory.len() as u64 * 8,
+        });
+        let table = Live {
+            list: Some(ours),
+            table: Vec::new(),
+            offsets: Vec::new(),
+            entries: titles.len() as u32,
+            gpu: Some(LiveGpu { slab, table_gpu: 0x1_0000, offsets_gpu: 0x1_0000 }),
+            holds: named.holds.clone(),
+            ranges: named.ranges.clone(),
+            awaited: titles
+                .iter()
+                .enumerate()
+                .map(|(entry, &title)| Awaited { entry, title, build: awaited(title).build.clone() })
+                .collect(),
+            settled: Default::default(),
+        };
+
+        of_runs.submit();
+        drop(of_reset);
+        table.settle();
+        // What comes later changes nothing: the card may be reading the table.
+        of_late.submit();
+        table.settle();
+        drop(table);
+        assert_eq!(memory, [runs, runs, reset, 0, late, 0]);
     }
 
     /// A standalone WARP device (none: no WARP here).
