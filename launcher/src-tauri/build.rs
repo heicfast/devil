@@ -46,25 +46,62 @@ fn emit_shipped_shaders() {
     code.push_str("];\n");
 
     // The bundled-pack fingerprint the PC check compares the installed pack
-    // against, derived from this tree at build time (vodka #3755: the
-    // hand-pinned digest drifted from the shipped pack after every shader
-    // change, so clean installs read "files differ"). Same recipe as
-    // pcsetup's shader_fingerprint: sorted names (the release manifest plus
-    // the guarded variant, which the walk above does not see in its
-    // subdirectory), each name, NUL, then the file's SHA-256.
+    // against, derived at build time (vodka #3755/#3749: the hand-pinned
+    // digest drifted from the shipped pack after every shader change, so
+    // clean installs read "files differ"). Same recipe as pcsetup's
+    // shader_fingerprint: sorted names (the release manifest plus the guarded
+    // variant, which the walk above does not see in its subdirectory), each
+    // name, NUL, then the file's SHA-256. The bytes hashed are the BUILT
+    // pack's (.dxil: the app's build script compiles the replacements into
+    // target/shader-replace, where the release pipeline cuts the payload
+    // from) — shaders/replace holds the .hlsl sources, so hashing it (the
+    // first cut of this derivation) hashed empty stand-ins for every
+    // shader and pinned a value no clean install could match. Without the
+    // built pack the pin stands: launcher/src-tauri/shader-pack-pin, the
+    // 64-hex digest regenerated over the built pack with
+    // bundled_shader_fingerprint (src/bin), pasted there when shipping
+    // changed replacements.
     let mut names = names.clone();
+    names.retain(|name| {
+        name.rsplit_once('.')
+            .is_some_and(|(stem, _)| !RETIRED.contains(&stem))
+    });
     names.push("nvidia-od/191ecaed66eea3b1.compute.dxil".to_owned());
     names.sort();
-    use sha2::{Digest, Sha256};
-    let mut pack = Sha256::new();
-    for name in &names {
-        let bytes = fs::read(shaders_dir.join(name)).unwrap_or_default();
-        let digest = Sha256::digest(&bytes);
-        pack.update(name.as_bytes());
-        pack.update([0]);
-        pack.update(digest);
-    }
-    code.push_str(&format!("pub(crate) const SHADER_PACK_SHA256: &str = \"{:x}\";\n", pack.finalize()));
+    let built = manifest_dir.join("../../target/shader-replace");
+    let digest = {
+        use sha2::{Digest, Sha256};
+        let mut pack = Sha256::new();
+        let mut complete = true;
+        for name in &names {
+            // The built pack first (the release payload's bytes); a real
+            // binary in the source tree second (the guarded variant ships
+            // as one); nothing left to hash means the pack is not built and
+            // the pin stands.
+            let bytes = fs::read(built.join(name))
+                .or_else(|_| fs::read(shaders_dir.join(name)))
+                .unwrap_or_else(|_| {
+                    complete = false;
+                    Vec::new()
+                });
+            let digest = Sha256::digest(&bytes);
+            pack.update(name.as_bytes());
+            pack.update([0]);
+            pack.update(digest);
+        }
+        if complete {
+            format!("{:x}", pack.finalize())
+        } else {
+            println!("cargo:warning=shader-pack digest from the pin (target/shader-replace not built yet)");
+            fs::read_to_string(manifest_dir.join("shader-pack-pin"))
+                .expect("shader-pack-pin beside Cargo.toml")
+                .trim()
+                .to_owned()
+        }
+    };
+    code.push_str(&format!(
+        "pub(crate) const SHADER_PACK_SHA256: &str = \"{digest}\";\n"
+    ));
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
 }
 

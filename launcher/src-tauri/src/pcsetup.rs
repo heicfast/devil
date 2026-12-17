@@ -21,10 +21,15 @@ include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
-// The bundled-pack digest is generated at build time from this tree's
-// shaders/replace (build.rs), so the expected fingerprint can never drift
-// from the pack the launcher ships with (vodka #3755: the hand-pinned
-// digest went stale and clean installs read a false "Fix needed").
+// The bundled-pack digest is generated at build time (build.rs): over the
+// built pack's DXIL when it is complete (the release pipeline compiles it
+// into target/shader-replace before the launcher), else the pin in
+// launcher/src-tauri/shader-pack-pin, which bundled_shader_fingerprint
+// (src/bin) regenerates over the built pack. The expected fingerprint can
+// never drift from the pack the launcher ships with (vodka #3755/#3749:
+// the hand-pinned digest went stale and clean installs read a false
+// "Fix needed"; hashing the source tree's .hlsl directory alone hashes
+// empty stand-ins — no .dxil exists there).
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     use sha2::{Digest, Sha256};
