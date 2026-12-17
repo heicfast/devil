@@ -76,6 +76,35 @@ pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+// The safe start's marker: written after a Play ends in the device-removed
+// family, taken (deleted) by the next Play's start. Consumed at read, so a
+// safe start that is stopped never keeps frame generation off on the start
+// after it (vodka-rdna f48ed06's launcher half, adapted).
+fn safe_start_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("safe-next-start")
+}
+
+/// The exit codes the GPU-failure diagnosis names: the device-removed
+/// family. Near misses (0x887A0004's enhanced-barriers requirement, exit 1,
+/// a panic's 0xC0000409/101) do not arm a safe start.
+fn device_removal(code: Option<i32>) -> bool {
+    matches!(code.map(|raw| raw as u32), Some(0x887A_0005..=0x887A_0007))
+}
+
+/// Takes the marker if the next Play is a safe start; deleting at read is
+/// the once-only guarantee itself.
+fn take_safe_start(data_dir: &Path) -> bool {
+    !data_dir.as_os_str().is_empty() && std::fs::remove_file(safe_start_path(data_dir)).is_ok()
+}
+
+fn mark_safe_start(data_dir: &Path) {
+    if !data_dir.as_os_str().is_empty() {
+        if let Err(error) = std::fs::write(safe_start_path(data_dir), b"") {
+            eprintln!("could not write the safe-start marker: {error}");
+        }
+    }
+}
+
 fn ps_single_quote(text: &str) -> String {
     // PowerShell reads U+2018, U+2019, U+201A and U+201B as a single quote too.
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -1357,6 +1386,9 @@ impl Runner {
                     }
                     Ok(report) => {
                         output.status.failed = true;
+                        if kind == Kind::Play && device_removal(report.exit.code()) {
+                            mark_safe_start(&config.paths.data_dir);
+                        }
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
                         } else {
@@ -1428,6 +1460,17 @@ impl Runner {
                         "Saved key bindings file {} is missing. Using default bindings location.",
                         bindings.display()
                     ));
+                }
+                // The safe start (vodka-rdna f48ed06's launcher half, adapted):
+                // after a Play ends in a device removal, the next Play runs
+                // frame generation off for that one start — consumed at read,
+                // so a safe start that is stopped leaves the start after it at
+                // the player's settings (their fix for the kept-off bug).
+                if take_safe_start(&config.paths.data_dir) {
+                    first.env("LARP_FRAME_GENERATION", "off");
+                    output.note(
+                        "Last run ended in a GPU reset. Frame generation stays off for this one start; the next start uses your settings again.",
+                    );
                 }
                 crate::pcsetup::repair_bundled_promoted_sidecars(config, root);
                 warn_foreign_shaders(config, root, output);
@@ -2002,6 +2045,28 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_start_arms_on_device_removal_only_and_takes_once() {
+        // (vodka-rdna f48ed06, adapted: near misses never arm a safe start, and
+        // the marker is consumed at read so a stopped safe start keeps the
+        // start after it at the player's settings.)
+        for armed in [0x887a0005_u32, 0x887a0006, 0x887a0007] {
+            assert!(device_removal(Some(armed as i32)));
+        }
+        for miss in [0x887a0004_u32, 1, 101, 0xc0000409] {
+            assert!(!device_removal(Some(miss as i32)));
+        }
+        assert!(!device_removal(None));
+        let temp = tempfile::tempdir().unwrap();
+        assert!(!take_safe_start(temp.path())); // nothing marked yet
+        mark_safe_start(temp.path());
+        assert!(take_safe_start(temp.path())); // the once-only take
+        assert!(!take_safe_start(temp.path())); // and never twice
+        let empty = Path::new("");
+        mark_safe_start(empty); // no data dir configured: nothing to write
+        assert!(!take_safe_start(empty));
+    }
 
     #[test]
     fn preparation_failure_pairs_progress_with_the_same_child_fault() {

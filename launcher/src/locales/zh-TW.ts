@@ -1623,4 +1623,5 @@ export default {
   "No hardware errors logged by Windows in the last 7 days.": "過去 7 天內 Windows 未記錄硬體錯誤。",
   "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "過去 7 天內 Windows 記錄了 {0} 個硬體錯誤（WHEA-Logger）。不穩定的 CPU 或記憶體（超頻、XMP/EXPO、PBO）會導致隨機當機，常見於著色器準備期間。更換驅動程式前，請將 BIOS 恢復預設值或降低 CPU 時脈。",
   "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA 已當機，且 Windows 今天記錄了 CPU 或記憶體硬體錯誤（WHEA-Logger）。可能原因是 CPU 或記憶體不穩定（超頻、XMP/EXPO、PBO），而非 GPU 驅動程式：請將 BIOS 恢復預設值或降低 CPU 時脈後再試一次。詳細資訊：電腦設定。",
+  "Last run ended in a GPU reset. Frame generation stays off for this one start; the next start uses your settings again.": "上次執行因 GPU 重設而結束。影格生成僅在本次啟動中保持關閉；下次啟動將重新使用您的設定。",
 } satisfies Record<string, string>

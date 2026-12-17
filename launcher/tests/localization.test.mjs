@@ -447,6 +447,7 @@ function requiredMessages() {
     "CPU and RAM stability",
     "No hardware errors logged by Windows in the last 7 days.",
     "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.",
+    "Last run ended in a GPU reset. Frame generation stays off for this one start; the next start uses your settings again.",
   ]) {
     assert.ok(nativeSources.includes(JSON.stringify(message)), 'Native message changed: ' + message)
     required.add(message)
