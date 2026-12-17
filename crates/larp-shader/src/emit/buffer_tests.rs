@@ -380,3 +380,58 @@ fn single_returning_lds_counter_atomic_keeps_two_host_waves() {
     ];
     check_selection(&body, 64, false);
 }
+
+/// Legend 35699f9's scalar-load-skip tests, adapted to this tree's helpers:
+/// the skip's straight-line region predicates instead of branching, the
+/// off-form is the original, and a scalar live at the join rejects.
+mod scalar_load_skip_tests {
+    use super::{NativeProgram, compute};
+    use crate::emit::{ir, lower};
+    use crate::native::{ComputeIo, HwStage, RootParam, RootType, ResourceType, StageIo, UsedResource};
+
+    fn body() -> [u32; 9] {
+        [
+            0xBE94_047E, // s_mov_b64 s[20:21], exec
+            0x7DA4_0080, // v_cmpx_eq_u32 exec, 0, v0
+            // s_cbranch_execz over the six words below (0x0c * 4 = 0x30 bytes ahead)
+            0xBF89_0030,
+            0x3D << 26 | 8 << 18 | 12 << 6 | 4, // s_buffer_load_dword s12, s[8:11], 0
+            125 << 25,
+            0x3D << 26 | 8 << 18 | 13 << 6 | 4, // s_buffer_load_dword s13, s[8:11], 4
+            125 << 25 | 4,
+            0x7E00_030C, // v_mov_b32 v0, s12
+            0x08 << 25 | 13, // v_mul_f32 v0, s13, v0
+        ]
+    }
+
+    fn stripped(body: &[u32]) -> Option<ir::Program> {
+        let native = compute(body, 0);
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
+        ir::with_scalar_load_skips(|| ir::without_scalar_load_skips(&p))
+    }
+
+    #[test]
+    fn a_proven_scalar_load_skip_strips_and_predicates() {
+        let mut words = body().to_vec();
+        words.push(0xBEFE_0414); // s_mov_b64 exec, s[20:21]
+        let stripped = stripped(&words).expect("the skip strips");
+        // The branch block is gone: the region runs predicated.
+        assert!(stripped.blocks.len() < 6, "{} blocks", stripped.blocks.len());
+    }
+
+    #[test]
+    fn a_scalar_live_at_the_join_rejects_the_strip() {
+        for live in [12u32, 13] {
+            let mut words = body().to_vec();
+            words.push(0xBEFE_0414); // restore EXEC
+            // v1 reads the live scalar after the restore.
+            words.push(0x7E00_0300 | live << 9); // v_mov_b32 v0, s<live>
+            let native = compute(&words, 0);
+            let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
+            assert!(
+                ir::with_scalar_load_skips(|| ir::without_scalar_load_skips(&p)).is_none(),
+                "live s{live} must reject"
+            );
+        }
+    }
+}

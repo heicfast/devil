@@ -1143,6 +1143,31 @@ fn choose_form(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<Form, ShaderError> {
+    // A scalar constant load can affect vector results even when its SGPRs
+    // are dead at the join; the descriptor-join retry below does not see it.
+    // Strip the proven scalar-load skips instead (Legend 35699f9,
+    // RicerBoy/DropItLikeItsHot 3cce948, larpcity #2978): predicate the
+    // straight-line regions, never making the wave-wide EXECZ test a
+    // per-lane edge. Only for compute wave64 the skips exist for, only when
+    // no by_hash rule names the program (per-program rules win), and the
+    // wave64-only forms stay on a wave32 host.
+    if native.stage == HwStage::Cs
+        && native.wave64
+        && exec_load_skips_enabled(c)
+        && !by_hash::names_program(c)
+    {
+        let stripped = ir::with_scalar_load_skips(|| {
+            let p = ir::without_scalar_load_skips(p)?;
+            let st = structure::structure(&p).ok()?;
+            let io = io::raise(&p, native).ok()?;
+            let res = resource::track(&p, &native.layout, native.stage, Some(&st)).ok()?;
+            let (form, wave) = emit_program(c, native, &p, &st, &io, &res).ok()?;
+            (!host_uses_wave32() || wave != Some(64)).then_some(form)
+        });
+        if let Some(form) = stripped {
+            return Ok(form);
+        }
+    }
     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
     // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
     // two host waves exchange them.
@@ -1493,6 +1518,57 @@ fn barrier_in_wide(
 /// console code either way: a lane in EXEC is served on the pass that reads its own value,
 /// and a lane outside EXEC (which the per-lane form does not bring there) has every
 /// instruction of the loop masked off and leaves after one pass.
+/// `LARP_EXEC_LOAD_SKIPS` (`1`/`0`): forces the scalar-load skip
+/// stripping on or off for compute wave64 programs no by_hash rule names.
+/// Unset it is the family default: on for the terrain producer family on a
+/// host of 32-lane waves, off elsewhere. Per-program rules always win.
+fn exec_load_skips_enabled(c: &Container) -> bool {
+    static OVERRIDE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    OVERRIDE
+        .get_or_init(|| {
+            match std::env::var("LARP_EXEC_LOAD_SKIPS").ok().as_deref() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| host_uses_wave32() && terrain_producer(c))
+}
+
+/// Entry function name from PSV version 3 and later (offset into the string
+/// table), Legend 35699f9.
+fn psv_entry_name(d: &[u8]) -> Option<&[u8]> {
+    let read = |at| crate::dxbc::u32_at(d, at).ok().map(|n| n as usize);
+    let info_size = read(0)?;
+    if info_size < 52 {
+        return None;
+    }
+    let name_offset = read(52)?;
+    let mut at = 4usize.checked_add(info_size)?;
+    let resources = read(at)?;
+    at += 4;
+    if resources != 0 {
+        let resource_size = read(at)?;
+        at = at.checked_add(4)?.checked_add(resources.checked_mul(resource_size)?)?;
+    }
+    let strings = read(at)?;
+    at += 4;
+    let name = d.get(at..at.checked_add(strings)?)?.get(name_offset..)?;
+    let end = name.iter().position(|&b| b == 0)?;
+    Some(&name[..end])
+}
+
+// The entry-point prefix covers one material family (24 archived variants,
+// 14 with matching skips) whose hashes change with each permutation, so a
+// by-hash list would need an entry for each variant and miss new ones.
+// Per-program rules still win because this lowering runs only when no
+// by_hash rule applies.
+fn terrain_producer(c: &Container) -> bool {
+    c.part(FourCC::PSV0)
+        .and_then(|part| psv_entry_name(part.data))
+        .is_some_and(|name| name.starts_with(b"MSTS_VS_TerrainTransformPassthrough_"))
+}
+
 fn widen_can_run(native: &NativeProgram) -> Result<(), ShaderError> {
     const NOT: ShaderError = ShaderError::Unsupported {
         offset: 0,

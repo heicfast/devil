@@ -842,7 +842,38 @@ fn rule_of(h: u64) -> Option<Rule> {
     {
         return (h == 0x2620_6188_6907_2a85).then_some(Rule::WaveWide);
     }
+    // `sr_tracing:CS_ResolveVolumetrics` (`_a82a83f4`; 8 x 8 x 1, one console
+    // wave a tile): the volumetrics (fog, sky haze) resolved to the screen.
+    // 0x2280 to 0x22d0 OR the lanes' fog-volume mask words over the wave and
+    // 0x2314 walks the OR's bits blending each volume; on a host of 32-lane
+    // waves each 8 x 4 half of a tile ORs its own masks. WaveWide with
+    // LARP_RESOLVE_VOLUMETRICS_WHOLE=1 (Legend 35699f9, off until a live
+    // check of the sky and the fog; RicerBoy/DropItLikeItsHot 3cce948,
+    // GPL-3.0-or-later).
+    if h == 0x89ed_0b98_1f99_573c && resolve_volumetrics_whole() {
+        return Some(Rule::WaveWide);
+    }
     WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
+}
+
+fn resolve_volumetrics_whole() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        match std::env::var("LARP_RESOLVE_VOLUMETRICS_WHOLE").ok().as_deref() {
+            Some("1") => true,
+            Some("0") => false,
+            // Off until a run compares the sky and the fog with it.
+            _ => false,
+        }
+    })
+}
+
+/// Whether a rule of this module names the program in `c`: a rule by hash
+/// ([`rule`]), table rows ([`rules`]) or lowering details ([`lowering`]).
+/// Family-wide lowerings (`LARP_EXEC_LOAD_SKIPS`) leave such programs to
+/// their own rules.
+pub(super) fn names_program(c: &Container) -> bool {
+    rule(c).is_some() || rules(c) != Rules::default() || lowering(c) != Lowering::default()
 }
 
 // CS_TemporalResolve2_Water. Adapted from TibixDev, iceboerg00/larp-amd #720
