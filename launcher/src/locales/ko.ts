@@ -1590,5 +1590,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "위의 프레임 생성을 켜면 생성기를 선택할 수 있습니다.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "이 빌드는 NVIDIA 전용입니다. DLSS 업스케일링과 프레임 생성에는 RTX 카드가 필요합니다.",
   "DLSS needs an RTX card.": "DLSS에는 RTX 카드가 필요합니다.",
-  "Auto (NVIDIA default)": "자동 (NVIDIA 기본값)",
+  "Auto (NVIDIA default)": "자동 (NVIDIA 기본값)",  "CPU and RAM stability": "CPU 및 RAM 안정성",
+  "No hardware errors logged by Windows in the last 7 days.": "최근 7일 동안 Windows에 기록된 하드웨어 오류가 없습니다.",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "최근 7일 동안 Windows에 하드웨어 오류 {0}건이 기록되었습니다(WHEA-Logger). 불안정한 CPU 또는 RAM(오버클럭, XMP/EXPO, PBO)은 특히 셰이더 준비 중 무작위 충돌을 일으킵니다. 드라이버를 바꾸기 전에 BIOS를 기본값으로 초기화하거나 CPU 클럭을 낮추세요.",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA가 충돌했으며 오늘 Windows에 CPU 또는 RAM 하드웨어 오류가 기록되었습니다(WHEA-Logger). 원인은 GPU 드라이버가 아니라 불안정한 CPU 또는 RAM(오버클럭, XMP/EXPO, PBO)일 가능성이 높습니다. BIOS를 기본값으로 초기화하거나 CPU 클럭을 낮춘 뒤 다시 시도하세요. 자세한 내용: PC 설정.",
 } satisfies Record<string, string>

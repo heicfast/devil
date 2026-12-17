@@ -1360,11 +1360,26 @@ impl Runner {
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
                         } else {
-                            let (message, startup_error) =
+                            let (message, hardware_hint, startup_error) =
                                 diagnose_exit(kind, &report, &root, &config.paths.data_dir);
                             output.status.startup_error = startup_error;
-                            if let Some(hint) =
-                                report.diagnostics.archive_hint(kind, report.exit.code())
+                            // A worker can finish out of order, so the checkpoint
+                            // is a count, never the identity of a shader; only
+                            // the failed child's own stderr names the fault site.
+                            if kind == Kind::Shaders
+                                && let Some(line) = preparation_checkpoint(
+                                    report.exit.code(),
+                                    output.status.done,
+                                    output.status.total,
+                                    &report.diagnostics.fault,
+                                )
+                            {
+                                output.note(line);
+                            }
+                            if let Some(hint) = report
+                                .diagnostics
+                                .archive_hint(kind, report.exit.code())
+                                .or(hardware_hint)
                             {
                                 output.note(message);
                                 hint.to_owned()
@@ -1628,13 +1643,36 @@ fn diagnose_exit(
     report: &RunReport,
     root: &Path,
     data_dir: &Path,
-) -> (String, Option<StartupError>) {
+) -> (String, Option<&'static str>, Option<StartupError>) {
     let tail = crash_tail(report, root, data_dir);
     let code = report.exit.code();
     let diagnostics = &report.diagnostics;
     // Keep the original diagnosis in launcher.log even when the UI offers recovery.
     let message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
-    (message, diagnostics.startup_error(kind, code, &tail))
+    // The caller keeps the original diagnosis in launcher.log and shows this hint instead.
+    let hardware_hint = hardware_error_hint(code, recent_hardware_errors);
+    (
+        message,
+        hardware_hint,
+        diagnostics.startup_error(kind, code, &tail),
+    )
+}
+
+/// Windows logged CPU or RAM hardware errors (WHEA-Logger) in the last day.
+fn recent_hardware_errors() -> bool {
+    crate::pcsetup::whea_errors(24).is_some_and(|n| n > 0)
+}
+
+/// Access violations and illegal instructions in the same day as WHEA-Logger
+/// CPU or RAM errors point at unstable hardware, not the GPU driver (vodka
+/// #3505, via PR #3512, adapted to this fork's flat launcher modules).
+fn hardware_error_hint(
+    code: Option<i32>,
+    recent_errors: impl FnOnce() -> bool,
+) -> Option<&'static str> {
+    matches!(code.map(|c| c as u32), Some(0xC000_0005 | 0xC000_001D))
+        .then(recent_errors)?
+        .then_some("VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.")
 }
 
 /// VODKA stopped on an internal error of its own (a Rust panic). Those also
@@ -1652,6 +1690,30 @@ fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
         "{} stopped on an internal VODKA error{code}: {at}. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs (Console → Open Logs Folder).",
         kind.label()
     )
+}
+
+/// The primary exception when it differs from the exit status (an access
+/// violation can end the process as exit 0xC0000409), with its fault site.
+fn primary_exception(exit: u32, lower: &str) -> Option<(u32, Option<(&str, u64)>)> {
+    let header = lower.lines().rev().find_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("larp: ")
+            .unwrap_or(line)
+            .strip_prefix("unhandled exception ")
+    })?;
+    let (reported, location) = header.split_once(" at ")?;
+    let code = u32::from_str_radix(reported.strip_prefix("0x")?, 16).ok()?;
+    if code == exit {
+        return None;
+    }
+    let site = location.split_whitespace().next().and_then(|token| {
+        let (module, offset) = token.rsplit_once("+0x")?;
+        if token.len() > 120 || module.is_empty() || !offset.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some((module, u64::from_str_radix(offset, 16).ok()?))
+    });
+    Some((code, site))
 }
 
 /// Match only the last unhandled exception header, never a caller or a
@@ -1673,6 +1735,36 @@ fn fault_site(lower: &str, code: u32) -> Option<(&str, u64)> {
         return None;
     }
     Some((module, u64::from_str_radix(offset, 16).ok()?))
+}
+
+/// What a failed shader-preparation run died with, paired with the count it
+/// last reported: "Shader preparation stopped: last progress {done}/{total},
+/// exit 0x{exit:08X}[, exception 0x{code:08X}][, at {module}+0x{offset}]".
+/// Workers can finish out of order, so this checkpoint is a count, never the
+/// identity of a shader; only the failed child's own stderr names the site
+/// (vodka PR #3438, adapted onto this fork's process pipeline).
+fn preparation_checkpoint(
+    exit: Option<i32>,
+    done: Option<u64>,
+    total: Option<u64>,
+    fault: &[String],
+) -> Option<String> {
+    let (exit, done, total) = (exit? as u32, done?, total?);
+    if exit == 0 || total == 0 || done > total {
+        return None;
+    }
+    let lower = fault.join("\n").to_ascii_lowercase();
+    let (code, site) = primary_exception(exit, &lower).unwrap_or((exit, fault_site(&lower, exit)));
+    let mut line = format!(
+        "Shader preparation stopped: last progress {done}/{total}, exit 0x{exit:08X}"
+    );
+    if code != exit {
+        line.push_str(&format!(", exception 0x{code:08X}"));
+    }
+    if let Some((module, offset)) = site {
+        line.push_str(&format!(", at {module}+0x{offset:x}"));
+    }
+    Some(line)
 }
 
 fn commit_failure(lower: &str) -> bool {
@@ -1899,6 +1991,23 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_failure_pairs_progress_with_the_same_child_fault() {
+        // (vodka PR #3438: the count pairs with the failed worker's own stderr,
+        // never another worker's, and a mismatched exception outranks the exit.)
+        let fault = ["larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x1285ed1".to_owned()];
+        let exit = Some(0xc0000409_u32 as i32);
+        let note = preparation_checkpoint(exit, Some(21912), Some(25985), &fault).unwrap();
+        assert!(note.contains("21912/25985, exit 0xC0000409, exception 0xC0000005"), "{note}");
+        assert!(note.ends_with("nvwgf2umx.dll+0x1285ed1"), "{note}");
+        let other = preparation_checkpoint(Some(1), Some(4), Some(4), &fault).unwrap();
+        assert!(!other.contains("nvwgf2umx"), "{other}");
+        assert_eq!(preparation_checkpoint(Some(0), Some(4), Some(4), &fault), None);
+        assert_eq!(preparation_checkpoint(exit, None, Some(4), &fault), None);
+        assert_eq!(preparation_checkpoint(exit, Some(5), Some(4), &fault), None);
+        assert_eq!(preparation_checkpoint(exit, Some(0), Some(0), &fault), None);
+    }
 
     #[test]
     fn profile_command_noop_is_distinct_from_an_applied_profile() {
@@ -2383,15 +2492,29 @@ mod tests {
             "unix time 16, process 42\nwindows commit limit reached",
         )
         .unwrap();
-        assert_eq!(diagnose().1, Some(StartupError::GameBuild));
+        assert_eq!(diagnose().2, Some(StartupError::GameBuild));
         fs::write(
             &log,
             "unix time 17, process 42\nwindows commit limit reached",
         )
         .unwrap();
-        let (message, hint) = diagnose();
+        let (message, _, hint) = diagnose();
         assert!(message.contains("os error 1455"));
         assert_eq!(hint, None);
+    }
+
+    #[test]
+    fn hardware_error_hint_needs_a_crash_code_and_logged_whea_errors() {
+        // (vodka PR #3512: only an access violation or illegal instruction in
+        // the same day as WHEA-Logger CPU/RAM events points at the hardware,
+        // and the event log is only queried for those two codes.)
+        let access = Some(0xC000_0005_u32 as i32);
+        let illegal = Some(0xC000_001D_u32 as i32);
+        assert!(hardware_error_hint(access, || true).is_some_and(|m| m.contains("WHEA-Logger")));
+        assert!(hardware_error_hint(illegal, || true).is_some());
+        assert_eq!(hardware_error_hint(access, || false), None);
+        assert_eq!(hardware_error_hint(Some(0xC000_0409_u32 as i32), || panic!("not queried")), None);
+        assert_eq!(hardware_error_hint(None, || panic!("not queried")), None);
     }
 
     #[test]
@@ -2551,8 +2674,8 @@ mod tests {
             format!("{stale}unix time 19, process 42\n{reset}\n  title said: {GPU_HUNG}\n");
         let generic = diagnose("", &[]);
         assert_eq!(diagnose(&stale, &[]), generic);
-        assert_eq!(diagnose(&current, &[]), (RESET_NOTICE.into(), None));
-        assert_eq!(diagnose(&current, &[GPU_HUNG]), (HUNG_NOTICE.into(), None));
+        assert_eq!(diagnose(&current, &[]), (RESET_NOTICE.into(), None, None));
+        assert_eq!(diagnose(&current, &[GPU_HUNG]), (HUNG_NOTICE.into(), None, None));
         assert_eq!(diagnose(&current, &[GPU_HUNG, BREAK]), generic);
         assert_eq!(
             diagnose(&current, &["larp: host GPU failure: unknown"]),

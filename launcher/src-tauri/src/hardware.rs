@@ -6,8 +6,10 @@ pub struct Hardware {
     pub gpu: Option<String>,
     pub arch: String,
     pub vendor_id: Option<u32>,
-    vram_bytes: Option<usize>,
-    logical_cores: usize,
+    /// How much dedicated video memory the adapter reports, in bytes.
+    pub vram_bytes: Option<usize>,
+    /// Logical processors, as the launcher's own placement helpers see them.
+    pub logical_cores: usize,
     /// The CPU's brand string, for the hardware line.
     pub cpu_brand: Option<String>,
     /// Intel hybrid topology (`larp-core` `cpu.rs`'s reader, in the
@@ -90,12 +92,14 @@ pub fn detect() -> Hardware {
         "Windows".into()
     };
     let cpu = cpu();
+    let gpu = adapter.as_ref().map(|desc| {
+        String::from_utf16_lossy(&desc.Description)
+            .trim_end_matches('\0')
+            .to_owned()
+    });
     Hardware {
-        gpu: adapter.as_ref().map(|desc| {
-            String::from_utf16_lossy(&desc.Description)
-                .trim_end_matches('\0')
-                .to_owned()
-        }),
+        arch: architecture(gpu.as_deref()),
+        gpu,
         vendor_id: adapter.as_ref().map(|desc| desc.VendorId),
         vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
@@ -110,6 +114,7 @@ pub fn detect() -> Hardware {
 pub fn detect() -> Hardware {
     let cpu = cpu();
     Hardware {
+        arch: "unknown".into(),
         gpu: None,
         vendor_id: None,
         vram_bytes: None,

@@ -1619,5 +1619,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Activez la génération d’images ci-dessus pour choisir le générateur.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Cette version est réservée à NVIDIA : l’upscaling DLSS et la génération d’images exigent une carte RTX.",
   "DLSS needs an RTX card.": "DLSS nécessite une carte RTX.",
-  "Auto (NVIDIA default)": "Auto (valeur NVIDIA par défaut)",
+  "Auto (NVIDIA default)": "Auto (valeur NVIDIA par défaut)",  "CPU and RAM stability": "Stabilité du CPU et de la RAM",
+  "No hardware errors logged by Windows in the last 7 days.": "Aucune erreur matérielle enregistrée par Windows au cours des 7 derniers jours.",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "{0} erreurs matérielles enregistrées par Windows (WHEA-Logger) au cours des 7 derniers jours. Un CPU ou une RAM instable (overclocking, XMP/EXPO, PBO) provoque des plantages aléatoires, souvent pendant la préparation des shaders. Réinitialisez le BIOS par défaut ou baissez la fréquence du CPU avant de changer de pilote.",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA a planté et Windows a enregistré aujourd’hui des erreurs matérielles CPU ou RAM (WHEA-Logger). La cause probable est un CPU ou une RAM instable (overclocking, XMP/EXPO, PBO), pas le pilote GPU : réinitialisez le BIOS par défaut ou baissez la fréquence du CPU, puis réessayez. Détails : Configuration du PC.",
 } satisfies Record<string, string>

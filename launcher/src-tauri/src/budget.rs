@@ -286,8 +286,10 @@ mod tests {
             vendor_id: None,
             vram_bytes: (memory > 0.0).then_some((memory * 1_073_741_824.0) as usize),
             logical_cores: 8,
+            cpu_brand: None,
+            hybrid: None,
+            avx2: true,
             os: String::new(),
-            driver: None,
         }
     }
 

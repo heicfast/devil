@@ -1375,5 +1375,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "فعّل «توليد الإطارات» أعلاه لاختيار المولّد.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "هذه النسخة مخصّصة لبطاقات NVIDIA فقط: ي يتطلب ترقية DLSS وتوليد الإطارات بطاقة RTX.",
   "DLSS needs an RTX card.": "يتطلب DLSS بطاقة RTX.",
-  "Auto (NVIDIA default)": "تلقائي (الافتراضي لـ NVIDIA)",
+  "Auto (NVIDIA default)": "تلقائي (الافتراضي لـ NVIDIA)",  "CPU and RAM stability": "استقرار المعالج والذاكرة",
+  "No hardware errors logged by Windows in the last 7 days.": "لم يسجّل Windows أي أخطاء في العتاد خلال آخر 7 أيام.",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "سجّل Windows عدد {0} من أخطاء العتاد (WHEA-Logger) خلال آخر 7 أيام. يتسبب عدم استقرار المعالج أو الذاكرة (كسر السرعة، XMP/EXPO، PBO) في أعطال عشوائية، غالبًا أثناء تجهيز المظلّلات. أعد ضبط BIOS إلى الإعدادات الافتراضية أو اخفض تردد المعالج قبل تغيير برامج التشغيل.",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "تعطّل VODKA وسجّل Windows اليوم أخطاء عتاد في المعالج أو الذاكرة (WHEA-Logger). السبب المرجّح هو عدم استقرار المعالج أو الذاكرة (كسر السرعة، XMP/EXPO، PBO) وليس برنامج تشغيل GPU: أعد ضبط BIOS إلى الإعدادات الافتراضية أو اخفض تردد المعالج ثم حاول مجددًا. التفاصيل: إعداد الكمبيوتر.",
 } satisfies Record<string, string>

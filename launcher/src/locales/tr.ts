@@ -1375,5 +1375,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Üreticiyi seçmek için yukarıdaki kare üretimini açın.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Bu sürüm yalnızca NVIDIA içindir: DLSS ölçekleme ve kare üretimi bir RTX kartı gerektirir.",
   "DLSS needs an RTX card.": "DLSS bir RTX kartı gerektirir.",
-  "Auto (NVIDIA default)": "Otomatik (NVIDIA varsayılanı)",
+  "Auto (NVIDIA default)": "Otomatik (NVIDIA varsayılanı)",  "CPU and RAM stability": "CPU ve RAM kararlılığı",
+  "No hardware errors logged by Windows in the last 7 days.": "Windows son 7 günde donanım hatası kaydetmedi.",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "Windows son 7 günde {0} donanım hatası kaydetti (WHEA-Logger). Kararsız CPU veya RAM (hız aşırtma, XMP/EXPO, PBO), çoğunlukla shader hazırlığı sırasında rastgele çökmelere neden olur. Sürücü değiştirmeden önce BIOS'u varsayılanlara sıfırlayın veya CPU saat hızını düşürün.",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA çöktü ve Windows bugün CPU veya RAM donanım hataları kaydetti (WHEA-Logger). Olası neden GPU sürücüsü değil, kararsız CPU veya RAM'dir (hız aşırtma, XMP/EXPO, PBO): BIOS'u varsayılanlara sıfırlayın veya CPU saat hızını düşürün, ardından tekrar deneyin. Ayrıntılar: PC Kurulumu.",
 } satisfies Record<string, string>

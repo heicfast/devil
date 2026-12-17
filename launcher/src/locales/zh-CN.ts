@@ -1575,5 +1575,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "先开启上方的帧生成，才能选择生成器。",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "此版本仅支持 NVIDIA：DLSS 超分与帧生成需要 RTX 显卡。",
   "DLSS needs an RTX card.": "DLSS 需要 RTX 显卡。",
-  "Auto (NVIDIA default)": "自动（NVIDIA 默认）",
+  "Auto (NVIDIA default)": "自动（NVIDIA 默认）",  "CPU and RAM stability": "CPU 和内存稳定性",
+  "No hardware errors logged by Windows in the last 7 days.": "过去 7 天内 Windows 未记录硬件错误。",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "过去 7 天内 Windows 记录了 {0} 个硬件错误（WHEA-Logger）。不稳定的 CPU 或内存（超频、XMP/EXPO、PBO）会导致随机崩溃，常见于着色器准备期间。更换驱动程序前，请将 BIOS 恢复默认设置或降低 CPU 频率。",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA 已崩溃，且 Windows 今天记录了 CPU 或内存硬件错误（WHEA-Logger）。可能原因是 CPU 或内存不稳定（超频、XMP/EXPO、PBO），而不是 GPU 驱动程序：请将 BIOS 恢复默认设置或降低 CPU 频率后重试。详情：电脑设置。",
 } satisfies Record<string, string>

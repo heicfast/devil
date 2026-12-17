@@ -1375,5 +1375,8 @@ export default {
   "Turn on Frame Generation above to choose the generator.": "Activa la generación de imágenes de arriba para elegir el generador.",
   "This build is NVIDIA-only: DLSS upscaling and frame generation require an RTX card.": "Esta compilación es solo para NVIDIA: el escalado DLSS y la generación de imágenes requieren una tarjeta RTX.",
   "DLSS needs an RTX card.": "DLSS necesita una tarjeta RTX.",
-  "Auto (NVIDIA default)": "Automático (valor predeterminado de NVIDIA)",
+  "Auto (NVIDIA default)": "Automático (valor predeterminado de NVIDIA)",  "CPU and RAM stability": "Estabilidad de CPU y RAM",
+  "No hardware errors logged by Windows in the last 7 days.": "Windows no ha registrado errores de hardware en los últimos 7 días.",
+  "{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.": "Windows ha registrado {0} errores de hardware (WHEA-Logger) en los últimos 7 días. Una CPU o RAM inestable (overclock, XMP/EXPO, PBO) provoca cierres aleatorios, a menudo durante la preparación de shaders. Restablece la BIOS a los valores predeterminados o baja la frecuencia de la CPU antes de cambiar de controladores.",
+  "VODKA crashed and Windows logged CPU or RAM hardware errors (WHEA-Logger) today. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) is the likely cause, not the GPU driver: reset the BIOS to defaults or lower the CPU clock, then try again. Details: PC Setup.": "VODKA se cerró y Windows registró hoy errores de hardware de CPU o RAM (WHEA-Logger). La causa probable es una CPU o RAM inestable (overclock, XMP/EXPO, PBO), no el controlador de la GPU: restablece la BIOS a los valores predeterminados o baja la frecuencia de la CPU y vuelve a intentarlo. Detalles: Configuración del PC.",
 } satisfies Record<string, string>

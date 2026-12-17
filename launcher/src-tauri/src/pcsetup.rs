@@ -1339,6 +1339,64 @@ fn check_defender(cache_dir: &Path) -> Option<Check> {
     }
 }
 
+/// WHEA-Logger events that report CPU or memory hardware errors (fatal
+/// machine check 18, corrected machine check 19, corrected memory error 47).
+/// Event 17 is left out: it is the generic corrected-error event, mostly
+/// PCI Express root port errors, which do not point at CPU or RAM. Unstable
+/// CPUs and RAM (overclocks, XMP/EXPO, PBO) crash shader preparation and the
+/// game in drivers or ntdll, which looks like a GPU driver or VODKA crash
+/// (vodka #3505, via PR #3512, adapted).
+const WHEA_IDS: &[u32] = &[18, 19, 47];
+pub(crate) const WHEA_DAYS: u64 = 7;
+
+/// Counts WHEA hardware-error events in `wevtutil qe /f:xml` output. The XML
+/// form is not localized, unlike the text form.
+pub(crate) fn whea_count(xml: &str) -> usize {
+    xml.split("<EventID")
+        .skip(1)
+        .filter_map(|rest| {
+            let value = rest.split_once('>')?.1.split_once('<')?.0;
+            value.trim().parse::<u32>().ok()
+        })
+        .filter(|id| WHEA_IDS.contains(id))
+        .count()
+}
+
+/// WHEA hardware errors in the System log over the last `hours`; `None` when
+/// the log could not be read.
+pub(crate) fn whea_errors(hours: u64) -> Option<usize> {
+    let ids = WHEA_IDS
+        .iter()
+        .map(|id| format!("EventID={id}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let query = format!(
+        "/q:*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and ({ids}) and TimeCreated[timediff(@SystemTime) <= {}]]]",
+        hours * 3_600_000
+    );
+    let out = run("wevtutil.exe", &["qe", "System", &query, "/f:xml", "/c:500"])?;
+    Some(whea_count(&out))
+}
+
+fn whea_check(count: Option<usize>) -> Check {
+    let title = "CPU and RAM stability";
+    match count {
+        Some(0) => Check::new(
+            "whea",
+            title,
+            Status::Ok,
+            "No hardware errors logged by Windows in the last 7 days.",
+        ),
+        Some(n) => Check::new(
+            "whea",
+            title,
+            Status::Warn,
+            format!("{n} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers."),
+        ),
+        None => Check::new("whea", title, Status::Info, "Could not be checked."),
+    }
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
@@ -1363,6 +1421,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_overlays(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
     checks.extend(check_defender(&config.paths.cache_dir));
+    checks.push(whea_check(whea_errors(WHEA_DAYS * 24)));
     checks
 }
 
@@ -1570,6 +1629,27 @@ fn collect_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whea_count_reads_cpu_and_memory_error_ids_from_xml() {
+        // (vodka PR #3512: the XML form is locale-independent; only 18/19/47
+        // are CPU or RAM machine checks, and attributes must not hide the id.)
+        let event = |id: &str| format!("<Event><System><Provider Name='Microsoft-Windows-WHEA-Logger'/><EventID{id}</EventID></System></Event>");
+        let xml = [">19", " Qualifiers='0'>19", ">17", ">47", ">18", ">46", ">x"]
+            .map(event)
+            .concat();
+        assert_eq!(whea_count(&xml), 4);
+        assert_eq!(whea_count(""), 0);
+    }
+
+    #[test]
+    fn whea_check_warns_only_on_logged_errors() {
+        assert!(matches!(whea_check(Some(0)).status, Status::Ok));
+        let warn = whea_check(Some(13));
+        assert!(matches!(warn.status, Status::Warn));
+        assert!(warn.detail.starts_with("13 hardware errors"), "{}", warn.detail);
+        assert!(matches!(whea_check(None).status, Status::Info));
+    }
 
     #[test]
     fn setup_runner_rejects_invalid_checks_and_fixes() {
