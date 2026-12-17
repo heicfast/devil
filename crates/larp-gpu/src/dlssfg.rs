@@ -2514,6 +2514,34 @@ fn streamline_frame(
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
             *last = Some(Instant::now());
             let (recent_samples, recent_1x) = recent_present_counts(history);
+            // GimzzyLarp 6a1c900's answer to "F9 alone does not say why it
+            // is off" (V5, adapted): when the window had 1x presents, name
+            // the off-reason that grew most in it, so one line separates
+            // "held by pacing" from "no Reflex frame" from "no inputs".
+            let why_1x = {
+                static LAST_OFFS: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+                static REASONS: [&str; 5] = ["plain", "unsteady", "no_inputs", "no_camera", "no_reflex"];
+                let now = [
+                    STEPPED_ASIDE.load(Relaxed),
+                    UNSTEADY.load(Relaxed),
+                    NO_INPUTS.load(Relaxed),
+                    NO_CAMERA.load(Relaxed),
+                    FAILED[Generator::Dlss.index()].load(Relaxed),
+                ];
+                let mut last_offs = held(&LAST_OFFS);
+                let grew: [u64; 5] = std::array::from_fn(|i| now[i].saturating_sub(last_offs[i]));
+                *last_offs = now;
+                if recent_1x == 0 {
+                    "generating"
+                } else {
+                    grew.iter()
+                        .enumerate()
+                        .max_by_key(|&(_, g)| g)
+                        .filter(|&(_, g)| *g > 0)
+                        .map(|(i, _)| REASONS[i])
+                        .unwrap_or("steady")
+                }
+            };
             tracing::info!(
                 status = format_args!("{status:#x}"),
                 presented_each = presented,
@@ -2523,6 +2551,7 @@ fn streamline_frame(
                 focus_regained,
                 recent_samples,
                 recent_1x,
+                why_1x,
                 "DLSS frame generation: running"
             );
         }
