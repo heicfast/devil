@@ -451,7 +451,10 @@ impl WheelPulse {
                 return Some(dir);
             }
             self.active = None;
-            self.free_at = until + WHEEL_GAP_MS;
+            // A long frame sees the release itself: the next notch waits for
+            // a later frame, or the slot would see one press for both (PR
+            // #3702, adapted).
+            self.free_at = (until + WHEEL_GAP_MS).max(now_ms + 1);
         }
         if now_ms >= self.free_at
             && let Some(dir) = self.queue.pop_front()
@@ -1854,6 +1857,18 @@ unsafe fn feed_slots(base: usize, cfg: mnk::NativeActionSettings, in_world: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_frame_keeps_two_wheel_notches_apart() {
+        // (PR #3702, adapted.)
+        let mut p = WheelPulse::default();
+        p.scroll(-240);
+        assert_eq!(p.poll(1000), Some(WheelDir::Down));
+        // One frame outlasts both the press and its gap.
+        assert_eq!(p.poll(1160), None);
+        assert_eq!(p.poll(1161), Some(WheelDir::Down));
+        assert_eq!(p.poll(1261), None);
+    }
 
     #[test]
     fn layout_scan_uses_active_single_pad_inputs_and_prefers_the_original_button() {
