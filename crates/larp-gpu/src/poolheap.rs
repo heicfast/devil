@@ -217,7 +217,9 @@ const REFUSED: usize = 7;
 /// A reserved copy with more tiles than laid out (or that could not hold
 /// its heap): made on its own.
 const MORE_TILES: usize = 8;
-const COUNTS: usize = 9;
+/// Layouts whose heaps were evicted when the title freed their reservation.
+const EVICTED: usize = 9;
+const COUNTS: usize = 10;
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 /// Of the layout made last: members, the bytes of a host copy each, the
 /// heaps' bytes.
@@ -358,10 +360,30 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
         // them.
         let live = crate::regions::pool_ranges();
         let frame = crate::frame::current();
+        // The layouts of placements before this one and of reservations the
+        // title freed go: their released view keys are taken for the reset
+        // pass, and their heaps are evicted once the submissions in flight
+        // have run (Gimzzy 63dc7d6 / larp #6xxx class: a list the title
+        // recorded once and never resets nor releases holds a few copies,
+        // which kept a whole heap - about 500 MB at 1080p - on the card after
+        // each change of the upscaler or its mode, past the budget on 8 GB
+        // cards).
+        let mut gone: Vec<Layout> = Vec::new();
         s.layouts.retain_mut(|l| {
-            s.reset.add(l, placement, frame);
-            l.placement == placement && live.contains(&l.range)
+            let keep = l.placement == placement && live.contains(&l.range);
+            if !keep {
+                let mut took = std::mem::replace(l, Layout::taken());
+                s.reset.add(&mut took, placement, frame);
+                gone.push(took);
+            } else {
+                s.reset.add(l, placement, frame);
+            }
+            keep
         });
+        for layout in gone {
+            // Evicted once the submissions in flight have run.
+            crate::host::retire(Evicted(layout.heaps));
+        }
         RESET_AFTER.store(s.reset.after, Release);
         s.refused.retain(|r| r.2 == placement && live.contains(&(r.0, r.1)));
         if s.refused.contains(&(range.0, range.1, placement)) {
@@ -1247,7 +1269,8 @@ pub(crate) fn report() {
          of {} members, {} MB with memory of its own each, {} MB in its heaps; host copies placed in a heap since the start: \
          {} textures, {} buffers; made with memory of their own: {} not in the layout (made after it), {} of another \
          description than laid out, {} whose placement the host refused, {} with more tiles than laid out (each \
-         expected 0); layouts put off because the pages' table was busy {}, heaps refused {}",
+         expected 0); layouts put off because the pages' table was busy {}, heaps refused {}, heaps of freed \
+         reservations evicted {}",
         u8::from(crate::cardmem::share_pool()),
         c[LAID_OUT],
         LAST[0].load(Relaxed),
@@ -1261,7 +1284,44 @@ pub(crate) fn report() {
         c[MORE_TILES],
         c[BUSY],
         c[NO_HEAP],
+        c[EVICTED],
     );
+}
+
+/// The heaps of a layout whose reservation the title freed (at its frame
+/// reset), given back to the card's memory: evicted, not left to the last host
+/// copy in them. Every member of the reservation is gone by then, so no list
+/// the title may still submit names one of its copies; a list it recorded once
+/// and never resets nor releases holds a few, which kept a whole heap (about
+/// 500 MB at 1080p) on the card after each change of the upscaler or its mode,
+/// past the card's budget on 8 GB cards (Gimzzy 63dc7d6, GPL-3.0-or-later,
+/// same lineage).
+struct Evicted(Vec<ID3D12Heap>);
+
+impl Drop for Evicted {
+    fn drop(&mut self) {
+        use windows::core::Interface;
+        let Some(host) = crate::host::host() else { return };
+        let pageables: Vec<Option<windows::Win32::Graphics::Direct3D12::ID3D12Pageable>> =
+            self.0.iter().map(|h| h.cast().ok()).collect();
+        // SAFETY: the heaps are alive (held here); nothing submitted from now on uses them.
+        match unsafe { host.device.Evict(&pageables) } {
+            Ok(()) => {
+                // SAFETY: plain descriptions of live heaps.
+                let bytes: u64 = self.0.iter().map(|h| unsafe { h.GetDesc() }.SizeInBytes).sum();
+                COUNT[EVICTED].fetch_add(1, Relaxed);
+                tracing::info!(mb = bytes >> 20, "alias pool: the heaps of a reservation the title freed were evicted");
+            }
+            Err(e) => tracing::warn!(error = %e, "alias pool: the heaps of a reservation the title freed could not be evicted"),
+        }
+    }
+}
+
+impl Layout {
+    /// An empty layout, left where a kept layout was taken from.
+    fn taken() -> Layout {
+        Layout { range: (0, 0), placement: 0, heaps: Vec::new(), places: HashMap::new(), released: Vec::new() }
+    }
 }
 
 /// Whether the alias pool uses 64 KiB reserved/tiled resources (`#5693`) on
