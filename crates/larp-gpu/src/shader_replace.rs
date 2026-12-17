@@ -222,6 +222,9 @@ struct File {
     tuavs: Vec<(u8, u8, u32, u8)>,
     /// Its `.interface` file, for a program that does not translate.
     interface: Option<Interface>,
+    /// Its `.rtq` sidecar is present: the source uses inline ray queries
+    /// (`RayQuery`), which a device below ray-tracing tier 1.1 cannot run.
+    ray_queries: bool,
 }
 
 impl File {
@@ -429,7 +432,30 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let key = (ReplacementHash::parse(hash)?, stage);
     let active = files().active(key, crate::host::shadow_od())?;
-    pick_for_heap(wide_heap(), hash, stage, active)
+    let picked = pick_for_heap(wide_heap(), hash, stage, active)?;
+    if picked.ray_queries && larp_shader::emit::ray_query_stub() {
+        // The device is below ray-tracing tier 1.1 (the stub is on): this
+        // replacement's inline ray queries cannot run there, and its pipeline
+        // would be refused and its dispatches dropped, leaving its outputs
+        // stale (the blown/black lighting of vodka #3623/#3262/#2845). The
+        // translation with the stubbed query sites is used instead: the
+        // program runs, with every query missing. `file` is asked per cache
+        // lookup, so the counting and the log live in `apply`, the use site.
+        return None;
+    }
+    Some(picked)
+}
+
+/// Whether the only reason `file` has no usable replacement for `hash` of
+/// `stage` is the tier gate (below ray-tracing tier 1.1, `LARP_RT_STUB`):
+/// a file that is there and refuses only for the tier.
+fn refused_for_tier(hash: &str, stage: &str) -> bool {
+    let Some(stage) = STAGES.iter().find(|s| s.0 == stage) else { return false };
+    let Some(hash) = ReplacementHash::parse(hash) else { return false };
+    let key = (hash, stage.0);
+    let Some(active) = files().active(key, crate::host::shadow_od()) else { return false };
+    (active.ray_queries || active.wide.as_ref().is_some_and(|w| w.ray_queries))
+        && larp_shader::emit::ray_query_stub()
 }
 
 /// Whether the host's view heap is the wide one (2M views,
@@ -684,6 +710,8 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "tuavs"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
+    let (rtq, paths): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "rtq"));
     for path in paths {
         match load_file(&path, bundled) {
             Ok((key, file)) => {
@@ -693,6 +721,22 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
                 refused += 1;
                 tracing::warn!(file = %path.display(), "shader replacement refused: {why}; the translation is used");
             }
+        }
+    }
+    for path in rtq {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if let Err(why) = key(name, ".rtq").ok_or_else(|| {
+            "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.rtq".to_owned()
+        }).and_then(|(hash, stage, _)| {
+            let key = (hash, stage);
+            let Some(file) = files.get_mut(&key) else {
+                return Err(format!("an .rtq marker with no usable {}.{}.dxil beside it", key.0, key.1));
+            };
+            file.ray_queries = true;
+            Ok(())
+        }) {
+            refused += 1;
+            tracing::warn!(file = %path.display(), "shader replacement refused: {why}; the translation is used");
         }
     }
     for path in declarations {
@@ -896,6 +940,7 @@ fn load_variant(path: &Path, base: &File, label: &str, refused: &mut u64) -> Opt
             variant.views.clone_from(&base.views);
             variant.interface.clone_from(&base.interface);
             variant.heap = base.heap;
+            variant.ray_queries = base.ray_queries;
             Some(variant)
         }
         Err(why) => {
@@ -1295,6 +1340,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
         tsrv_shift_dword: None,
         tuavs: Vec::new(),
         interface: None,
+        ray_queries: false,
     };
     Ok(((hash, stage), file))
 }
@@ -1455,7 +1501,21 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
 /// usable one, in place of `host`'s code, with the structure views it
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
-    let file = file(hash, stage)?;
+    let file = match file(hash, stage) {
+        Some(file) => file,
+        None => {
+            if refused_for_tier(hash, stage) {
+                REFUSED.fetch_add(1, Relaxed);
+                tracing::warn!(
+                    hash,
+                    stage,
+                    "shader replacement refused: its inline ray queries cannot run on a device below ray-tracing tier 1.1 \
+                     (LARP_RT_STUB is on); the translation with stubbed queries is used"
+                );
+            }
+            return None;
+        }
+    };
     let mut with = match with_views(host, &file.views) {
         Ok(with) => with,
         Err(why) => {
@@ -1910,6 +1970,7 @@ mod tests {
             tsrv_shift_dword: None,
             tuavs: Vec::new(),
             interface: None,
+            ray_queries: false,
         }
     }
 
@@ -2155,6 +2216,7 @@ mod tests {
             tsrvs: Vec::new(),
             tsrv_shift_dword: None,
             tuavs,
+            ray_queries: false,
         };
         let mut promoted_file = make_file("2dc364df5d3278b8.compute.dxil", vec![(128, 0, 0)], Vec::new());
         let plain_file = make_file("1111222233334444.compute.dxil", Vec::new(), Vec::new());

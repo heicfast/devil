@@ -296,6 +296,12 @@ fn replacements() {
         let uses_layout = source.lines().any(|line| {
             line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
         });
+        // A source with inline ray queries gets an `.rtq` sidecar beside its
+        // DXIL, in every variant folder: the runtime refuses the replacement
+        // on devices below ray-tracing tier 1.1 (`LARP_RT_STUB`), where its
+        // pipeline would be refused and its dispatches dropped, and uses the
+        // translation with stubbed queries instead (vodka #3623/#3262/#2845).
+        let uses_ray_query = source.contains("RayQuery");
         // (destination, -DLARP_VIEW_HEAP_SIZE, optimization flag)
         let variants: Vec<(PathBuf, Option<u32>, &str)> = {
             let mut all = vec![(out.clone(), uses_layout.then_some(1_000_000), "-O3")];
@@ -315,6 +321,11 @@ fn replacements() {
             println!("cargo:rerun-if-changed={}", dir.display());
             let at = dir.join(format!("{name}.dxil"));
             built.push(at.clone());
+            if uses_ray_query {
+                let marker = dir.join(format!("{name}.rtq"));
+                std::fs::write(&marker, b"").unwrap_or_else(|e| panic!("{}: {e}", marker.display()));
+                built.push(marker);
+            }
             if !fresh(&at) {
                 jobs.push((path.as_path(), at, profile, heap, opt));
             }

@@ -124,3 +124,43 @@ fn a_program_that_does_not_translate_takes_its_replacement_only_with_an_interfac
         );
     }
 }
+
+/// A replacement whose source uses inline ray queries (an `.rtq` sidecar beside its DXIL)
+/// is not used on a device below ray-tracing tier 1.1 (`LARP_RT_STUB` on): its pipeline
+/// would be refused and its dispatches dropped, leaving its outputs stale - the
+/// blown/black lighting of vodka #3623/#3262/#2845. The translation with stubbed
+/// queries is used instead (vodka #3623's class, fixed here).
+const LASER_LIGHT: &str = "32ed072b9f845048";
+
+#[test]
+fn a_ray_query_replacement_is_refused_below_ray_tracing_tier_1_1() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
+    if std::env::var_os("LARP_SHADER_REPLACE").as_deref() != Some(dir.as_os_str()) {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_ray_query_replacement_is_refused_below_ray_tracing_tier_1_1",
+            ])
+            .env("LARP_SHADER_REPLACE", &dir)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        let err = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success() && out.contains("1 passed"),
+            "{out}\n{err}"
+        );
+        return;
+    }
+    shader_replace::open().unwrap();
+    // The marker the build wrote beside the DXIL (all 59 ray-query replacements carry one).
+    assert!(dir.join(format!("{LASER_LIGHT}.compute.rtq")).is_file(), "the build did not write the .rtq marker");
+    emit::set_ray_query_stub(false);
+    assert!(shader_replace::has(LASER_LIGHT, "compute"));
+    // Below tier 1.1: the replacement refuses, so the translation with stubbed queries runs.
+    emit::set_ray_query_stub(true);
+    assert!(!shader_replace::has(LASER_LIGHT, "compute"));
+    // And the refusal is only the tier's: back to the replacement once the stub is off.
+    emit::set_ray_query_stub(false);
+    assert!(shader_replace::has(LASER_LIGHT, "compute"));
+}
