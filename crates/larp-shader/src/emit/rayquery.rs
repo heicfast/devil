@@ -586,6 +586,16 @@ impl<'a> Lower<'a> {
 
     /// X' with the query stubs on: where the lanes that traced (`run`) hit, a front-face
     /// triangle hit at t min with barycentrics and fields 0; else the miss X' gives.
+    /// The GTX-16 re-evaluation's verdict (vodka #1407's design kept): with
+    /// the query stubs on and the program not in the hit list, every site
+    /// answers a MISS whose outputs are the game's own at-E values — exactly
+    /// what a real miss leaves in them — so the ambient programs render
+    /// unoccluded ambient (flatter, but stable: no see-through walls, no
+    /// speckles, no dropped pipelines). A fixed fake HIT cannot be made
+    /// semantically safe (the candidate and committed fields name geometry
+    /// that is not there), so all-miss stays the only honest answer, and
+    /// `LARP_RT_STUB_HIT` remains the testers' comparison path (a hit at
+    /// t min, barycentrics zero).
     fn ray_committed_stub(
         &mut self,
         inst: &Inst,

@@ -3134,22 +3134,56 @@ pub fn ray_query_stub() -> bool {
 /// `[u64::MAX]` stands for `all`.
 pub fn ray_query_stub_hit_list() -> &'static [u64] {
     static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| {
-        let raw = std::env::var("LARP_RT_STUB_HIT").unwrap_or_default();
-        let mut out = Vec::new();
-        for part in raw.split([',', ';', ' ']).map(str::trim).filter(|p| !p.is_empty()) {
-            if part.eq_ignore_ascii_case("all") {
-                return vec![u64::MAX];
-            }
-            let hex = part.trim_start_matches("0x").replace('_', "");
-            if let Ok(h) = u64::from_str_radix(&hex, 16) {
-                out.push(h);
-            }
+    LIST.get_or_init(|| parse_ray_query_stub_hit_list(&std::env::var("LARP_RT_STUB_HIT").unwrap_or_default()))
+}
+
+/// [`ray_query_stub_hit_list`]'s parse, pure for tests: `all` (any case) is
+/// `[u64::MAX]`; hashes as the logs name them (0x and underscores tolerated,
+/// comma, semicolon or space separated); anything unparsable is skipped, not
+/// fatal; sorted and deduplicated.
+pub(super) fn parse_ray_query_stub_hit_list(raw: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for part in raw.split([',', ';', ' ']).map(str::trim).filter(|p| !p.is_empty()) {
+        if part.eq_ignore_ascii_case("all") {
+            return vec![u64::MAX];
         }
-        out.sort_unstable();
-        out.dedup();
-        out
-    })
+        let hex = part.trim_start_matches("0x").replace('_', "");
+        if let Ok(h) = u64::from_str_radix(&hex, 16) {
+            out.push(h);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod ray_query_stub_list_tests {
+    use super::parse_ray_query_stub_hit_list as parse;
+
+    #[test]
+    fn the_list_parses_the_logs_hash_forms() {
+        // The forms the logs name: 0x, bare hex, underscores, mixed separators.
+        assert_eq!(parse("0x191ecaed66eea3b1"), vec![0x191e_caed_66ee_a3b1]);
+        assert_eq!(parse("191eCAED66EEa3b1"), vec![0x191e_caed_66ee_a3b1]);
+        assert_eq!(
+            parse("0x191e_caed_66ee_a3b1, 0xdead_beef ; 5"),
+            vec![5, 0xdead_beef, 0x191e_caed_66ee_a3b1]
+        );
+    }
+
+    #[test]
+    fn junk_is_skipped_and_duplicates_collapse() {
+        assert_eq!(parse("5, 5, 0x5"), vec![5]);
+        assert!(parse("").is_empty());
+        assert_eq!(parse(", ; 7, not-a-hash, ;; 9,,"), vec![7, 9]);
+    }
+
+    #[test]
+    fn all_stands_for_every_program_and_wins() {
+        assert_eq!(parse("ALL"), vec![u64::MAX]);
+        assert_eq!(parse("5, all, 7"), vec![u64::MAX]);
+    }
 }
 
 /// Whether the stubbed query sites of the program `hash` report a hit.
