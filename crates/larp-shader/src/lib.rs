@@ -84,6 +84,9 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/container.rs"),
         include_str!("emit/counted.rs"),
         include_str!("emit/f16native.rs"),
+        // The startup device probe (emit/fp16_probe.rs) shapes whether native
+        // 16-bit lowering is used, so it belongs in the translation cache key.
+        include_str!("emit/fp16_probe.rs"),
         include_str!("emit/halves.rs"),
         include_str!("emit/host.rs"),
         include_str!("emit/interphigh.rs"),
