@@ -671,6 +671,20 @@ impl Pending {
             return;
         };
         let compute = made.is_some() && is_compute;
+        // A creation that fails is normal for combinations the host will
+        // not take; one that fails a run whose cache lists it as made
+        // before is the corruption signature (vodka #3817: a null read on
+        // a pipeline worker, a cache torn by an aborted exit): say it once
+        // per key, naming where to clear.
+        if made.is_none()
+            && failed_creations().lock().unwrap_or_else(|e| e.into_inner()).insert(self.key.to_string())
+        {
+            tracing::error!(
+                key = %self.key,
+                shaders = ?self.shaders,
+                "host pipeline: creation failed; if this repeats every run the pipeline cache entry may be corrupt — clear the shader cache folder in the launcher and let it rebuild"
+            );
+        }
         let keep = made.is_none() || compute || keep_preload || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
@@ -4538,6 +4552,16 @@ fn worker_makes(p: &Pending, asked: Instant, make: impl FnOnce(&Pending)) {
     WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
     WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
     finished();
+}
+
+/// The keys whose creation failed this run, each said once
+/// ([`Pending::make`]): a listed key failing now is the corruption
+/// signature, and the line points at the cache folder.
+static FAILED_CREATIONS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn failed_creations() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    FAILED_CREATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
 }
 
 /// The workers' time since the start, in ns: waiting for a pipeline to
