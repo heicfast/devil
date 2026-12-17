@@ -2274,25 +2274,29 @@ mod tests {
     #[test]
     fn a_wide_heap_build_is_picked_on_the_wide_host_and_refused_without_one() {
         // pick_for_heap: the wide build stands in for the base on the wide
-        // host, and a replacement that reads the view heap's fixed slots
-        // (needs_wide) with no wide build of it is bypassed rather than
-        // reading the wrong slots. A heap-size-agnostic source (no
-        // needs_wide) needs no variant: its one build serves both hosts.
-        let mut base = test_file(1);
-        base.needs_wide = true;
+        // host; a replacement that reads the view heap (needs_wide, from its
+        // .heapwide marker) with no wide build of it is bypassed rather than
+        // reading the wrong slots, while a heap-agnostic one (no marker)
+        // serves its one build at either size.
+        let base = test_file(1);
         let mut wide = test_file(2);
         wide.views = base.views.clone();
-        let mut with_wide = test_file(1);
-        with_wide.needs_wide = true;
-        with_wide.wide = Some(Box::new(wide));
+        let with_wide = super::File { wide: Some(Box::new(wide)), ..test_file(1) };
         let hash = "0aa7934094794dbf";
         assert!(super::pick_for_heap(false, hash, "compute", &base).is_some());
-        assert!(super::pick_for_heap(true, hash, "compute", &base).is_none());
-        assert!(super::pick_for_heap(true, hash, "compute", &test_file(1)).is_some());
-        let picked = super::pick_for_heap(true, hash, "compute", &with_wide).unwrap();
+        // Agnostic: the base itself, either host.
+        assert!(super::pick_for_heap(true, hash, "compute", &base).is_some());
+        let mut needy = super::File { needs_wide: true, ..test_file(1) };
+        needy.views = base.views.clone();
+        assert!(super::pick_for_heap(false, hash, "compute", &needy).is_some());
+        assert!(super::pick_for_heap(true, hash, "compute", &needy).is_none());
+        let mut needy_with_wide = super::File { needs_wide: true, ..test_file(1) };
+        needy_with_wide.views = base.views.clone();
+        needy_with_wide.wide = Some(Box::new(test_file(2)));
+        let picked = super::pick_for_heap(true, hash, "compute", &needy_with_wide).unwrap();
         assert_eq!(picked.bytes, vec![2]);
         // The variant carries the base's declarations.
-        assert_eq!(picked.views, with_wide.views);
+        assert_eq!(picked.views, needy_with_wide.views);
     }
 
     #[test]

@@ -191,6 +191,22 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_INSTANCE_LIST_GUARD",
     "LARP_NR_DIRECT_LEGACY",
     "LARP_RECORD_POOL",
+    // Card-memory and copy-slab behavior at runtime: placement moves,
+    // copy admission and slabs, binding spare trims, idle indirect caps,
+    // async closes, CBV scratch reuse, the secondary mip bias, and the RT
+    // compaction knobs (the blob and manifest tests walk this list).
+    "LARP_PLACE_MOVE",
+    "LARP_COPY_ADMIT_RESERVE_MB",
+    "LARP_COPY_SLAB_BUDGET",
+    "LARP_COPY_SLAB_BINS",
+    "LARP_BIND_SPARE_TRIM",
+    "LARP_IDLE_INDIRECT_CAP_MB",
+    "LARP_ASYNC_CLOSE",
+    "LARP_CBV_SCRATCH_REUSE",
+    "LARP_SECONDARY_MIP_BIAS",
+    "LARP_RT_COMPACT_PREBUILT",
+    "LARP_RT_COMPACT_MOST",
+    "LARP_RT_SLAB_HEAPS",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LARP_MOUSE_RAW_THREAD",
