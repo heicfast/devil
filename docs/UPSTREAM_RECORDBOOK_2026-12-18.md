@@ -55,3 +55,25 @@ The Dec-17 v0.7.7 issue wave (#3736–#3767) is upstream-fixed inside the un-por
 ## Session L totals
 
 Upstream commits landed: 2 of 51 (7fc23cf, bf5d8e6 — both compile+tests+lib-clippy green, exclusion gate clean). PRs represented in the wave already landed by earlier sessions: #2612, #2571 (NVIDIA-identical), plus the wave-1 fix set. Skipped: vodka-internal infra trio (f927bdf agent bundle, bd17195 VIrage, c94351c release-check tooling — process infra, not product code; ~8.7k lines). 0f331e0 confirmed absorbed by session 25. Remaining queue: 45 commits (49 incl. docs), 2 heavy splits, 3 medium splits mapped.
+
+
+## Lane N (upstream-sync lane, second shift, 2026-12-18) — ALL LANDED
+
+- **GimzzyLarp 6a1c900 → 4191dec**: the why-1x FG diagnostic (the ten-second status line names the dominant off-reason: plain/unsteady/no_inputs/no_camera/no_reflex). Verified: Gimzzy V5's F10-freeze bug class is absent here (our menu takes the path as a parameter); FG-by-default not taken (the fork starts FG off). XSEmu: runner bookkeeping only.
+- **f87f5a6 → fb1653b**: NR Presenter/Recovery guardrails wholesale (#3123 — pause(MEMORY) after 300 stable frames, the session Run marker with reparse check and second-process safety, the DIRECT pause beside DLSS FG + MFG Unlocker; fixes the #3766/#3756 class), the instance-list image bound (#2700/#3217 third argument), the clean exit (nr::clean_exit + logging::shutdown), LARP_NR_DIRECT_LEGACY in the manifest. Dropped: FSR/XeSS status strings (fork surface is DLSS-only), the Fsr-importing test, AMD vendor test tables. The fork's budget_retry/WAITING_FOR_BUDGET gave way (same upstream lineage, f87f5a6 is the later shape).
+- **f5594ff → 0881aa3**: the PSO crash journal's OFFLINE namespace (#3182 — interrupted-pipeline slots with run nonces, recovery snapshot, deferred-after-crash checks) + the PsoContext thread-local crash-context line in unhandled-exception reports + #3028's nested shader-prep output prune (explicit-roots input_files, never descends into its own translated DXBC). Dropped: the startup namespace's AMD-under-Wine serialized guard (journal_startup_psos stays false in vendor.rs; the observer never installs).
+- **658fe2e → 0a6fe5c (REDUCED)**: #2844 fast aligned geometry release (pieces' take_for_release whole-page takes + test), #2752 nonblocking removal diagnostics (fail rebuilt on the fork's failure_header + signal_result/failure_details/try_snapshot, 3-arg say_flights), #2892's TABLE half (rt's take_stale_tables/trim_live_tables on our LiveCache), poolheap retry_views on the fork's ResetViews.
+
+## Lane N — DEFERRED for the next lane (do not double-work the landed parts)
+
+1. **658fe2e's stale-RT-retirement CORE**: standing/land/compact/can_compact on vodka's Versions/ListAccess + lease-title tracking + prebuilt-compaction tests. Must be RE-IMPLEMENTED on the fork's rt.rs shapes (our Versions evolved differently — the lanes' 2652/3623 work). The prebuilt_tests' memory()/with_slabs family was dropped (a88725f's ledger machinery, not carried).
+2. **poolheap's #1532 member-map rework**: depends on vodka's hostmem::Pool::AliasPool variant we do not carry — needs the hostmem cascade ported first or a fork-shaped rework of the alias pool.
+3. The rest of the queue is unchanged: a635166 (launcher driver versions — started once, small structural merges), f95c0ab, c00f5ed, 84a687d, d024011, 0e53bc9-split, 75aada9, 0baee1c, fca2777+66cc429-split, b487da3-split, e3882f8, e3f08bd, af43e43, the W2/W3 perf wave, 1e913fe, 41441a0-split, 6a4f304. Lane M still owns the copy-slab family + f226c2b.
+
+## Lane N's traps for the next lanes
+
+- The 3-way merge-file approach (`git merge-file ours base theirs` + resolve 2-3 clean conflicts) beats cherry-pick for heavily-diverged files; cherry-pick's conflict regions truncate mid-fn (that is how host.rs/pieces.rs got mangled — three repair rounds).
+- UP's rt.rs counter statics (ABANDONED/COMPACTED/COMPACTED_FROM/COMPACTED_TO) must map to the fork's C-array (indices 18/19/20 + new 57); the fork's `uncompacted` has NO lease-title term.
+- regions::pool_range_of: the private method is #[cfg(test)] — the pub wrapper must call `OWNED.pool_at(address, &POOL_PLACEMENTS).map(|(_, r)| r)`.
+- poolheap's fork-only pub surface: pooled + castable_info (make UP's private one pub(crate)) — transplant them if wholesale-taking UP's file.
+- f5594ff's make.rs: the startup-journal serialized guard branch must be dropped (the observer is gated off); `let host = || build();` keeps the closure shape.
