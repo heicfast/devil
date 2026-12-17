@@ -497,19 +497,56 @@ pub(crate) fn present_begin() -> u64 {
     let Some(api) = api() else { return 0 };
     let (frame, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
-    mark(api, frame, Kind::SubmitEnd);
-    mark(api, frame, Kind::PresentStart);
+    PHASE.store(0, Relaxed);
     PRESENTING.store(frame, Relaxed);
     frame
 }
 
-/// The present [`present_begin`] opened has been made.
+/// Which of the present's markers have been given: the submission's end,
+/// the present's start and its end.
+static PHASE: AtomicU8 = AtomicU8::new(0);
+const SUBMIT_ENDED: u8 = 1;
+const PRESENT_STARTED: u8 = 2;
+const PRESENT_ENDED: u8 = 4;
+
+/// Gives the marker `kind` for the frame being presented, once.
+fn phase(bit: u8, kind: Kind) {
+    let frame = PRESENTING.load(Relaxed);
+    if frame == 0 || PHASE.fetch_or(bit, Relaxed) & bit != 0 {
+        return;
+    }
+    if let Some(api) = api() {
+        mark(api, frame, kind);
+    }
+}
+
+/// The host has sent the list that copies the picture to the swap chain's
+/// buffer: the frame's submission ends here, before any wait for the card.
+pub(crate) fn submitted() {
+    phase(SUBMIT_ENDED, Kind::SubmitEnd);
+}
+
+/// Runs the swap chain's `Present` call, with the present's markers around
+/// it and nothing else between them.
+pub(crate) fn present_call<R>(call: impl FnOnce() -> R) -> R {
+    phase(PRESENT_STARTED, Kind::PresentStart);
+    let result = call();
+    phase(PRESENT_ENDED, Kind::PresentEnd);
+    result
+}
+
+/// The present [`present_begin`] opened has been made, or has left without
+/// its call: either way the frame's markers close, in order.
 pub(crate) fn present_end(frame: u64) {
+    // A present that left before its call (nothing was shown) still closes
+    // the frame's markers, in order.
+    if frame != 0 {
+        submitted();
+        phase(PRESENT_STARTED, Kind::PresentStart);
+    }
     PRESENTING.store(0, Relaxed);
-    if frame != 0
-        && let Some(api) = api()
-    {
-        mark(api, frame, Kind::PresentEnd);
+    if frame != 0 {
+        phase(PRESENT_ENDED, Kind::PresentEnd);
     }
 }
 

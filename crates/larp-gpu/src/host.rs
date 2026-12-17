@@ -16770,6 +16770,9 @@ impl Host {
                     0
                 }
             };
+            // The frame's submission ends with the copy sent (Reflex), before
+            // any wait for the card.
+            crate::reflex::submitted();
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -16785,7 +16788,8 @@ impl Host {
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
                 crate::presenthook::proxy_begins(frame);
-                presented(p.swap_chain.Present(sync_interval, flags));
+                let shown = crate::reflex::present_call(|| p.swap_chain.Present(sync_interval, flags));
+                presented(shown);
                 crate::presenthook::proxy_ended();
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
                 crate::hitch::since(crate::hitch::What::Present, called);
