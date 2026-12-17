@@ -141,7 +141,13 @@ type RecordMap<K, V> = HashMap<K, V, BuildHasherDefault<RecordHasher>>;
 struct Shard<K, V>(RwLock<Option<RecordMap<K, V>>>);
 
 impl<K: Copy + Eq + Hash, V: Copy> Shard<K, V> {
-    const EMPTY: Self = Self(RwLock::new(None));
+    /// A fresh empty shard: every slot of a static table builds its own, so
+    /// no lock is shared (a named `const` here would trip the interior-
+    /// mutability lint; the value is identical).
+    #[inline]
+    const fn empty() -> Self {
+        Self(RwLock::new(None))
+    }
 
     fn get(&self, key: K) -> Option<V> {
         self.0.read().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&key).copied()
@@ -176,7 +182,7 @@ thread_local! {
 /// behind the build's five (two for each: `first_use_rec`, `worker_xrec`),
 /// by the record's address. A record's cells are never taken away: the
 /// title clears a record it allocates, and so are they then.
-static TRACK: [Shard<usize, &'static TrackCells>; SHARDS] = [const { Shard::EMPTY }; SHARDS];
+static TRACK: [Shard<usize, &'static TrackCells>; SHARDS] = [const { Shard::empty() }; SHARDS];
 
 /// Where record `entry` keeps pointer `kind` (0, 1) of queue slot `slot`
 /// (5 to 7).
@@ -212,7 +218,7 @@ struct View([u8; 32]);
 
 /// An added thread's views of the shadow maps' depth targets, by the row,
 /// the thread and the target.
-static SHADOW_VIEWS: [Shard<ViewKey, usize>; SHARDS] = [const { Shard::EMPTY }; SHARDS];
+static SHADOW_VIEWS: [Shard<ViewKey, usize>; SHARDS] = [const { Shard::empty() }; SHARDS];
 
 /// The view of target `index` of the row at `row` for the thread whose
 /// index byte is `scaled / 16`. The title's five views of a target differ
@@ -2188,6 +2194,32 @@ extern "system" fn lpt_defer_wake(event: usize) -> usize {
         let set_event: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(base + 0x5930) };
         return set_event(event);
     }
+    // A wave's wakes are flushed where the wave is reordered — inside
+    // `lpt_lock_and_wake`, on this same (Render) thread. If events of an
+    // earlier wave are still buffered here, that flush never ran (the
+    // render thread took the queue mutex through a path the hook did not
+    // cover), and the workers those events would wake stay parked while
+    // the phases they must run wait behind them: every dependency those
+    // phases gate waits forever (vodka #3250's stall class — all of the
+    // layer's threads idle, the submitting thread between submissions).
+    // Give the stale events their wake now, before buffering the new one:
+    // this thread is the one that owns the buffer, and `SetEvent` is the
+    // title's own wake, just late. A wake too early or too late for the
+    // worker's park loop is benign — the worker re-parks on an empty queue.
+    let stale = LPT_PENDING_LEN.swap(0, Ordering::AcqRel);
+    if stale > 0 {
+        // SAFETY: `base + 0x5930` is the title's `SetEvent` wrapper; each
+        // buffered slot is 0 or an event the render thread was handed.
+        unsafe {
+            let set_event: extern "system" fn(usize) -> usize = std::mem::transmute(base + 0x5930);
+            for slot in &LPT_PENDING_EVENTS[..stale.min(16)] {
+                let ev = slot.swap(0, Ordering::Relaxed);
+                if ev != 0 {
+                    set_event(ev);
+                }
+            }
+        }
+    }
     let idx = LPT_PENDING_LEN.load(Ordering::Relaxed);
     if idx < 16 {
         LPT_PENDING_EVENTS[idx].store(event, Ordering::Relaxed);
@@ -4047,7 +4079,7 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
             } else {
                 LIGHT_PROF_A_US.fetch_add(dt, Ordering::Relaxed);
                 let fr = LIGHT_PROF_FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
-                if fr % 120 == 0 {
+                if fr.is_multiple_of(120) {
                     let a_ms = LIGHT_PROF_A_US.swap(0, Ordering::Relaxed) as f64 / 120_000.0;
                     let a2_ms = LIGHT_PROF_A2_US.swap(0, Ordering::Relaxed) as f64 / 120_000.0;
                     let b_ms = LIGHT_PROF_B_US.swap(0, Ordering::Relaxed) as f64 / 120_000.0;
@@ -4074,7 +4106,7 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
             } else {
                 P11_PROF_A_US.fetch_add(dt, Ordering::Relaxed);
                 let fr = P11_PROF_FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
-                if fr % 120 == 0 {
+                if fr.is_multiple_of(120) {
                     let a_ms = P11_PROF_A_US.swap(0, Ordering::Relaxed) as f64 / 120_000.0;
                     let b_ms = P11_PROF_B_US.swap(0, Ordering::Relaxed) as f64 / 120_000.0;
                     tracing::info!("P11_SPLIT_PROF (120fr): p11A={a_ms:.2}ms p11B={b_ms:.2}ms");
