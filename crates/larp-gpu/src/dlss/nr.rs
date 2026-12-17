@@ -277,11 +277,16 @@ pub(crate) fn epoch() -> u64 {
 
 /// The model's working scale, each side as a part of the picture's: one
 /// of the scales it is offered ([`SCALES`]), the nearest to what is asked.
+/// None and 0 are the auto tier the menu writes as 0 (the menu's choices
+/// are [auto, 100%, 75%, 50%, 25%]): the core's own resolution while no
+/// scale is picked, which is the whole picture, as [`scale_or_one`] says
+/// (0 says none, which is 1).
 pub fn ask_scale(scale: Option<f64>) {
-    let bits = scale
-        .filter(|v| v.is_finite())
-        .map_or(1.0, |v| nearest_scale(v as f32))
-        .to_bits();
+    let bits = match scale.filter(|v| v.is_finite()) {
+        None | Some(0.0) => 1.0,
+        Some(v) => nearest_scale(v as f32),
+    }
+    .to_bits();
     ASKED_SCALE.store(bits, Relaxed);
 }
 
