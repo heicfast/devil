@@ -509,6 +509,17 @@ mod tests {
     }
 
     #[test]
+    fn a_nan_bias_is_normalised_so_the_verdict_matches_the_sampler() {
+        let nan = desc(|w| w[11] = f32::NAN.to_bits());
+        let (d, v) = apply(nan, -2.0);
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(d.MipLODBias, -2.0);
+        let (d, v) = apply(nan, 0.0);
+        assert_eq!(v, Verdict::Same);
+        assert_eq!(d.MipLODBias, 0.0);
+    }
+
+    #[test]
     fn only_the_auto_modes_re_apply_their_samplers() {
         assert!(reapplies(Mode::Auto));
         assert!(reapplies(Mode::AutoSoft));
