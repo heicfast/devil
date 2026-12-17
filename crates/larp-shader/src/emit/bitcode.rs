@@ -228,7 +228,7 @@ pub(crate) mod pred {
     pub const SLE: u8 = 41;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Op {
     Bin(Bin, V, V),
     Cast(Cast, V),
@@ -2775,5 +2775,89 @@ mod tests {
         assert!(!m.may_be_non_finite(finite, 0));
         let inf = m.f32(f32::INFINITY.to_bits());
         assert!(m.may_be_non_finite(inf, 0));
+    }
+
+    /// Straight-line sites alternate banks and lose their trailing syncs:
+    /// the rotation the [`Module::ping_pong_exchanges`] pass exists for.
+    #[test]
+    fn ping_pong_exchanges_alternate_banks_and_drop_trailing_syncs() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let pair = m.i32(64);
+        let zero = m.i32(0);
+        let stride = m.i32(8);
+        let four = m.i32(4);
+        let two = m.i32(2);
+        let base0 = m.bin(b, Bin::Add, pair, zero);
+        let keep = m.bin(b, Bin::Sub, pair, four);
+        let trail0 = m.bin(b, Bin::Mul, pair, two);
+        let base1 = m.bin(b, Bin::Add, pair, zero);
+        let trail1 = m.bin(b, Bin::Mul, pair, two);
+        m.terminate(b, Term::Ret);
+        let (V::Inst(b0), V::Inst(b1), V::Inst(t0), V::Inst(t1), V::Inst(keep_id)) =
+            (base0, base1, trail0, trail1, keep)
+        else {
+            unreachable!()
+        };
+
+        m.ping_pong_exchanges(8, &std::collections::HashSet::from([b0, b1]), &std::collections::HashSet::from([t0, t1]));
+
+        // The entry parity is zero: the first site keeps the pair itself.
+        assert_eq!(m.insts[b0 as usize].op, Op::Bin(Bin::Add, pair, zero));
+        // The second trades through the other bank: pair + (0 xor 8).
+        let Op::Bin(Bin::Add, p1, v1) = m.insts[b1 as usize].op else {
+            unreachable!()
+        };
+        assert_eq!(p1, pair);
+        let V::Inst(x1) = v1 else { unreachable!() };
+        assert_eq!(m.insts[x1 as usize].op, Op::Bin(Bin::Xor, zero, stride));
+        // The trailing syncs are gone; the ordinary instruction stays.
+        let body = &m.blocks[b].body;
+        assert!(!body.contains(&t0) && !body.contains(&t1));
+        assert!(body.contains(&keep_id));
+    }
+
+    /// The parity of a site inside a loop is per-round: the phi the pass
+    /// threads through the header holds the entry's zero on the first round
+    /// and the xor of it with the stride on later ones. Threads that run a
+    /// different number of rounds land on different banks for the same
+    /// exchange — the desync `exchange_parity_safe` (lower.rs) refuses
+    /// own-loop programs for: vodka #2185 / #3747.
+    #[test]
+    fn ping_pong_parity_in_a_loop_is_per_round_so_own_loops_desync() {
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let header = m.new_block();
+        let exit = m.new_block();
+        let pair = m.i32(64);
+        let zero = m.i32(0);
+        let stride = m.i32(8);
+        let cond = m.cmp(header, pred::EQ, pair, pair);
+        m.terminate(entry, Term::Br(header));
+        let base = m.bin(header, Bin::Add, pair, zero);
+        m.terminate(header, Term::CondBr(cond, header, exit));
+        m.terminate(exit, Term::Ret);
+        let V::Inst(bank) = base else { unreachable!() };
+
+        m.ping_pong_exchanges(8, &std::collections::HashSet::from([bank]), &std::collections::HashSet::new());
+
+        // The site in the header reads the parity out of the header's phi.
+        assert_eq!(m.blocks[header].phis.len(), 1);
+        let phi = m.blocks[header].phis[0];
+        assert_eq!(
+            m.insts[bank as usize].op,
+            Op::Bin(Bin::Add, pair, V::Inst(phi))
+        );
+        let Op::Phi(incoming) = m.insts[phi as usize].op.clone() else {
+            unreachable!()
+        };
+        assert_eq!(incoming.len(), 2);
+        // First round: the entry's zero.
+        assert_eq!(incoming[0], (zero, entry));
+        // Later rounds: that xor the stride — a different bank than round one.
+        let (second, from) = incoming[1];
+        assert_eq!(from, header);
+        let V::Inst(x) = second else { unreachable!() };
+        assert_eq!(m.insts[x as usize].op, Op::Bin(Bin::Xor, V::Inst(phi), stride));
     }
 }

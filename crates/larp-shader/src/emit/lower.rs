@@ -1826,6 +1826,29 @@ pub(super) fn own_loop_blocks(st: &Structured) -> Option<Vec<bool>> {
     Some(blocks)
 }
 
+/// Whether the two host halves of every console wave can be trusted to step the
+/// ping-pong bank parity the same number of times: no own-loop block
+/// ([`own_loop_blocks`]) anywhere in the program. The bank parity is a plain
+/// register, advanced once per banked site and folded through phis, so the
+/// halves agree on the active bank only while every banked site is run the same
+/// number of times by every thread. The threads of a group pass through an own
+/// loop's blocks a different number of times, so one anywhere in the program can
+/// leave the halves (and the lanes within one half) on different parities for
+/// the same exchange: from there on, each half trades with a stale bank, and
+/// the wrong values it reads spin the walks that consume them — vodka #2185's
+/// duplicated reflections and #3747's checkerboard chrome and mirror
+/// reflections (the `CS_IrradianceCache_Shade` class, `lds_meetings=[3,1]`,
+/// 0.34–0.46 ms per dispatch becoming 12.67–22.23 ms with 27–67 ms peaks;
+/// `LARP_PINGPONG_EXCHANGE=0` was the reporters' controlled A/B that returned
+/// both the reflections and the frame time). The banked exchange sites of such
+/// a walk sit in the loop's all-lane test block, which `all_lanes` alone cannot
+/// tell from a safe one, so the whole program falls back to the plain two-dword
+/// exchange (correct by construction, with its trailing barriers). `None` (an
+/// indirect exit) is unsafe: the analysis cannot see the ways around it.
+pub(super) fn exchange_parity_safe(st: &Structured) -> bool {
+    own_loop_blocks(st).is_some_and(|blocks| blocks.iter().all(|&own| !own))
+}
+
 /// Per IR block: the lanes of a quad are in it together, all of them or none, so quad reads
 /// there see the whole quad. No per-lane branch whose lanes can differ within a quad
 /// separates the block from the entry: branches on uniform conditions, those the wave takes
@@ -3802,6 +3825,10 @@ impl<'a> Lower<'a> {
             let mut wave = if x.native.wave64 { 64 } else { 32 };
             let group = cs.threads.iter().product::<u32>();
             let one_wave = group <= wave;
+            // (the ping-pong banks' parity must hold for both halves of every
+            // console wave: [`exchange_parity_safe`]; own-loop programs take the
+            // plain exchange below, with its trailing barriers)
+            let parity_safe = exchange_parity_safe(x.st);
             // A host whose waves are at most 32 lanes (NVIDIA) refuses `WaveSize(64)`. A console
             // wave64 program whose cross-lane code stays inside 32-lane halves â€“ DPP rows,
             // `ds_swizzle`, `v_permlane16` / `v_permlanex16`, which the ISA confines there â€“ runs
@@ -3913,7 +3940,8 @@ impl<'a> Lower<'a> {
                                     let n_waves = group.div_ceil(64);
                                     let want_pp = Self::ping_pong_exchange_enabled()
                                         && !LOCAL_WAVES.get()
-                                        && group > 32;
+                                        && group > 32
+                                        && parity_safe;
                                     let extra = 2 * group.div_ceil(32) + 1;
                                     if want_pp && s.lds_dwords + 16 * n_waves + extra <= 8000 {
                                         s.lds_dwords += 16 * n_waves;
@@ -3944,7 +3972,8 @@ impl<'a> Lower<'a> {
                                         let extra = 2 * group.div_ceil(32) + 1;
                                         if explicit_batch || s.lds_dwords + 2 * batch_dw + extra <= 4096 {
                                             batch_slots = Some((s.lds_dwords, most));
-                                            if Self::ping_pong_exchange_enabled()
+                                            if parity_safe
+                                                && Self::ping_pong_exchange_enabled()
                                                 && !LOCAL_WAVES.get()
                                                 && s.lds_dwords + 2 * batch_dw + extra <= 8000
                                             {
@@ -3971,7 +4000,8 @@ impl<'a> Lower<'a> {
             if group > 32 && crate::ir::gone_on() && !crate::ir::left(p).is_empty() {
                 let n_host_waves = group.div_ceil(32);
                 gone_slot = Some(s.lds_dwords);
-                if Self::ping_pong_exchange_enabled()
+                if parity_safe
+                    && Self::ping_pong_exchange_enabled()
                     && !LOCAL_WAVES.get()
                     && s.lds_dwords + 2 * n_host_waves <= 8000
                 {
