@@ -2274,15 +2274,19 @@ mod tests {
     #[test]
     fn a_wide_heap_build_is_picked_on_the_wide_host_and_refused_without_one() {
         // pick_for_heap: the wide build stands in for the base on the wide
-        // host, and a replacement with no wide build of it is bypassed
-        // rather than reading the wrong slots.
-        let base = test_file(1);
+        // host, and a replacement that reads the view heap's fixed slots
+        // (needs_wide) with no wide build of it is bypassed rather than
+        // reading the wrong slots. A heap-size-agnostic source (no
+        // needs_wide) needs no variant: its one build serves both hosts.
+        let mut base = test_file(1);
+        base.needs_wide = true;
         let mut wide = test_file(2);
         wide.views = base.views.clone();
-        let with_wide = super::File { wide: Some(Box::new(wide)), ..test_file(1) };
+        let with_wide = super::File { wide: Some(Box::new(wide)), ..base };
         let hash = "0aa7934094794dbf";
         assert!(super::pick_for_heap(false, hash, "compute", &base).is_some());
         assert!(super::pick_for_heap(true, hash, "compute", &base).is_none());
+        assert!(super::pick_for_heap(true, hash, "compute", &test_file(1)).is_some());
         let picked = super::pick_for_heap(true, hash, "compute", &with_wide).unwrap();
         assert_eq!(picked.bytes, vec![2]);
         // The variant carries the base's declarations.

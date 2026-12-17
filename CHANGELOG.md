@@ -4,12 +4,12 @@
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
 preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
-shader rebuild from any of the 551 commits in this range. The warm manifest
+shader rebuild from any of the 567 commits in this range. The warm manifest
 carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
 wave 1 re-verified the pins for this fork's replacement set).
 
-This is the fork's first stable release: 551 commits since v0.7.1, 457 files
-changed (+137.6k / -31.8k lines), one pinned toolchain (rustc 1.98.1, MSVC +
+This is the fork's first stable release: 567 commits since v0.7.1, 464 files
+changed (+141.0k / -31.9k lines), one pinned toolchain (rustc 1.98.1, MSVC +
 windows-gnu), and a CI that now validates every pushed commit end to end —
 release build, tests, clippy `-D warnings`, packaging, signer, and the
 game-copy harness — with no run ever cancelled by the next push.
@@ -161,6 +161,11 @@ game-copy harness — with no run ever cancelled by the next push.
   their own, 32 MiB small-card heaps, elastic over-budget sparse unmap and
   the ceiling-hold (vodka 7132b81, #3521); a frame's other lists proceed
   while the heap pass runs.
+- **The record pool and the texture reader:** a full record pool gets room
+  again and no longer ends the title (#3802/#3166/#3594/#3783, vodka
+  8c1c2a0's class); SplitMix64 texture-reader sharding and a lock-free
+  paged RangeSet for write-combined and coherent heaps (vodka f95c0ab,
+  split).
 - **Translation and streaming:** grouped DirectStorage scans, off-lock
   inflate eviction with OOM retry, empty-XMem clear fast-path and grouped
   cache writes (vodka d494eb0, #2826); a 32-entry thread-local
@@ -179,6 +184,12 @@ game-copy harness — with no run ever cancelled by the next push.
   workers wait out low commit before taking the next pipeline.
 
 ### Shader translation correctness (the quiet miscompiles)
+- The wide-heap replacement set completed: the heap-agnostic sources are
+  marked `.heapwide` and serve both view-heap sizes with their one build,
+  the heap-reading ones need (and get) their `heap-2097152/` variant, the
+  build no longer flattens the variant into the staged top-level file, and
+  a staged folder whose top-level bytes are a wide variant's is refused on
+  both heaps rather than read with the wrong slots (#3825).
 - Wave32's two silent miscompile classes — implicit-dst accumulators and
   DPP row-mask indexing (GimzzyLarp 00ab1fc, after larpcity #2096) — plus
   the GFX10 decoder reading `_g16` derivative packing and `ds_wrap`'s two
@@ -198,6 +209,10 @@ game-copy harness — with no run ever cancelled by the next push.
   Linux DXC in the gate — all 15 fork-added ones, every push.
 
 ### Launcher, diagnostics and the update path
+- The launcher names each adapter's own GPU driver version in startup and
+  triage (vodka a635166); the ten-second frame-generation line says why
+  the 1x presents were off (GimzzyLarp 6a1c900, V5); the Ray
+  Reconstruction fallback line is count-gated, not flip-gated (#3823).
 - The card's own minute line: NVML clock, temperature, power and throttle
   reasons (GimzzyLarp c8ea0dc, after sh4rron/vcrr a2e38d6) — plus the
   startup VRAM-fit bar, GPU-arch detection and badges, Trim-to-fit/Undo,
