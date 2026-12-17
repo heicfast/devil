@@ -92,6 +92,9 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/interphigh.rs"),
         include_str!("emit/intersect.rs"),
         include_str!("emit/lower.rs"),
+        // The 16-bit float lowering module (emit/lower/fp16.rs): its conversions
+        // shape the translated programs, so it belongs in the cache key.
+        include_str!("emit/lower/fp16.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/meshcounts.rs"),
         include_str!("emit/meshexact.rs"),
