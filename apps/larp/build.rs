@@ -320,11 +320,19 @@ fn replacements() {
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             println!("cargo:rerun-if-changed={}", dir.display());
             let at = dir.join(format!("{name}.dxil"));
-            built.push(at.clone());
             if uses_ray_query {
                 let marker = dir.join(format!("{name}.rtq"));
                 std::fs::write(&marker, b"").unwrap_or_else(|e| panic!("{}: {e}", marker.display()));
-                built.push(marker);
+                if dir == out {
+                    built.push(marker);
+                }
+            }
+            if dir == out {
+                // Only the top-level output belongs in `built`: `stage`
+                // flattens by file name, so a variant pushed here would
+                // overwrite the top-level staged copy with its own bytes.
+                // The variant subfolders are staged from their directories.
+                built.push(at.clone());
             }
             if !fresh(&at) {
                 jobs.push((path.as_path(), at, profile, heap, opt));
