@@ -22,7 +22,8 @@
 //! the call, so that a want of heap memory is known where the work can still be refused. The
 //! span's drop counts the users down. A chunk is unmapped (no memory), taken (its piece, the
 //! mapping not yet on a queue) or mapped. A taken chunk whose users go to none gives its piece
-//! back at once: nothing on a queue maps it. A mapped chunk past its idle deadline is
+//! back at once: nothing on a queue maps it. A mapped chunk idle past its lane's deadline —
+//! [`idle_timeout_us`] for the normal one, elastic under card pressure — is
 //! unmapped: a structure freed and another built in its place a frame later costs no queue
 //! operation.
 //!
@@ -75,8 +76,35 @@ use windows::core::Interface;
 /// D3D12's tile.
 const TILE: u64 = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES as u64;
 
-/// How long a mapped chunk stands with no user before it is unmapped, in microseconds.
-const IDLE_US: u64 = 2_000_000;
+/// How long a mapped chunk stands with no user before it is unmapped, in
+/// microseconds: calm ([`NORMAL_IDLE_US`]) or elastic under card pressure
+/// ([`PRESSURE_IDLE_US`], asked once the oldest chunk could expire).
+const NORMAL_IDLE_US: u64 = 2_000_000;
+const PRESSURE_IDLE_US: u64 = 500_000;
+
+fn idle_timeout_for(level: u32, over_budget: impl FnOnce() -> bool) -> u64 {
+    if level >= 3 || over_budget() { PRESSURE_IDLE_US } else { NORMAL_IDLE_US }
+}
+
+fn idle_timeout_us() -> u64 {
+    idle_timeout_for(crate::cardmem::pressure_level(), || {
+        // Avoid taking the card figures lock on every calm submission.
+        // Like cardmem's frame sample, expire the hint even if frames stop.
+        thread_local! {
+            static CALM: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+        }
+        let frame = crate::frame::current();
+        let now = crate::host::now_us();
+        if CALM.get().is_some_and(|(last, until)| frame == last && now < until) {
+            return false;
+        }
+        let over = crate::cardmem::figures().is_some_and(|f| f.over_budget());
+        if !over {
+            CALM.set(Some((frame, now + 50_000)));
+        }
+        over
+    })
+}
 
 /// What a buffer is for, for the counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,22 +209,38 @@ impl Idle {
         }
     }
 
-    fn deadlines(&self) -> (u64, u64) {
+    /// The normal lane's deadline is elastic ([`idle_timeout_us`]); the hot
+    /// geometry lane's is fixed. Both are recomputed from the raw start of
+    /// each front entry, so a pressure change advances or postpones an
+    /// already pending wake without requeueing anything.
+    fn deadlines(&self, normal_delay: u64) -> (u64, u64) {
         let due = |q: &VecDeque<IdleChunk>, delay| q.front().map_or(u64::MAX, |v| v.0.saturating_add(delay));
-        (due(&self.normal, IDLE_US), due(&self.geometry, HOT_GEOMETRY_US))
+        (due(&self.normal, normal_delay), due(&self.geometry, HOT_GEOMETRY_US))
     }
 
-    fn next(&self) -> u64 {
-        let (normal, geometry) = self.deadlines();
+    /// The earliest deadline of either lane at this normal delay. The
+    /// registry's wake is decided from the raw start ([`front_time`]) and
+    /// [`send`]'s pop, so this is a testing view of the same deadlines.
+    #[cfg(test)]
+    fn next(&self, normal_delay: u64) -> u64 {
+        let (normal, geometry) = self.deadlines(normal_delay);
         normal.min(geometry)
     }
 
-    fn pop_due(&mut self, now: u64) -> Option<IdleChunk> {
-        let (normal, geometry) = self.deadlines();
+    fn pop_due(&mut self, now: u64, normal_delay: u64) -> Option<IdleChunk> {
+        let (normal, geometry) = self.deadlines(normal_delay);
         if now < normal.min(geometry) {
             return None;
         }
         if geometry < normal { self.geometry.pop_front() } else { self.normal.pop_front() }
+    }
+
+    /// Start of the oldest interval in either lane (`u64::MAX` when both are
+    /// empty). Stored in [`NEXT_IDLE_US`] so the elastic deadline is applied
+    /// fresh at each [`send`] to the raw age, not to a stale deadline.
+    fn front_time(&self) -> u64 {
+        let front = |q: &VecDeque<IdleChunk>| q.front().map_or(u64::MAX, |v| v.0);
+        front(&self.normal).min(front(&self.geometry))
     }
 }
 
@@ -208,7 +252,7 @@ fn still_idle(mapped: bool, users: u32, idle_at: Option<u64>, queued_at: u64) ->
 fn an_expired_geometry_deadline_cannot_reclaim_a_reused_chunk() {
     let mut idle = Idle::new();
     idle.push((10, 4, 7), true, 4);
-    let (at, _, _) = idle.pop_due(10 + HOT_GEOMETRY_US).unwrap();
+    let (at, _, _) = idle.pop_due(10 + HOT_GEOMETRY_US, NORMAL_IDLE_US).unwrap();
     assert!(still_idle(true, 0, Some(10), at));
     assert!(!still_idle(true, 1, Some(10), at));
     assert!(!still_idle(true, 0, Some(11), at));
@@ -222,14 +266,33 @@ fn pressured_geometry_can_pass_older_idle_rt_chunks() {
     idle.push((0, 1, 0), false, 4);
     idle.push((1, 2, 0), true, 3);
     idle.push((2, 3, 0), true, 4);
-    assert_eq!(idle.next(), 2 + HOT_GEOMETRY_US);
-    assert_eq!(idle.pop_due(1 + HOT_GEOMETRY_US), None);
-    assert_eq!(idle.pop_due(2 + HOT_GEOMETRY_US), Some((2, 3, 0)));
-    assert_eq!(idle.next(), IDLE_US);
-    assert_eq!(idle.pop_due(IDLE_US), Some((0, 1, 0)));
-    assert_eq!(idle.pop_due(IDLE_US), None);
-    assert_eq!(idle.pop_due(IDLE_US + 1), Some((1, 2, 0)));
-    assert_eq!(idle.next(), u64::MAX);
+    assert_eq!(idle.next(NORMAL_IDLE_US), 2 + HOT_GEOMETRY_US);
+    assert_eq!(idle.pop_due(1 + HOT_GEOMETRY_US, NORMAL_IDLE_US), None);
+    assert_eq!(idle.pop_due(2 + HOT_GEOMETRY_US, NORMAL_IDLE_US), Some((2, 3, 0)));
+    assert_eq!(idle.next(NORMAL_IDLE_US), NORMAL_IDLE_US);
+    assert_eq!(idle.pop_due(NORMAL_IDLE_US, NORMAL_IDLE_US), Some((0, 1, 0)));
+    assert_eq!(idle.pop_due(NORMAL_IDLE_US, NORMAL_IDLE_US), None);
+    assert_eq!(idle.pop_due(NORMAL_IDLE_US + 1, NORMAL_IDLE_US), Some((1, 2, 0)));
+    assert_eq!(idle.next(NORMAL_IDLE_US), u64::MAX);
+    assert_eq!(idle.front_time(), u64::MAX);
+}
+
+#[test]
+fn the_normal_lanes_deadline_tracks_pressure_without_requeueing() {
+    // (vodka #3521: the elastic idle. The age is judged against the
+    // deadline the CURRENT pressure asks for, so a wake already pending
+    // advances when the card goes over budget and postpones when it
+    // comes back, with nothing requeued.)
+    let at = 100;
+    let mut idle = Idle::new();
+    idle.push((at, 1, 0), false, 4);
+    assert_eq!(idle.next(idle_timeout_for(2, || false)), at + NORMAL_IDLE_US);
+    assert_eq!(idle.pop_due(at + 499_999, idle_timeout_for(2, || false)), None);
+    assert_eq!(idle.pop_due(at + 500_000, idle_timeout_for(2, || true)), Some((at, 1, 0)));
+    assert_eq!(idle.front_time(), u64::MAX);
+    idle.push((at, 2, 0), false, 4);
+    assert_eq!(idle.pop_due(at + 1_999_999, idle_timeout_for(0, || false)), None);
+    assert_eq!(idle.pop_due(at + 2_000_000, idle_timeout_for(0, || false)), Some((at, 2, 0)));
 }
 
 /// The buffers alive and the work for the next [`send`]: chunks taken (to be mapped), chunks
@@ -257,9 +320,8 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 /// set under [`SPARSE`]'s lock, read without it.
 static URGENT: AtomicBool = AtomicBool::new(false);
 
-/// Earliest `crate::host::now_us()` timestamp at which the oldest entry in
-/// `idle` becomes eligible to unmap (`u64::MAX`: `idle` is empty). Avoids
-/// locking [`SPARSE`] on every submission during the 2 s idle grace period.
+/// Start of the oldest idle interval (`u64::MAX` when empty). Keeping
+/// the start lets pressure changes advance or postpone an existing wake.
 static NEXT_IDLE_US: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// The device's tiled resources tier, asked once (-1: not yet).
@@ -507,7 +569,7 @@ fn release(r: &mut Registry, id: u64, first: u32, last: u32) {
         if k.mapped {
             k.idle_at = Some(now);
             idle.push((now, id, c), entry.class == Class::Geometry, crate::cardmem::pressure_level());
-            NEXT_IDLE_US.store(idle.next(), Ordering::Release);
+            NEXT_IDLE_US.store(idle.front_time(), Ordering::Release);
         } else {
             entry.chunks.remove(&c);
             to_map.remove(&(id, c));
@@ -526,26 +588,25 @@ struct Op {
 }
 
 /// The buffers' queue operations, ahead of the lists of the submission being prepared
-/// (`Host::submit`, under the submission lock): every taken chunk mapped; every chunk past its
-/// idle deadline, and every mapped chunk of a buffer that ended, mapped to NULL, its piece going
+/// (`Host::submit`, under the submission lock): every taken chunk mapped; every chunk idle
+/// past its lane's deadline ([`idle_timeout_us`]), and every mapped chunk of a buffer that
+/// ended, mapped to NULL, its piece going
 /// back once this submission has finished (and an ended buffer with it).
 pub(crate) fn send(host: &crate::host::Host) {
     let urgent = URGENT.load(Ordering::Acquire);
-    let now = if urgent {
-        crate::host::now_us()
-    } else {
-        let next = NEXT_IDLE_US.load(Ordering::Acquire);
-        if next == u64::MAX {
-            return;
-        }
-        let now = crate::host::now_us();
-        #[cfg(all(test, windows))]
-        let now = idle_test::NOW.take().unwrap_or(now);
-        if now < next {
-            return;
-        }
-        now
-    };
+    let oldest = NEXT_IDLE_US.load(Ordering::Acquire);
+    if !urgent && oldest == u64::MAX {
+        return;
+    }
+    let now = crate::host::now_us();
+    #[cfg(all(test, windows))]
+    let now = if urgent { now } else { idle_test::NOW.take().unwrap_or(now) };
+    // Sample the elastic timeout only once the oldest chunk could expire under
+    // the shortest deadline of either lane, before taking the registry lock.
+    if !urgent && now.saturating_sub(oldest) < HOT_GEOMETRY_US {
+        return;
+    }
+    let normal = idle_timeout_us();
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
     // Whether a chunk of the pieces' buffers is among those mapped (module comment).
     let mut geometry = false;
@@ -573,7 +634,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             MAPPED[e.class as usize].fetch_add(1, Ordering::Relaxed);
             MAPS[e.class as usize].fetch_add(1, Ordering::Relaxed);
         }
-        while let Some((at, id, c)) = idle.pop_due(now) {
+        while let Some((at, id, c)) = idle.pop_due(now, normal) {
             let Some(e) = buffers.get_mut(&id).filter(|e| !e.dead) else { continue };
             if !e.chunks.get(&c).is_some_and(|k| still_idle(k.mapped, k.users, k.idle_at, at)) {
                 continue;
@@ -603,7 +664,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             ended.push(e.resource);
         }
         URGENT.store(!to_map.is_empty() || !dead.is_empty(), Ordering::Release);
-        NEXT_IDLE_US.store(idle.next(), Ordering::Release);
+        NEXT_IDLE_US.store(idle.front_time(), Ordering::Release);
     }
     if !unmaps.is_empty() {
         host.tiles_send(true, |queue| update(queue, &mut unmaps));
@@ -744,7 +805,7 @@ pub(crate) mod idle_test {
         let buffer = Sparse::new(2 * TILE, TILE, D3D12_RESOURCE_STATE_COMMON, Class::Geometry)
             .expect("reserved geometry needs tiled resources tier 2");
         // Seed the two pending chunks from a 4 MiB heap instead of opening
-        // the normal 64/128 MiB geometry pool for this tiny fixture.
+        // a larger buffer heap for this tiny fixture.
         {
             let mut r = registry();
             for c in 0..2 {
@@ -771,7 +832,7 @@ pub(crate) mod idle_test {
 
     pub(crate) fn unmap_first(host: &Host, buffer: &Sparse, first: Span) {
         drop(first);
-        let deadline = NEXT_IDLE_US.load(Ordering::Acquire);
+        let oldest = NEXT_IDLE_US.load(Ordering::Acquire);
         {
             let r = registry();
             assert!(!URGENT.load(Ordering::Acquire));
@@ -779,15 +840,15 @@ pub(crate) mod idle_test {
             assert_eq!(r.idle.normal.len() + r.idle.geometry.len(), 1);
             let (at, id, chunk) = *r.idle.normal.front().or(r.idle.geometry.front()).unwrap();
             assert_eq!((id, chunk), (buffer.id, 0));
-            assert_eq!(deadline, at + if r.idle.geometry.is_empty() { IDLE_US } else { HOT_GEOMETRY_US });
+            assert_eq!(oldest, at);
         }
         // Inject only the next non-urgent send's clock sample on this thread.
-        NOW.set(Some(deadline));
+        NOW.set(Some(oldest + NORMAL_IDLE_US));
         send(host);
         assert_eq!(NOW.take(), None, "missed the idle-only path");
         let r = registry();
         let entry = &r.buffers[&buffer.id];
-        assert!(!entry.dead && r.idle.next() == u64::MAX);
+        assert!(!entry.dead && r.idle.next(NORMAL_IDLE_US) == u64::MAX);
         assert_eq!(entry.chunks.len(), 1);
         assert!(entry.chunks[&1].mapped && entry.chunks[&1].users == 1);
     }
@@ -795,7 +856,29 @@ pub(crate) mod idle_test {
 
 #[cfg(test)]
 mod tests {
-    use super::{TileRun, coalesce_runs};
+    use super::{HOT_GEOMETRY_US, Idle, TileRun, coalesce_runs, idle_timeout_for};
+
+    #[test]
+    fn sparse_idle_timeout_shortens_under_over_budget_pressure() {
+        assert_eq!(idle_timeout_for(0, || false), 2_000_000);
+        assert_eq!(idle_timeout_for(2, || false), 2_000_000);
+        assert_eq!(idle_timeout_for(0, || true), 500_000);
+        assert_eq!(idle_timeout_for(3, || unreachable!()), 500_000);
+        assert_eq!(idle_timeout_for(4, || unreachable!()), 500_000);
+    }
+
+    #[test]
+    fn the_hot_geometry_lane_never_waits_for_a_calm_normal_deadline() {
+        // The send early-exit samples pressure only once the oldest could
+        // expire under the shortest deadline of either lane: the hot
+        // geometry lane's 250 ms, shorter than the elastic normal floor.
+        let at = 100;
+        let mut idle = Idle::new();
+        idle.push((at, 1, 0), true, 4);
+        idle.push((at + 10, 2, 0), false, 4);
+        assert_eq!(idle.pop_due(at + HOT_GEOMETRY_US - 1, idle_timeout_for(0, || true)), None);
+        assert_eq!(idle.pop_due(at + HOT_GEOMETRY_US, idle_timeout_for(0, || true)), Some((at, 1, 0)));
+    }
 
     #[test]
     fn coalesce_contiguous_mapped_and_null_runs() {
