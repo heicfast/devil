@@ -2919,10 +2919,14 @@ fn structure_buffer(size: u64, what: &'static str, reserved: bool) -> Option<(ID
 /// the block from now on. The title's own function (`title`) makes it without host ray tracing
 /// ([`ready`]), and where no buffer could be made: rather than a null the title breaks on,
 /// title memory, in which every build is then refused as in no block of ours (counted, said
-/// once), and whose free is the title's.
+/// once), and whose free is the title's. Either title-made block is zeroed ([`zero_unbuilt`])
+/// before it is handed to the title: nothing will ever be built into it, and the zeroed
+/// console layout reads as an empty structure to the title's walks of it.
 pub(crate) fn block(size: u64, title: impl FnOnce(u64) -> u64) -> u64 {
     if ready().is_none() {
-        return title(size);
+        let at = title(size);
+        zero_unbuilt(at, size);
+        return at;
     }
     let Some((resource, sparse)) = structure_buffer(size, "ray tracing structure memory", true) else {
         C[C_BLOCKS_TITLE].fetch_add(1, Ordering::Relaxed);
@@ -2936,6 +2940,7 @@ pub(crate) fn block(size: u64, title: impl FnOnce(u64) -> u64) -> u64 {
         });
         let at = title(size);
         if at != 0 {
+            zero_unbuilt(at, size);
             blocks().title.insert(at);
         }
         return at;
@@ -3509,8 +3514,11 @@ pub(crate) fn walks_bound(hash: &str) {
 /// build ever writes in the console's layout (the host builds its own structures, and under
 /// `LARP_RT=off` nothing builds at all), and on AMD such a walk can run without end: the
 /// device removed 0x887A0006 in 6d7fe7745ab9c6d8 (RaytraceVBuffer_..._WithFar) right after
-/// this program was said (2026-12-12). Its effect is lost either way: what it would have
-/// traced is not there.
+/// this program was said (2026-12-12). What the walk itself answers depends on the pages it
+/// reads: title-made blocks are zeroed ([`zero_unbuilt`], vodka #3262/#2845), so the walk
+/// answers the empty structure and the composite keeps its non-RT lighting; a host-made
+/// block (or [`zero_unbuilt`]'s opt-out) is the only case where what it would have traced
+/// is simply not there.
 pub(crate) fn walks_unbuilt(hash: &str) -> bool {
     let run = !drop_unbuilt();
     if !run {
@@ -3540,6 +3548,85 @@ pub(crate) fn walks_unbuilt(hash: &str) -> bool {
 /// [`walks_unbuilt`]'s dispatches since the last report: program, count.
 #[cfg(feature = "diagnostics")]
 static UNBUILT: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+/// Zeroes a block of structure memory the title's own function made ([`block`]): nothing
+/// builds a structure into it — no host ray tracing ([`ready`] `None`: below tier 1.1, or
+/// without the builder's hooks), or no buffer could be made — and a walk of the zeroed
+/// console layout answers empty, where the allocator's fresh pages answered whatever they
+/// held. The runs that showed the difference: vodka #3262 (GTX 1660 SUPER, tier 1.0) and
+/// #2845 (GTX 1650 Ti, tier 0.0): the walker programs ran over never-built title memory and
+/// the blown lighting they produced ("very dark places and very light places") vanished
+/// only with the whole feature off. The zeroed block walks as zero entries, the
+/// no-contribution answer the composite keeps its non-RT lighting under; a translated
+/// trace against the host's own *empty* top level is a different path and keeps its
+/// drop (747eec1: such a trace could run without end). `LARP_RT_ZERO_UNBUILT=0` leaves
+/// the pages as the allocator returned them, for A/B.
+fn zero_unbuilt(at: u64, size: u64) {
+    if at == 0 || size == 0 || !zero_unbuilt_on() {
+        return;
+    }
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::warn!(
+            "host ray tracing: the title's structure memory is zeroed as the title's own function \
+             makes it (nothing builds it; the title's walks of it answer empty); \
+             LARP_RT_ZERO_UNBUILT=0 leaves it as it was"
+        );
+    });
+    // SAFETY: the title's allocator returned this mapped writable block of `size` bytes
+    // just now (its failure return is 0, not a block), and nothing else has a name for it.
+    unsafe { std::ptr::write_bytes(at as *mut u8, 0, size as usize) };
+}
+
+/// Whether [`zero_unbuilt`] zeroes (`LARP_RT_ZERO_UNBUILT`, default on: `0`, `off`, `false` opts out).
+fn zero_unbuilt_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| zero_unbuilt_for(std::env::var("LARP_RT_ZERO_UNBUILT").ok().as_deref()))
+}
+
+fn zero_unbuilt_for(asked: Option<&str>) -> bool {
+    !matches!(
+        asked.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("0" | "off" | "false")
+    )
+}
+
+#[test]
+fn zeroing_title_made_blocks_is_default_on() {
+    assert!(zero_unbuilt_for(None));
+    assert!(!zero_unbuilt_for(Some("0")));
+    assert!(!zero_unbuilt_for(Some(" OFF ")));
+    assert!(zero_unbuilt_for(Some("1")));
+    assert!(zero_unbuilt_for(Some("anything else keeps the default")));
+}
+
+#[test]
+fn zero_unbuilt_zeroes_only_a_made_block() {
+    let mut pages = vec![0xAAu8; 4096];
+    zero_unbuilt(pages.as_mut_ptr() as u64, pages.len() as u64);
+    assert!(pages.iter().all(|&b| b == 0), "the title's walks must answer the empty structure");
+    // no block (the allocator's failure return) and no bytes are left untouched
+    let before = vec![0xEEu8; 16];
+    let mut again = before.clone();
+    zero_unbuilt(0, again.len() as u64);
+    assert_eq!(before, again);
+    zero_unbuilt(again.as_mut_ptr() as u64, 0);
+    assert_eq!(before, again);
+}
+
+#[test]
+fn block_zeroes_the_title_made_block_when_nothing_builds() {
+    // nothing is hooked in this process: `block` falls to the title's function,
+    // and the block it makes must answer the empty structure (vodka #3262/#2845).
+    let mut pages = vec![0x55u8; 2048];
+    let at = pages.as_mut_ptr() as u64;
+    let got = block(2048, |size| {
+        assert_eq!(size, 2048);
+        at
+    });
+    assert_eq!(got, at);
+    assert!(pages.iter().all(|&b| b == 0));
+}
 
 // ---- the hooks ----
 
