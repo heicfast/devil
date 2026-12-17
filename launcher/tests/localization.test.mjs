@@ -652,10 +652,11 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
   const prefix = 'GPU failure (0x887A0005). '
   const hung = 'DXGI_ERROR_DEVICE_HUNG (0x887A0006)'
   const reset = 'DXGI_ERROR_DEVICE_RESET (0x887A0007)'
+  const internal = 'DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)'
   const details = launchFields.find(field => field.key === 'gpuCrashDiagnostics')
   for (const code of ['en', ...languages]) {
     await setLanguage(code, null)
-    for (const reason of [hung, reset]) {
+    for (const reason of [hung, reset, internal]) {
       const { text, actions } = notice(prefix + reason + '.')
       assert.ok(text.includes(t('GPU failure (0x{0})', '887A0005')) && text.includes(reason), code)
       assert.ok(text.includes(t(details.label)) && text.includes(t(details.description)), code)

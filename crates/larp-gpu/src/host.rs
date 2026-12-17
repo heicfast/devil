@@ -284,6 +284,8 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
+    /// The selected adapter's PCI IDs. No driver query after device loss.
+    adapter_ids: (u32, u32),
     /// Use the unoptimized tiled-shadow shader on affected Blackwell drivers.
     shadow_od: bool,
 }
@@ -1930,18 +1932,61 @@ pub(crate) fn frame_thread() {
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
-pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+// Localized DXGI descriptions can contain line breaks before the HRESULT.
+// The launcher parses only the failure header, never arbitrary later output.
+fn append_removal_reason(text: &mut String, code: u32, ids: (u32, u32), reason: &str) {
+    // Preserve the actual query result even if the DRED list exceeds
+    // the launcher's line limit (#2070).
+    let (vendor, device) = ids;
+    text.insert_str(0, &format!("removed_hr=0x{code:08X}; adapter={vendor:04X}:{device:04X}; "));
+    text.push_str("; device removed: ");
+    text.push_str(&reason.replace(['\r', '\n'], " "));
+}
+
+fn failure_header(what: std::fmt::Arguments, removal: Option<((u32, u32), windows::core::Error)>) -> String {
     let mut text = what.to_string();
-    #[cfg(feature = "aftermath")]
-    let mut removed = false;
-    if let Some(host) = host() {
+    if let Some((ids, error)) = removal {
+        append_removal_reason(&mut text, error.code().0 as u32, ids, &error.to_string());
+    }
+    text
+}
+
+#[test]
+fn failure_header_uses_the_queried_code_only_for_device_loss() {
+    let message = "submission failed";
+    assert_eq!(failure_header(format_args!("{message}"), None), message);
+    let error = windows::core::Error::from_hresult(windows::core::HRESULT(0x887a0007u32 as i32));
+    let header = failure_header(format_args!("{message}"), Some(((0x10de, 0x2684), error)));
+    assert!(header.starts_with("removed_hr=0x887A0007; adapter=10DE:2684; submission failed; "));
+}
+
+#[test]
+fn the_removal_hresult_stays_on_the_failure_header() {
+    // (vodka PR #3492: localized drivers put line breaks inside the removal
+    // description; the launcher reads one line, so they are flattened.)
+    for newline in ["\r", "\n", "\r\n"] {
+        let mut text = String::from("host GPU device removed");
+        let reason = format!("Problema interno{newline}del driver (0x887A0020)");
+        append_removal_reason(&mut text, 0x887a0020, (0x10de, 0xabc), &reason);
+        assert!(!text.contains(['\r', '\n']));
+        assert!(text.starts_with("removed_hr=0x887A0020; adapter=10DE:0ABC; host GPU device removed; "));
+        assert!(text.contains("; device removed: Problema interno"));
+        assert!(text.ends_with("del driver (0x887A0020)"));
+    }
+}
+
+pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+    let host = host();
+    let removal = host.as_ref().and_then(|host| {
         // SAFETY: a plain query.
-        if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
-            #[cfg(feature = "aftermath")]
-            {
-                removed = true;
-            }
-            text.push_str(&format!("; device removed: {e}"));
+        unsafe { host.device.GetDeviceRemovedReason() }
+            .err()
+            .map(|error| (host.adapter_ids, error))
+    });
+    let removed = removal.is_some();
+    let mut text = failure_header(what, removal);
+    if let Some(host) = host {
+        if removed {
             log_removal_context();
         }
         match host.log_messages() {
@@ -2552,6 +2597,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             messages,
             presenter: Mutex::new(None),
             adapter,
+            adapter_ids: (desc.VendorId, desc.DeviceId),
             shadow_od,
         })
     }

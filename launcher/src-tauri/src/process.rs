@@ -1787,6 +1787,12 @@ fn loader_failure_header(tail: &str) -> Option<&str> {
 // operation and DRED, before any free-form debug message. Keep only the code.
 fn removal_reason(header: &str) -> Option<&'static str> {
     let failure = header.strip_prefix("larp: host GPU failure: ")?;
+    // New runtimes put the queried HRESULT first. Do not search arbitrary
+    // breadcrumbs or debug-layer text for a lookalike field.
+    if let Some(fields) = failure.strip_prefix("removed_hr=0x") {
+        let (code, _) = fields.split_once("; ")?;
+        return removal_name(code);
+    }
     let mut fields = failure.split("; ").skip(1).take_while(|field| {
         !field.starts_with("debug layer:") && !field.starts_with("no debug layer messages")
     });
@@ -1799,9 +1805,14 @@ fn removal_reason(header: &str) -> Option<&'static str> {
     if description.trim().is_empty() || description.contains("0x") || description.contains("0X") {
         return None;
     }
+    removal_name(code.strip_suffix(')')?)
+}
+
+fn removal_name(code: &str) -> Option<&'static str> {
     match code {
-        "887A0006)" => Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)"),
-        "887A0007)" => Some("DXGI_ERROR_DEVICE_RESET (0x887A0007)"),
+        "887A0006" => Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)"),
+        "887A0007" => Some("DXGI_ERROR_DEVICE_RESET (0x887A0007)"),
+        "887A0020" => Some("DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)"),
         _ => None,
     }
 }
@@ -2587,6 +2598,18 @@ mod tests {
     const RESET_NOTICE: &str = "GPU failure (0x887A0005). DXGI_ERROR_DEVICE_RESET (0x887A0007).";
 
     #[test]
+    fn removal_code_precedes_a_truncated_dred_report() {
+        // (vodka PR #3492: the new runtimes put the queried HRESULT first, so a
+        // DRED list truncated past the launcher's line limit cannot hide it —
+        // and no other field may be searched for a lookalike.)
+        let line = "larp: host GPU failure: removed_hr=0x887A0006; adapter=10DE:0ABC; breadcrumbs [truncated]";
+        assert_eq!(removal_reason(line), Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)"));
+        assert_eq!(removal_reason(&line.replace("0006;", "00060;")), None);
+        assert_eq!(removal_reason(&line.replace("removed_hr", "debug layer: removed_hr")), None);
+        assert_eq!(removal_reason(&line.replace("0006;", "0005;")), None);
+    }
+
+    #[test]
     fn play_removal_preserves_only_the_terminal_device_reason() {
         let code = Some(0x887A_0005_u32 as i32);
         let diagnose = |d: Diagnostics| diagnose_run(Kind::Play, code, None, &d.fault.join("\n"));
@@ -2595,6 +2618,12 @@ mod tests {
         let generic = removed(&[]);
         assert_eq!(removed(&[GPU_HUNG]), HUNG_NOTICE);
         assert_eq!(removed(&[&reset]), RESET_NOTICE);
+        let internal = GPU_HUNG.replace("Fehler (0x887A0006)", "Problema interno del driver (0x887A0020)");
+        assert_eq!(
+            removed(&[&internal]),
+            "GPU failure (0x887A0005). DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)."
+        );
+        assert_eq!(removed(&[&internal.replace("887A0020", "887A00200")]), generic);
         let quoted = format!("  title said: {GPU_HUNG}");
         let header = reset.split_once("; no debug layer").unwrap().0;
         let debug = format!("{header}; debug layer: previous error (0x887A0006)");
