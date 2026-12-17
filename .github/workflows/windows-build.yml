@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+# Never cancel a run for a newer push. Parallel maintenance lanes land on
+# main every few minutes, and each pushed commit's validation is evidence
+# for that exact commit: a cancelled run proves nothing. Push runs get a
+# per-SHA group so concurrent pushes run their builds to completion in
+# parallel; PR runs collapse per PR (queued, never cancelled).
 concurrency:
-  group: windows-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: windows-build-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always

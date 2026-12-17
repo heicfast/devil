@@ -11,9 +11,12 @@ on:
 permissions:
   contents: read
 
+# Never cancel a queued or in-progress run for a newer event: the
+# parallel lanes dispatch this workflow on successive commits, and every
+# dispatched validation must run to completion.
 concurrency:
-  group: windows-checks-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: windows-checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   check:
