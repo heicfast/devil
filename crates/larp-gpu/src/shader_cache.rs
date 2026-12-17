@@ -139,16 +139,47 @@ pub fn warm_container(container: &[u8]) -> Result<HostShader, String> {
 /// Replacement code expects the original unpromoted bindings. A stripped
 /// program keeps the translated code and its ordinary ABI in both paths.
 pub(crate) fn replacement_abi(container: &[u8], hash: &str, stage: Option<&str>) -> bool {
-    use_replacement_abi(
-        stage,
-        |stage| crate::shader_replace::has(hash, stage),
-        || {
-            let c = larp_shader::Container::parse(container).ok()?;
-            let programs = larp_shader::native_programs(c.part(larp_shader::FourCC::DXIL)?.data).ok()?;
-            programs.iter().find_map(|p| crate::shader_replace::stage_name(p.stage))
-        },
-        || postfx_strips(container).any(),
-    )
+    promotion_opt_out(hash)
+        || use_replacement_abi(
+            stage,
+            |stage| crate::shader_replace::has(hash, stage),
+            || {
+                let c = larp_shader::Container::parse(container).ok()?;
+                let programs = larp_shader::native_programs(c.part(larp_shader::FourCC::DXIL)?.data).ok()?;
+                programs.iter().find_map(|p| crate::shader_replace::stage_name(p.stage))
+            },
+            || postfx_strips(container).any(),
+        )
+}
+
+/// Hash prefixes listed in `LARP_UNPROMOTED_HASHES` (comma- or
+/// space-separated, 16-hex prefixes of the container's BLAKE3) translate with
+/// the stock root-signature ABI instead of promoted bindings (vodka #2445:
+/// RenoDX's HDR add-on swaps three shaders whose `t252`/`t253` bindings the
+/// promotion removes; the per-shader opt-out keeps promotion for everything
+/// else instead of `LARP_PROMOTE_BINDINGS=0` for the whole run).
+fn promotion_opt_out(hash: &str) -> bool {
+    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(read_unpromoted_list);
+    promotion_opt_out_in(hash, list)
+}
+
+/// The hash prefixes `LARP_UNPROMOTED_HASHES` names (comma-, space- or
+/// semicolon-separated).
+fn read_unpromoted_list() -> Vec<String> {
+    read_unpromoted_list_from(std::env::var("LARP_UNPROMOTED_HASHES").as_deref().unwrap_or(""))
+}
+
+fn read_unpromoted_list_from(raw: &str) -> Vec<String> {
+    raw.split([',', ' ', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn promotion_opt_out_in(hash: &str, list: &[String]) -> bool {
+    list.iter().any(|p| hash.len() >= p.len() && hash[..p.len()].eq_ignore_ascii_case(p))
 }
 
 fn use_replacement_abi(
@@ -1056,6 +1087,25 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
     })
 }
 
+
+#[cfg(test)]
+mod promotion_opt_out_tests {
+    // (vodka #2445: per-shader promotion opt-out by hash prefix.)
+
+    // The list is read once per process; test through the matcher with the
+    // env var set for this test binary's process.
+    #[test]
+    fn listed_prefixes_match_their_hashes_and_others_do_not() {
+        let list = super::read_unpromoted_list_from("7c649c422f6208e4, 6c948c6e56430fb7;886e627be0526323");
+        assert!(super::promotion_opt_out_in("7c649c422f6208e4abcd", &list));
+        assert!(super::promotion_opt_out_in("6c948c6e56430fb7", &list));
+        assert!(!super::promotion_opt_out_in("7c649c422f6208e5", &list));
+        assert!(!super::promotion_opt_out_in("", &list));
+        // Case-insensitive against the hex.
+        assert!(super::promotion_opt_out_in("6C948C6E56430FB79999", &list));
+        assert!(list.len() == 3 && list.iter().all(|s| s.as_str() == s.to_ascii_lowercase()));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
