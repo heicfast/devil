@@ -84,3 +84,30 @@ reporters' true Windows/NVIDIA evidence before verdicting. The canned
 RADV/vkd3d-proton/Z:\ tokens remain the OS tell. Comments were never cached
 for 3054/3073/3087/3157/3179/3191/3196/3198 (outside session 22's deep-dive
 set) — their waves verdicted from bodies + logs and the gap is recorded.
+
+## Session 29 addendum: the 0.7.7-issue window (04:15–05:00)
+
+- **#3756 (openNR + DLSS-FG device removal, RTX 4080)** — forensics from
+  previous-run.log: the run is healthy at 60 fps until the openNR feature is
+  made and its first frame evaluated; ~5 s later Streamline's own logs show
+  GPU fence timeouts (waitCPUFence 500 ms, values 3466/20797+), the DLSS-G CPU
+  pacer skips frames and its pacer worker times out; 20 s wedged with 11
+  submissions in flight (list 24 of submission 14723 holds compute pipelines
+  ce684a9201818f3f, 8bb272e763f76148, 02384a60fda6f2d0, 339d476c267c03c7),
+  then DEVICE_HUNG removal while checking relay fences. The reporter's fork
+  carrying OUR 0.7.6-era nr.rs + nr/runtime* ran the same combo 2h40 clean —
+  our tree is the validated pre-guard baseline. Do not port upstream 0.7.7's
+  NR changes without the in-flight suspect list above; the four compute
+  pipelines are the named suspects for the wedge.
+- **#3755 FIXED here** (build-time shader-pack digest, 4d3a760) — the
+  hand-pinned SHADER_PACK_SHA256 went stale whenever shaders changed without
+  the manual "regenerate" step; clean installs of v0.7.7 read a false "Fix
+  needed" on every Recheck. The launcher's build script now derives the
+  fingerprint from the same tree the release zip is cut from.
+- **#3754 (map 5 fps after 0.7.7)** — a 0.7.7 perf regression on RTX 4090;
+  no logs attached yet, needs the 0.7.6→0.7.7 delta + a repro before any
+  action; recorded for the perf lane.
+- **#3753/#3752/#3750 (CPU 100%, stutter, low fps)** — no logs, no
+  versions, no repro steps; not actionable beyond the standing P1 queue's
+  CPU-submission-bound item (#488 family). Requested logs; not counted as
+  dispositions.
