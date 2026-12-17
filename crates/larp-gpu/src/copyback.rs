@@ -48,8 +48,10 @@ use std::sync::Mutex;
 
 use crate::host::{Host, HostList, SubmissionTail};
 use crate::resource::HostTexture;
+use windows::Win32::Graphics::Direct3D12::ID3D12Fence;
 
 pub mod buffers;
+pub(crate) mod exposure;
 pub(crate) mod readbacks;
 
 macro_rules! once {
@@ -68,8 +70,20 @@ pub(crate) fn writes(state: u32) -> bool {
 
 /// A copy into a texture's readback buffer. Both ends live until [`ran`]:
 /// the buffer and the source texture it copied from. The frame is set
-/// by `buffers::sent` after recording succeeds.
-pub(crate) struct Back(Arc<buffers::Kept>, Arc<HostTexture>, u64);
+/// by `buffers::sent` after recording succeeds; the submission number is
+/// the one whose fence the exposure ring marks (`Back::signal`).
+pub(crate) struct Back(Arc<buffers::Kept>, Arc<HostTexture>, u64, u64);
+
+impl Back {
+    /// Marks the exposure ring's slots of this back's submission with the
+    /// submission's final fence (the copyback can follow all the groups;
+    /// only the final fence covers it).
+    pub(crate) fn signal(&self, fence: &ID3D12Fence, value: u64) {
+        if let Some(tracker) = &self.0.exposure {
+            tracker.signal(self.3, fence, value);
+        }
+    }
+}
 
 // Placeholder only: frame zero is valid too. buffers::sent overwrites it
 // before deferral.
@@ -196,6 +210,9 @@ pub(crate) fn mapped(
             add(MAP_BUFFER, 1);
             #[cfg(feature = "diagnostics")]
             buffers::judge_read(address);
+            // The exposure ring: the CPU footprint the title's reader sees is
+            // refreshed from the newest completed GPU slot (observe: counted only).
+            buffers::read_exposure(resource as usize, address);
             Some(address as *mut u8)
         }
         Err(why) => {
@@ -231,7 +248,7 @@ pub(crate) fn behind<'a>(
 ) {
     let Some(&last) = runs.last() else { return };
     // The textures read through a buffer that the runs' lists wrote.
-    let kept = buffers::written(runs);
+    let kept = buffers::written(runs, number);
     // The readback objects the runs' lists wrote, and the check's compares.
     let buffer_copies = readbacks::copies(host, runs, number);
     if kept.is_empty() && buffer_copies.is_empty() {
@@ -248,7 +265,7 @@ pub(crate) fn behind<'a>(
     let frame = crate::frame::current();
     // Every host texture copied, once.
     let mut sources: Vec<&Arc<HostTexture>> = Vec::new();
-    for Back(_, copy, _) in &kept {
+    for Back(_, copy, _, _) in &kept {
         if !sources.iter().any(|s| Arc::ptr_eq(s, copy)) {
             sources.push(copy);
         }
@@ -270,7 +287,7 @@ pub(crate) fn behind<'a>(
     let list = tail.list();
     // The textures are live (the runs and the work hold them).
     crate::barriers::record_textures(list, &to);
-    buffers::record(list, &kept);
+    buffers::record(list, &kept, number);
     crate::barriers::record_textures(list, &from);
     readbacks::record(list, &buffer_copies);
     tail.finish_mark();
@@ -290,9 +307,13 @@ fn textures_recorded(last: &HostList, mut kept: Vec<Back>, frame: u64) {
 
 /// The copies into textures' readback buffers of a submission that has
 /// run: counted (`buffers::ran`); the source textures and readback
-/// buffers are released with them.
+/// buffers are released with them; the exposure ring's slots of the
+/// submission are done.
 pub(crate) fn ran(backs: Vec<Back>) {
-    for Back(k, _source, sent) in backs {
+    for Back(k, _source, sent, number) in backs {
+        if let Some(tracker) = &k.exposure {
+            tracker.ran(number);
+        }
         buffers::ran(&k, sent);
     }
 }
@@ -359,6 +380,7 @@ pub mod check {
 /// The frame lines (diagnostics; `crate::copystat`).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
+    exposure::report();
     static LAST: Mutex<[u64; N]> = Mutex::new([0; N]);
     let ever: [u64; N] = std::array::from_fn(|i| EVER[i].load(Relaxed));
     let d: [u64; N] = {

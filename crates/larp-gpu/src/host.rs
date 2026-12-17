@@ -12386,6 +12386,12 @@ let cmd: ID3D12CommandList = list.cast()?;
                     let span = rows.saturating_sub(1).saturating_mul(pitch).saturating_add(row);
                     Some((at, at.saturating_add(span)))
                 }));
+                // The exposure ring's slots of this list's copybacks follow
+                // all the groups: only the submission's final fence covers
+                // them (Legend 3e8ae91, G02, adapted).
+                for back in &deferred.texture_backs {
+                    back.signal(&self.fences[queue], fence);
+                }
                 // Each write counts from the signal behind its list's group.
                 let mark = marks.get(group).copied().unwrap_or(fence);
                 writes.extend(deferred.writes.iter().map(|&(at, what, bytes)| (at, what, bytes, mark)));

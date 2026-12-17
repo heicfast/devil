@@ -181,7 +181,13 @@ fn release(block: Block) {
 }
 
 /// A texture's buffer.
+// Exposure readback ring after RicerBoy/DropItLikeItsHot@3cce94856fcf598fb5650cbaab9a08458ea77ba6 and Legend 3e8ae91 (G02), GPL-3.0-or-later.
 pub(crate) struct Kept {
+    /// The exposure readback ring for a small float read Map, armed by
+    /// `LARP_EXPOSURE_READ_SYNC` (or its log switch, observe only): the
+    /// buffer's first footprint is the CPU's, the eight aligned GPU slots
+    /// follow. None without the switches, or for an ineligible target.
+    pub(super) exposure: Option<Box<super::exposure::Tracker>>,
     case: Case,
     buffer: ID3D12Resource,
     data: usize,
@@ -419,8 +425,17 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
              (console: plain, row pitch): its readers find texels elsewhere than the console's"
         );
     }
-    let block = Block::make(total).ok_or("no read-back buffer")?;
+    // The exposure ring, for an eligible read Map target armed by its switches:
+    // the ring's GPU slots extend the buffer; observe keeps the original bytes.
+    let exposure = if case == Case::ReadMap {
+        super::exposure::Tracker::new(d.Format.0, d.Width, d.Height, d.DepthOrArraySize, total)
+    } else {
+        None
+    };
+    let bytes = exposure.as_ref().map_or(total, |t| t.bytes());
+    let block = Block::make(bytes).ok_or("no read-back buffer")?;
     let k = Arc::new(Kept {
+        exposure,
         case,
         buffer: block.buffer,
         data: block.data,
@@ -450,16 +465,32 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
         }
     }
     add(MADE_BY + case as usize, 1);
-    add(MADE_BYTES_BY + case as usize, total);
+    add(MADE_BYTES_BY + case as usize, bytes);
     tracing::debug!(
         resource,
         ?case,
         ?desc,
-        bytes = total,
+        bytes = bytes,
         row_pitch = footprint.Footprint.RowPitch,
         "readback buffers: made for a texture the card writes and the CPU reads"
     );
     Ok(data)
+}
+
+/// The title's reader is reading its read Map's answer: the exposure ring
+/// refreshes the CPU footprint from the newest completed GPU slot
+/// (observe: counted only). (Legend 3e8ae91, G02, adapted.)
+pub(super) fn read_exposure(resource: usize, address: usize) {
+    if !super::exposure::tracked() {
+        return;
+    }
+    let k = kept().by_resource.get(&resource).cloned();
+    if let Some(k) = k
+        && k.data == address
+        && let Some(tracker) = &k.exposure
+    {
+        tracker.read(address);
+    }
 }
 
 /// The title released `resource`: its buffer goes ([`release`]).
@@ -563,7 +594,7 @@ fn copies_written<T>(writes: &[usize], buffered: &HashMap<usize, T>, owed: bool)
 /// The buffers to copy behind a submission of `runs`: of each texture the
 /// runs' lists moved into a write state, and each asked for since the last
 /// submission with a host copy already made.
-pub(super) fn written(runs: &[&HostList]) -> Vec<Back> {
+pub(super) fn written(runs: &[&HostList], number: u64) -> Vec<Back> {
     let mut work: Vec<Back> = Vec::new();
     let any_first = {
         let kepts = kept();
@@ -573,9 +604,9 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<Back> {
         for run in runs {
             for (resource, copy) in run.wrote() {
                 if let Some(k) = kepts.by_resource.get(&resource)
-                    && !work.iter().any(|Back(w, _, _)| Arc::ptr_eq(w, k))
+                    && !work.iter().any(|Back(w, _, _, _)| Arc::ptr_eq(w, k))
                 {
-                    work.push(Back(k.clone(), copy, UNSENT));
+                    work.push(Back(k.clone(), copy, UNSENT, number));
                 }
             }
         }
@@ -583,9 +614,9 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<Back> {
     };
     if any_first {
         let mut first = std::mem::take(&mut kept_mut().first);
-        first.retain(|(f, _)| !work.iter().any(|Back(w, _, _)| Arc::ptr_eq(w, f)));
+        first.retain(|(f, _)| !work.iter().any(|Back(w, _, _, _)| Arc::ptr_eq(w, f)));
         add(FIRST_COPIES, first.len() as u64);
-        work.extend(first.into_iter().map(|(k, copy)| Back(k, copy, UNSENT)));
+        work.extend(first.into_iter().map(|(k, copy)| Back(k, copy, UNSENT, number)));
     }
     work
 }
@@ -593,8 +624,14 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<Back> {
 /// Records the copies of `work` ([`written`]) into `list`: each host
 /// texture's subresource 0 into its buffer. The textures are in the copy
 /// source state (`super::behind`'s barriers).
-pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[Back]) {
-    for Back(k, copy, _) in work {
+pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[Back], number: u64) {
+    for Back(k, copy, _, _) in work {
+        // The exposure ring rotates this submission's GPU slot in ahead of
+        // the copy (observe: offset 0, the original layout).
+        let mut footprint = k.footprint;
+        if let Some(tracker) = &k.exposure {
+            footprint.Offset = tracker.record(number);
+        }
         // SAFETY: an open list; the buffer and the texture are live (the
         // map and the work hold them; a released buffer is retired past
         // this submission).
@@ -602,7 +639,7 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[Back]) {
             let dst = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: std::mem::transmute_copy(&k.buffer),
                 Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: k.footprint },
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
             };
             let src = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: std::mem::transmute_copy(&copy.texture),
@@ -618,10 +655,10 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[Back]) {
 /// The frame is stamped into each `Back` so [`super::ran`] can count it
 /// once the submission has run.
 pub(super) fn sent(work: &mut [Back], frame: u64) {
-    for Back(k, _, sent) in work {
+    for Back(k, _, sent, _) in work {
         *sent = frame;
         add(COPIES_BY + k.case as usize, 1);
-        add(COPY_BYTES_BY + k.case as usize, k.size);
+        add(COPY_BYTES_BY + k.case as usize, k.exposure.as_ref().map_or(k.size, |t| t.len as u64));
         k.used.store(frame + 1, Relaxed);
         k.in_air.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame);
     }
@@ -632,7 +669,7 @@ pub(super) fn sent(work: &mut [Back], frame: u64) {
 pub(super) fn not_recorded(work: &[Back]) {
     add(NOT_RECORDED, work.len() as u64);
     let mut kepts = kept_mut();
-    for Back(k, copy, _) in work {
+    for Back(k, copy, _, _) in work {
         if kepts.by_resource.values().any(|live| Arc::ptr_eq(live, k)) && !kepts.first.iter().any(|(f, _)| Arc::ptr_eq(f, k)) {
             kepts.first.push((k.clone(), copy.clone()));
         }
@@ -1010,6 +1047,7 @@ mod tests {
         .ok()
         .and(made)?;
         let k = Arc::new(Kept {
+            exposure: None,
             case: Case::ReadMap,
             buffer,
             data: 0,
@@ -1041,7 +1079,7 @@ mod tests {
         let source = Arc::downgrade(&copy);
         let key = Arc::as_ptr(&copy) as usize;
         let k = queue_first(key, copy).expect("a queued first copy");
-        let work = written(&[]);
+        let work = written(&[], 0);
         assert_eq!(work.len(), 1, "the queued first copy is due behind any submission");
         crate::copyback::textures_recorded(&list, work, 7);
         forget(key);
