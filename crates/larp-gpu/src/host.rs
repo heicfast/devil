@@ -20208,8 +20208,11 @@ mod whole_fetch_split_tests {
     fn chunks_cover_the_pieces_exactly() {
         const PIECE: u32 = 65_536; // the card's piece, in bytes (shadow::PIECE)
         let pieces_for = |bytes: u32| bytes.div_ceil(PIECE);
-        // A whole-buffer fetch over the limit: 4.5 GiB of pieces.
-        let pieces = pieces_for(4 * 1024 * 1024 * 1024 + 512 * 1024 * 1024);
+        // A whole-buffer fetch over the limit: 4.5 GiB of pieces. The
+        // literals are u64 first: in u32 the 4 GiB term would overflow
+        // (denied in tests) before pieces_for's u32 truncation is meant.
+        let whole: u32 = (4u64 * 1024 * 1024 * 1024 + 512 * 1024 * 1024) as u32;
+        let pieces = pieces_for(whole);
         assert!(pieces > 65_535, "the family's premise: {pieces} pieces");
         // The split as host.rs dispatches it (PART = the group limit).
         let part = 65_535u32;
