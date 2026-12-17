@@ -61,7 +61,7 @@ const ABOUT_ROWS: usize = 2;
 const EFFECT_ROWS: usize = 2;
 
 const PICTURE_PAGE: usize = 0;
-const HDR_FX_PAGE: usize = 1;
+pub(crate) const HDR_FX_PAGE: usize = 1;
 const UNTESTED_PAGE: usize = 2;
 const CONTROLS_PAGE: usize = 3;
 const PAGE_COUNT: usize = 4;
@@ -169,7 +169,7 @@ pub(super) struct Menu {
 }
 
 /// Split `[picture]` only in F10. New settings stay on Picture unless routed here.
-fn picture_page(key: &str) -> usize {
+pub(crate) fn picture_page(key: &str) -> usize {
     match key {
         "hdr" | "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white"
         | "gamma" | "first_person" | "first_person_fov" | "depth_of_field" | "vignette"

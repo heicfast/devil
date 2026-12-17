@@ -2225,20 +2225,25 @@ mod queue_tests {
     }
 
     #[test]
-    fn streaming_keeps_the_full_ram_tier_above_twelve_threads() {
+    fn streaming_takes_the_whole_capped_pool_above_twelve_threads() {
+        // Above twelve logical threads every worker streams (the 2-worker
+        // cap lifts at 13), and no burst workers ride along — but the
+        // pool itself is the measured cpu cap of 8 (the 12/16/24-worker
+        // RAM tiers contended during area loads; VGLALALA/vodka-rdna#80),
+        // tightened by the RAM tier when that is lower.
         let pool = |ram, threads, ecores| {
             let base = dstorage_workers_for(Some(ram), threads);
             let primary = streaming_workers(base, threads, ecores);
             (primary, burst_workers_for(base, primary, ecores))
         };
         assert_eq!(pool(32, 12, 0), (2, 2));
-        assert_eq!(pool(32, 13, 0), (12, 0));
-        assert_eq!(pool(32, 15, 0), (12, 0));
-        assert_eq!(pool(32, 16, 0), (12, 0));
-        assert_eq!(pool(64, 16, 0), (16, 0));
+        assert_eq!(pool(32, 13, 0), (8, 0));
+        assert_eq!(pool(32, 15, 0), (8, 0));
+        assert_eq!(pool(32, 16, 0), (8, 0));
+        assert_eq!(pool(64, 16, 0), (8, 0));
         assert_eq!(pool(16, 16, 0), (4, 0));
         assert_eq!(pool(32, 16, 6), (6, 0));
-        assert_eq!(pool(32, 17, 0), (12, 0));
+        assert_eq!(pool(32, 17, 0), (8, 0));
     }
 
     fn test_lanes(staging: u64) -> Lanes {

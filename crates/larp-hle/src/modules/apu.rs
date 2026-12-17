@@ -1495,7 +1495,10 @@ fn deactivated_streams_reuse_their_bucket() {
     let error = run_command(handle, (&raw const third).cast()).error;
     assert_eq!(error, ALREADY_ACTIVE);
     // A channel count no bucket serves is refused without searching.
-    let bad = activate(0, 3, 1.0);
+    // Stream 1 is inactive (the active-first check must not answer before
+    // the channel validation: an active stream would be refused
+    // ALREADY_ACTIVE, not E_INVALIDARG).
+    let bad = activate(1, 3, 1.0);
     let error = run_command(handle, (&raw const bad).cast()).error;
     assert_eq!(error, E_INVALIDARG);
     assert_eq!(XApuDisconnect(handle), S_OK);

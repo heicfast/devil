@@ -99,6 +99,18 @@ impl Opt {
                 "Game Default (TAAU)".to_owned()
             }
             Some(i) => self.def.choices[i].text.to_owned(),
+            None if self.def.target == Target::UpscalerScale => {
+                // Series S's default is Quality — the runtime's Series S
+                // guard answers Quality for a near-native ask (#807); every
+                // other host Performance. `layer_default` is const and
+                // cannot see the console, so the label branches here.
+                let ours = if crate::console::current() == crate::console::Console::SeriesS {
+                    "quality"
+                } else {
+                    "performance"
+                };
+                format!("default ({ours})")
+            }
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
@@ -1759,11 +1771,17 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
+        // The option lives on F10's HDR & FX page (the [picture] split): the
+        // row is its place among that page's options, and the walk switches
+        // the page first.
+        use crate::settings::menu::{HDR_FX_PAGE, picture_page};
         let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only()
+                && picture_page(s.key) == HDR_FX_PAGE)
             .position(|s| s.target == Target::PerfAlerts)
             .unwrap();
         press(TOGGLE);
+        press(NEXT_PAGE);
         for _ in 0..row {
             press(DOWN);
         }
@@ -1820,11 +1838,17 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
+        // The option lives on F10's HDR & FX page (the [picture] split): the
+        // row is its place among that page's options, and the walk switches
+        // the page first.
+        use crate::settings::menu::{HDR_FX_PAGE, picture_page};
         let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only()
+                && picture_page(s.key) == HDR_FX_PAGE)
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
+        press(NEXT_PAGE);
         for _ in 0..row {
             press(DOWN);
         }
