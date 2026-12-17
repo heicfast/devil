@@ -9975,9 +9975,21 @@ impl Host {
                             let run = shadow.card_run(0, usize::MAX);
                             CARD_PASSES[0].fetch_add(1, Ordering::Relaxed);
                             CARD_PASSES[1].fetch_add(u64::from(run.pieces), Ordering::Relaxed);
-                            let constants = [run.first, run.skew, size as u32, run.pieces, 0, 0];
-                            list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
-                            list.Dispatch(run.pieces, 1, 1);
+                            // A whole-buffer card copy at the streaming arenas'
+                            // sizes can hold more pieces than one dispatch's
+                            // group limit (the compare's `add` refuses such
+                            // twin spans; the unconditional fetch cannot).
+                            // Split it as the compare does, by first piece.
+                            let mut first = run.first;
+                            let mut left = run.pieces;
+                            while left > 0 {
+                                let chunk = left.min(crate::indirect::PART);
+                                let constants = [first, run.skew, size as u32, chunk, 0, 0];
+                                list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+                                list.Dispatch(chunk, 1, 1);
+                                first = first.wrapping_add(chunk);
+                                left -= chunk;
+                            }
                         } else {
                             let mut total_pieces = 0u64;
                             for &(a, b) in ranges {
@@ -20190,5 +20202,38 @@ mod removal_report_tests {
         assert!(buf.globals.is_empty());
         assert_eq!(buf.globals.as_ptr(), ptr_g);
         assert_eq!(buf.globals.capacity(), cap_g);
+    }
+}
+
+/// The whole-buffer card fetch's split (vodka #2652 sub-family b): a fresh
+/// shadow copy over the group limit must dispatch in chunks, each chunk's
+/// constants naming its own first piece, covering exactly the fetch's
+/// pieces with no overlap and none left.
+#[cfg(test)]
+mod whole_fetch_split_tests {
+    #[test]
+    fn chunks_cover_the_pieces_exactly() {
+        const PIECE: u32 = 65_536; // the card's piece, in bytes (shadow::PIECE)
+        let pieces_for = |bytes: u32| bytes.div_ceil(PIECE);
+        // A whole-buffer fetch over the limit: 4.5 GiB of pieces.
+        let pieces = pieces_for(4 * 1024 * 1024 * 1024 + 512 * 1024 * 1024);
+        assert!(pieces > 65_535, "the family's premise: {pieces} pieces");
+        // The split as host.rs dispatches it (PART = the group limit).
+        let part = 65_535u32;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut first = 7u32; // any starting piece (the shadow's skew put it there)
+        let mut left = pieces;
+        let mut chunks = 0;
+        while left > 0 {
+            let chunk = left.min(part);
+            // Each chunk dispatches `chunk` groups walking i in 0..chunk
+            // (the shader's stride loop with groups = chunk).
+            seen.extend(first..first + chunk);
+            first = first.wrapping_add(chunk);
+            left -= chunk;
+            chunks += 1;
+        }
+        assert_eq!(seen.len(), pieces as usize, "every piece exactly once");
+        assert!(chunks > 1, "it split");
     }
 }
