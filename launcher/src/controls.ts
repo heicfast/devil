@@ -248,6 +248,12 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'vram8gb',
+    label: '8 GB VRAM mode (experimental)',
+    description: 'Limits temporary GPU buffers and speculative compilation as VRAM fills. CPU load may increase.',
+    control: 'toggle',
+  },
+  {
     key: 'lazyPipelines',
     label: 'Lazy Pipeline Compilation',
     description: 'Loads faster but new areas may stutter the first time.',
@@ -539,6 +545,7 @@ export const advancedEngineFields: string[] = [
   'upscaler_sharpener',
   'asyncCompute',
   'prepareMode',
+  'vram8gb',
   'lazyPipelines',
   'subrenderWorkers',
   'mipBias',

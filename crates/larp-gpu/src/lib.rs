@@ -157,6 +157,7 @@ pub mod wcheap;
 pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
+mod vram8;
 
 pub use host::{
     alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,

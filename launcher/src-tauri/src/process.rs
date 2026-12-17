@@ -446,6 +446,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_OWNED",
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
+    "LARP_VRAM_8GB",
     "LARP_LAZY_PIPELINES",
     "LARP_PERF_OVERLAY",
     "LARP_HIDE_PIPELINE_BANNER",
@@ -715,6 +716,10 @@ fn prepare_command_for_adapter(
         .env(
             "LARP_LAZY_PIPELINES",
             if launch.lazy_pipelines { "1" } else { "0" },
+        )
+        .env(
+            "LARP_VRAM_8GB",
+            if launch.vram_8gb { "1" } else { "0" },
         )
         .env(
             "LARP_PERF_OVERLAY",
