@@ -1111,6 +1111,13 @@ impl Presenting {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
         self.retiring.retain(|(value, _)| *value > finished);
+        // The holds that kept busy margin slots visible may have just drained:
+        // Frame Warp's Off trim retries here. (vodka PR #3741's second call
+        // site, which 66fbb1e's port left out: the presenting fence's reap,
+        // after retiring lists drain; this fork's Presenting serves every
+        // generator, so upstream's owner == Generator::Dlss guard has no
+        // counterpart.)
+        crate::framewarp::trim_disabled();
         finished
     }
 
