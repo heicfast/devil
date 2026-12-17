@@ -9632,10 +9632,6 @@ impl State {
             // The diagnostic check reads constant records as well. Use the
             // same guarded snapshot as the rest of a persistent bind.
             #[cfg(feature = "diagnostics")]
-            let check_constants = persistent && !table_plan.constant_reads.is_empty();
-            #[cfg(not(feature = "diagnostics"))]
-            let check_constants = false;
-            #[cfg(feature = "diagnostics")]
             let pipeline = self.pipeline;
             let built_opt = match at {
                 At::Slot(slot) => self.table_slots[usize::from(compute)]
@@ -9650,8 +9646,12 @@ impl State {
                     }
                 }
             };
+            // The fast path runs the constcheck read_past block for persistent
+            // binds below, so a diagnostics build takes it too: gating it on
+            // !check_constants routed diagnostics builds through the
+            // persisted-bind slow path, which the title's Breakpad dump at the
+            // entry transition traced back to (vodka #794).
             if let Some(built) = built_opt
-                && !check_constants
                 && built.made
                 && built.part == part
                 && built.list == list_id
