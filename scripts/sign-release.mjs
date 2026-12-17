@@ -9,6 +9,7 @@
 // RELEASE_PUBLIC_KEY in launcher/src-tauri/src/updater/signature.rs.
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 // PKCS#8 header for an Ed25519 private key, followed by the 32-byte seed.
@@ -74,4 +75,6 @@ function releaseSeed() {
   return seed
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main(process.argv.slice(2))
+// argv[1] on Windows is a backslashed drive path while import.meta.url is a
+// file:// URL: compare through pathToFileURL, which both sides agree on.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2))
