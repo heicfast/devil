@@ -540,7 +540,7 @@ mod win_probe {
         headphones: u32,
         device_changed: u32,
         config: *const c_void,
-        started: std::time::Instant,
+        _started: std::time::Instant,
     ) -> u32 {
         // SAFETY (each `may_reenter`): `this` is the title's manager, as the
         // initializer was given it.
