@@ -345,6 +345,9 @@ pub fn set_mode(mode: Mode) {
         // Each frame states its own reason again; sticky failures stay.
         STATE.store(WarpState::Ready as u8, Ordering::Relaxed);
         if mode == Mode::Off {
+            // An explicit Off retires the cached output on the next present
+            // (PR #3741, adapted).
+            TRIM_DISABLED.store(true, Ordering::Release);
             ACTIVE_BACKEND.store(0, Ordering::Relaxed);
             WARPED_FRAMES.store(0, Ordering::Relaxed);
             SKIPPED_FRAMES.store(0, Ordering::Relaxed);
@@ -1925,6 +1928,32 @@ impl FrameWarpEngine {
 }
 
 static ENGINE: OnceLock<Mutex<FrameWarpEngine>> = OnceLock::new();
+
+/// An explicit Off was asked for and the cached output can be retired on
+/// the next present (PR #3741, adapted).
+static TRIM_DISABLED: AtomicBool = AtomicBool::new(false);
+
+/// Drop the cache's output reference on Off (PR #3741, adapted). WarpWork
+/// already owns a clone for each direct or generated submission; keep busy
+/// margin slots visible until those same holds drain, so rapid toggles
+/// cannot bypass the slot cap.
+pub(crate) fn trim_disabled() {
+    if !TRIM_DISABLED.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(engine) = ENGINE.get() else { return };
+    let output = {
+        let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
+        if crate::framewarp::active() {
+            return;
+        }
+        let busy = engine.margin.trim_idle_targets();
+        TRIM_DISABLED.store(busy, Ordering::Release);
+        engine.out_size = [0, 0];
+        engine.output.take()
+    };
+    drop(output);
+}
 
 /// Releases resolution-dependent Frame Warp textures before swapchain resize.
 pub(crate) fn before_resize() {

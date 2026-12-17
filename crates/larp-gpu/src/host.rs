@@ -16728,6 +16728,11 @@ impl Host {
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
+        // Retire disabled optional textures even when frame generation
+        // bypasses the sharpening path; settings changes only request the
+        // trim (PR #3741, adapted).
+        crate::sharpen::trim_disabled();
+        crate::framewarp::trim_disabled();
         let dlssfg_t0 = std::time::Instant::now();
         let dlssfg_presented = crate::dlssfg::present(
             self,
