@@ -385,9 +385,8 @@ fn single_returning_lds_counter_atomic_keeps_two_host_waves() {
 /// the skip's straight-line region predicates instead of branching, the
 /// off-form is the original, and a scalar live at the join rejects.
 mod scalar_load_skip_tests {
-    use super::{NativeProgram, compute};
-    use crate::emit::{ir, lower};
-    use crate::native::{ComputeIo, HwStage, RootParam, RootType, ResourceType, StageIo, UsedResource};
+    use super::compute;
+    use crate::emit::ir;
 
     fn body() -> [u32; 9] {
         [
