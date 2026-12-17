@@ -463,13 +463,17 @@ pub(crate) struct Guides {
 }
 
 fn fallback(why: &str) -> Option<Guides> {
-    FELL_BACK.fetch_add(1, Relaxed);
+    let n = FELL_BACK.fetch_add(1, Relaxed) + 1;
+    // A run whose reason alternates (a size mismatch beside the render's
+    // own, a pass seen then stale again) re-logged on every flip — vodka
+    // #3823 counted sixty a frame. Say the first, each reason's first, and
+    // then the powers of two: the counts line still carries every one.
     static LAST: Mutex<String> = Mutex::new(String::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != why {
+    if *last != why || n.is_power_of_two() {
         tracing::warn!(
             used = USED.load(Relaxed),
-            fell_back = FELL_BACK.load(Relaxed),
+            fell_back = n,
             "Ray Reconstruction: {why}; DLSS SR upscales this frame"
         );
         why.clone_into(&mut last);
