@@ -84,19 +84,8 @@ fn mode() -> Mode {
     *MODE.get_or_init(|| std::env::var(SWITCH).map_or(Mode::Off, |v| parse(&v)))
 }
 
-///     #[test]
-    fn a_nan_bias_is_normalised_so_the_verdict_matches_the_sampler() {
-        let nan = desc(|w| w[11] = f32::NAN.to_bits());
-        let (d, v) = apply(nan, -2.0);
-        assert_eq!(v, Verdict::Changed);
-        assert_eq!(d.MipLODBias, -2.0);
-        let (d, v) = apply(nan, 0.0);
-        assert_eq!(v, Verdict::Same);
-        assert_eq!(d.MipLODBias, 0.0);
-    }
 
-    #[test]
-    fn to-display width ratio used by `LARP_MIP_BIAS=auto`
+/// Updates the render-to-display width ratio used by `LARP_MIP_BIAS=auto`
 /// and `auto-soft`. Pass `Some(render_width / display_width)` while an
 /// upscaler is active, or `None` when off. A change of the offset the ratio
 /// names re-makes the sampler slots made with the old one ([`note_sampler`]).
@@ -381,6 +370,19 @@ mod tests {
         w[10] = 1000.0f32.to_bits();
         words(&mut w);
         crate::sampler::console(&w)
+    }
+
+    /// vodka #3698: a NaN the title left in its sampler must not reach
+    /// CreateSampler (the driver's verdict then differs from ours).
+    #[test]
+    fn a_nan_bias_is_normalised_so_the_verdict_matches_the_sampler() {
+        let nan = desc(|w| w[11] = f32::NAN.to_bits());
+        let (d, v) = apply(nan, -2.0);
+        assert_eq!(v, Verdict::Changed);
+        assert_eq!(d.MipLODBias, -2.0);
+        let (d, v) = apply(nan, 0.0);
+        assert_eq!(v, Verdict::Same);
+        assert_eq!(d.MipLODBias, 0.0);
     }
 
     #[test]
