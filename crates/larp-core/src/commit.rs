@@ -303,41 +303,58 @@ pub fn format_limit_message(
 /// explain: the last refusal recorded (`failure`) and the system's commit.
 /// With no refusal recorded, a note only while the commit is near its limit
 /// ([`NEAR_LIMIT_PERCENT`]); `None` otherwise. Lines end in `\n`.
+///
+/// The heap-allocating `String` form: the crash reporter writes through
+/// [`write_crash_note`] into fixed storage instead, because the faulting
+/// thread may hold the allocator's lock.
 pub fn format_crash_note(failure: Option<Failure>, commit: Option<SystemCommitMib>) -> Option<String> {
+    let mut note = String::new();
+    write_crash_note(&mut note, failure, commit).then_some(note)
+}
+
+/// [`format_crash_note`] written into `out` without touching the heap: the
+/// crash path cannot allocate. Returns whether anything was written.
+pub fn write_crash_note(
+    out: &mut impl std::fmt::Write,
+    failure: Option<Failure>,
+    commit: Option<SystemCommitMib>,
+) -> bool {
     let near = commit.is_some_and(SystemCommitMib::near_limit);
-    let mut note = match failure {
+    match failure {
         Some(f) => {
             let times = if f.count == 1 { "time" } else { "times" };
             if f.subsystem == Subsystem::None && f.os_error == 0 && f.at == 0 && f.len == 0 {
-                format!("larp: Windows refused to commit memory {} {times} in this run.\n", f.count)
+                let _ = writeln!(out, "larp: Windows refused to commit memory {} {times} in this run.", f.count);
             } else {
                 let reason = if f.os_error == ERROR_COMMITMENT_LIMIT { ", the commit limit" } else { "" };
-                format!(
+                let _ = writeln!(
+                    out,
                     "larp: Windows refused to commit memory {} {times} in this run; the last: {} bytes at {:#x} for \
-                     {} (os error {}{reason}).\n",
+                     {} (os error {}{reason}).",
                     f.count,
                     f.len,
                     f.at,
                     f.subsystem.label(),
                     f.os_error,
-                )
+                );
             }
         }
         None if near => {
-            "larp: no refused commit was recorded, but the system's commit is near its limit, which can cause \
-             this crash.\n"
-                .to_owned()
+            let _ = out.write_str(
+                "larp: no refused commit was recorded, but the system's commit is near its limit, which can cause \
+                 this crash.\n",
+            );
         }
-        None => return None,
-    };
+        None => return false,
+    }
     if let Some(commit) = commit {
-        note.push_str(&commit_line(commit));
+        let _ = writeln!(out, "System commit: {} MiB of {} MiB in use.", commit.committed_mib, commit.limit_mib);
     }
     if near || failure.is_some_and(|f| f.os_error == ERROR_COMMITMENT_LIMIT) {
-        note.push_str(ADVICE);
-        note.push('\n');
+        let _ = out.write_str(ADVICE);
+        let _ = out.write_char('\n');
     }
-    Some(note)
+    true
 }
 
 #[cfg(test)]

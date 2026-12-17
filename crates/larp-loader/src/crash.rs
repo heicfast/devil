@@ -881,7 +881,7 @@ fn report_details(
     // Adapted from larpcity/larp 9704be8d (#6784, GPL-3.0-or-later, same
     // lineage).
     if to_file && let Some(note) = commit_note(record) {
-        for l in note.lines() {
+        for l in note.as_str().lines() {
             line(fixed!(512, "{l}").as_str());
         }
     }
@@ -952,12 +952,10 @@ fn report_details(
         // Loaded modules outside Windows' core DLLs, so a report shows DLL
         // conflicts (overlays, hooks, runtimes). Adapted from
         // VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage).
-        for l in loaded_modules_summary() {
-            line(&l);
-        }
+        loaded_modules_summary(&mut *line);
         // SAFETY: `info` is the live exception being dispatched.
         if let Some(path) = unsafe { write_minidump(info) } {
-            line(fixed!(320, "  minidump written: {}", path.display()).as_str());
+            line(fixed!(900, "  minidump written: {path}").as_str());
         }
     }
 }
@@ -966,43 +964,69 @@ fn report_details(
 /// runtimes, game images) so diagnostic crash reports expose DLL conflicts.
 /// Adapted from VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage
 /// as this project; upstream: https://github.com/VGLALALA/vodka-rdna).
-fn loaded_modules_summary() -> Vec<String> {
+///
+/// The crash path cannot touch the heap (the faulting thread may hold the
+/// allocator's lock), so the snapshot is walked twice — once to count the
+/// non-core modules, once to name the first 64 — through fixed storage.
+fn loaded_modules_summary(line: &mut impl FnMut(&str)) {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    let mut out = Vec::new();
     // SAFETY: ToolHelp snapshot of the current process's loaded modules.
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId()) };
     if snap == INVALID_HANDLE_VALUE || snap.is_null() {
-        return out;
+        return;
     }
     let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
-    let mut modules = Vec::new();
+    let mut count = 0;
     // SAFETY: `entry.dwSize` is initialized; `snap` is a valid snapshot handle.
     if unsafe { Module32FirstW(snap, &mut entry) } != 0 {
         loop {
-            let path_len = entry
-                .szExePath
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExePath.len());
-            let path = String::from_utf16_lossy(&entry.szExePath[..path_len]);
-            let lower = path.to_ascii_lowercase();
-            let is_windows_core = lower.contains("\\windows\\system32\\")
-                && !lower.contains("d3d12")
-                && !lower.contains("dxgi")
-                && !lower.contains("nv");
-            if !is_windows_core {
-                modules.push(format!(
-                    "{} ({:#x}, {} KB) [{}]",
-                    path.rsplit('\\').next().unwrap_or(&path),
-                    entry.modBaseAddr as usize,
-                    entry.modBaseSize / 1024,
-                    path
-                ));
+            if !is_windows_core(&entry) {
+                count += 1;
+            }
+            // SAFETY: continues enumerating the valid snapshot.
+            if unsafe { Module32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    if count == 0 {
+        // SAFETY: closes the snapshot handle we opened.
+        unsafe { CloseHandle(snap) };
+        return;
+    }
+    line(fixed!(96, "  loaded modules (non-core/graphics, {count}):").as_str());
+    // The list restarts: only the first 64 are named, the count stays whole.
+    let mut named = 0;
+    // SAFETY: the enumeration restarts at the snapshot's first module.
+    if unsafe { Module32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            if named == 64 {
+                break;
+            }
+            if !is_windows_core(&entry) {
+                named += 1;
+                let len = module_path_len(&entry);
+                let path = &entry.szExePath[..len];
+                let name_at = path
+                    .iter()
+                    .rposition(|&u| u == u16::from(b'\\'))
+                    .map_or(0, |at| at + 1);
+                line(
+                    fixed!(
+                        1600,
+                        "    {} ({:#x}, {} KB) [{}]",
+                        Units16(&path[name_at..]),
+                        entry.modBaseAddr as usize,
+                        entry.modBaseSize / 1024,
+                        Units16(path)
+                    )
+                    .as_str(),
+                );
             }
             // SAFETY: continues enumerating the valid snapshot.
             if unsafe { Module32NextW(snap, &mut entry) } == 0 {
@@ -1012,13 +1036,58 @@ fn loaded_modules_summary() -> Vec<String> {
     }
     // SAFETY: closes the snapshot handle we opened.
     unsafe { CloseHandle(snap) };
-    if !modules.is_empty() {
-        out.push(format!("  loaded modules (non-core/graphics, {}):", modules.len()));
-        for m in modules.into_iter().take(64) {
-            out.push(format!("    {m}"));
-        }
+}
+
+/// The module's full path, in UTF-16 units, without its NUL.
+fn module_path_len(entry: &windows_sys::Win32::System::Diagnostics::ToolHelp::MODULEENTRY32W) -> usize {
+    entry
+        .szExePath
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(entry.szExePath.len())
+}
+
+/// Whether the module is Windows' own core: `Windows\System32`, minus the
+/// graphics and NVIDIA DLLs a conflict report must still name.
+fn is_windows_core(entry: &windows_sys::Win32::System::Diagnostics::ToolHelp::MODULEENTRY32W) -> bool {
+    let path = &entry.szExePath[..module_path_len(entry)];
+    contains_ascii_ci(path, "\\windows\\system32\\")
+        && !contains_ascii_ci(path, "d3d12")
+        && !contains_ascii_ci(path, "dxgi")
+        && !contains_ascii_ci(path, "nv")
+}
+
+/// Whether the ASCII `needle` occurs in the UTF-16 `hay`, case-insensitively:
+/// the module filter's needles are all ASCII.
+fn contains_ascii_ci(hay: &[u16], needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    if needle.is_empty() || hay.len() < needle.len() {
+        return false;
     }
-    out
+    (0..=hay.len() - needle.len()).any(|at| {
+        needle.iter().zip(&hay[at..]).all(|(n, h)| {
+            *h == u16::from(*n) || (*h < 128 && (*h as u8).eq_ignore_ascii_case(n))
+        })
+    })
+}
+
+/// A UTF-16 slice formatted through fixed storage, for the module lines.
+struct Units16<'a>(&'a [u16]);
+
+impl fmt::Display for Units16<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = Text::<1600>::new();
+        write_utf16_lossy(&mut text, self.0);
+        text.fmt(f)
+    }
+}
+
+/// Writes UTF-16 as UTF-8 into fixed storage, lossily (a lone surrogate
+/// becomes U+FFFD): module names and paths are not always well-formed.
+fn write_utf16_lossy<const N: usize>(text: &mut Text<N>, units: &[u16]) {
+    for ch in char::decode_utf16(units.iter().copied()) {
+        let _ = text.write_char(ch.unwrap_or(char::REPLACEMENT_CHARACTER));
+    }
 }
 
 #[repr(C, packed(4))]
@@ -1043,29 +1112,110 @@ type MiniDumpWriteDumpFn = unsafe extern "system" fn(
 /// Adapted from VGLALALA/vodka-rdna 20b03d5 (GPL-3.0-or-later, same lineage
 /// as this project; upstream: https://github.com/VGLALALA/vodka-rdna).
 ///
+/// The crash path cannot touch the heap (the faulting thread may hold the
+/// allocator's lock): the directory, the path, and the file are made
+/// through fixed storage and the native APIs alone.
+///
 /// # Safety
 /// `info` is the live `EXCEPTION_POINTERS` from an unhandled exception.
-unsafe fn write_minidump(info: *const EXCEPTION_POINTERS) -> Option<std::path::PathBuf> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE};
+unsafe fn write_minidump(info: *const EXCEPTION_POINTERS) -> Option<Text<800>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FreeLibrary, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetEnvironmentVariableW(name: *const u16, value: *mut u16, size: u32) -> u32;
+        fn CreateDirectoryW(path: *const u16, attributes: *const core::ffi::c_void) -> i32;
+        fn CreateFileW(
+            path: *const u16,
+            access: u32,
+            share: u32,
+            attributes: *const core::ffi::c_void,
+            disposition: u32,
+            flags: u32,
+            template: HANDLE,
+        ) -> HANDLE;
+        fn DeleteFileW(path: *const u16) -> i32;
+    }
+    const GENERIC_WRITE: u32 = 0x8000_0000;
+    const CREATE_ALWAYS: u32 = 2;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 
-    let dump_dir = std::env::var_os("LARP_CRASH_DUMP_DIR")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| LOG.get().and_then(|p| p.parent().map(std::path::Path::to_owned)))?;
-    let _ = std::fs::create_dir_all(&dump_dir);
+    // The dump's directory: LARP_CRASH_DUMP_DIR when set, else the crash
+    // log's own directory (which exists: the log is being written there).
+    let mut dir = [0u16; 260];
+    let mut name = [0u16; 19];
+    for (unit, byte) in name.iter_mut().zip(b"LARP_CRASH_DUMP_DIR\0") {
+        *unit = u16::from(*byte);
+    }
+    // SAFETY: a NUL-terminated name, a writable buffer with its size.
+    let env_len = unsafe { GetEnvironmentVariableW(name.as_ptr(), dir.as_mut_ptr(), dir.len() as u32) };
+    let dir_len = if env_len != 0 && env_len < dir.len() as u32 {
+        // The configured directory may not exist yet.
+        // SAFETY: a NUL-terminated path; attributes we do not set.
+        unsafe { CreateDirectoryW(dir.as_ptr(), std::ptr::null()) };
+        env_len as usize
+    } else {
+        // The crash log's parent directory: the log was just written there.
+        let log = LOG.get()?;
+        let mut last_backslash = 0;
+        for (at, unit) in log.as_os_str().encode_wide().enumerate() {
+            if at + 48 >= dir.len() {
+                return None;
+            }
+            dir[at] = unit;
+            if unit == u16::from(b'\\') {
+                last_backslash = at;
+            }
+        }
+        if last_backslash == 0 {
+            return None;
+        }
+        last_backslash
+    };
+    // "crash-{now}-pid{process}.dmp" is at most 48 UTF-16 units.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let path = dump_dir.join(format!("crash-{now}-pid{}.dmp", std::process::id()));
-    let file = std::fs::File::create(&path).ok()?;
-
-    let dll: Vec<u16> = "dbghelp.dll\0".encode_utf16().collect();
+    let mut file_name = Text::<64>::new();
+    let _ = write!(file_name, "crash-{now}-pid{}.dmp", std::process::id());
+    let mut path = [0u16; 320];
+    path[..dir_len].copy_from_slice(&dir[..dir_len]);
+    path[dir_len] = u16::from(b'\\');
+    let mut path_len = dir_len + 1;
+    for (unit, byte) in path[path_len..].iter_mut().zip(file_name.as_str().bytes()) {
+        *unit = u16::from(byte);
+    }
+    path_len += file_name.as_str().len();
+    if path_len >= path.len() {
+        return None;
+    }
+    // SAFETY: a NUL-terminated path; the access, disposition and attribute
+    // constants are CreateFileW's own.
+    let file = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if file.is_null() || file == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let mut dll = [0u16; 12];
+    for (unit, byte) in dll.iter_mut().zip(b"dbghelp.dll\0") {
+        *unit = u16::from(*byte);
+    }
     // SAFETY: loads the standard Windows dbghelp library.
     let module = unsafe { LoadLibraryW(dll.as_ptr()) };
     if module.is_null() {
+        // SAFETY: closes the file we opened.
+        unsafe { CloseHandle(file) };
         return None;
     }
     // SAFETY: looks up the exported `MiniDumpWriteDump` symbol.
@@ -1086,7 +1236,7 @@ unsafe fn write_minidump(info: *const EXCEPTION_POINTERS) -> Option<std::path::P
             write_dump(
                 GetCurrentProcess(),
                 GetCurrentProcessId(),
-                file.as_raw_handle() as HANDLE,
+                file,
                 DUMP_TYPE,
                 &exc,
                 std::ptr::null(),
@@ -1096,12 +1246,18 @@ unsafe fn write_minidump(info: *const EXCEPTION_POINTERS) -> Option<std::path::P
     } else {
         false
     };
-    // SAFETY: frees the library handle loaded above.
-    unsafe { FreeLibrary(module) };
+    // SAFETY: frees the library handle loaded above; closes the file.
+    unsafe {
+        FreeLibrary(module);
+        CloseHandle(file);
+    }
     if ok {
-        Some(path)
+        let mut text = Text::<800>::new();
+        write_utf16_lossy(&mut text, &path[..path_len]);
+        Some(text)
     } else {
-        let _ = std::fs::remove_file(&path);
+        // SAFETY: removes the partial dump through the same native path.
+        unsafe { DeleteFileW(path.as_ptr()) };
         None
     }
 }
@@ -1227,7 +1383,7 @@ fn module_of(address: usize) -> Option<Text<820>> {
 /// lineage).
 fn commit_note(
     record: &windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD,
-) -> Option<String> {
+) -> Option<Text<700>> {
     let failure = larp_core::commit::last_failure();
     let recorded_limit =
         failure.is_some_and(|f| larp_core::commit::is_commitment_limit_code(Some(f.os_error)));
@@ -1237,7 +1393,11 @@ fn commit_note(
     if !commit_may_explain(record.ExceptionCode, reserved, recorded_limit) {
         return None;
     }
-    larp_core::commit::format_crash_note(failure, larp_core::commit::system_commit_mib())
+    // Fixed storage: the crash path cannot touch the heap (the faulting
+    // thread may hold the allocator's lock).
+    let mut note = Text::<700>::new();
+    larp_core::commit::write_crash_note(&mut note, failure, larp_core::commit::system_commit_mib())
+        .then_some(note)
 }
 
 /// Whether a refused commit may explain an exception of `code`: one was
