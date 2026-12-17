@@ -33,10 +33,9 @@ jobs:
     name: release build (vodka.exe)
     runs-on: windows-2025
     # Cold-cache fat-LTO runs (first build after a lockfile change, or after
-    # a cache-key rotation) take longer than a warm 10-15 minute pass; the
-    # 45-minute ceiling matches the checks workflow and never cuts a
-    # merely-slow-but-green validation short.
-    timeout-minutes: 45
+    # a cache-key rotation) take far longer than a warm 7-9 minute pass; the
+    # 60-minute ceiling never cuts a merely-slow-but-green validation short.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,8 +97,9 @@ jobs:
     name: tests + clippy gate
     runs-on: windows-2025
     # cargo test --workspace --lib recompiles the whole dev profile when the
-    # exact-key cache misses (restore-key prefix hits carry an older tree).
-    timeout-minutes: 45
+    # exact-key cache misses (restore-key prefix hits carry an older tree);
+    # a cold pass measured past 30 minutes, so 60 keeps real margin.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:

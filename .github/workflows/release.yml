@@ -28,7 +28,7 @@ jobs:
   test:
     name: tests + clippy gate (release re-run)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
