@@ -129,11 +129,7 @@ fn measure(hw: &Hardware, config: &Config, values: &Values) -> ConfigFit {
             "experimental",
         );
     }
-    if nvidia
-        && value("upscaler") != "off"
-        && value("neural_rendering") == "on"
-        && !cfg!(target_os = "linux")
-    {
+    if nvidia && value("upscaler") != "off" && value("neural_rendering") == "on" {
         add(
             "neural_rendering",
             "Neural Rendering (DLSS 5)",
@@ -338,8 +334,6 @@ mod tests {
         config.launch.console = "series-x".into();
         config.launch.dlss_int8 = "m-perf".into();
         config.launch.dlss_preset = "M".into();
-        #[cfg(target_os = "linux")]
-        config.linux.pins.clear();
         let data = tempfile::tempdir().unwrap();
         let values = Values::from([
             ("ray_reconstruction".into(), "on".into()),
@@ -355,7 +349,6 @@ mod tests {
         assert_eq!(
             keys,
             [
-                #[cfg(not(target_os = "linux"))]
                 "neural_rendering",
                 "ray_reconstruction",
                 "frame_warp",

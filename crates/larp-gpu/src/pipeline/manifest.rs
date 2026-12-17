@@ -260,10 +260,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_PHASE_BOOST",
     // A once-a-minute log line (sessionwatch).
     "LARP_SESSION_WATCH",
-    // Skips draws while a new pipeline is made; never changes one.
-    "LARP_PIPELINE_SKIP_NEW_MS",
-    // The size of whole buffers for streamed geometry: memory, not descriptions.
-    "LARP_PIECES_WHOLE_MB",
     // The 16B runtime-only audit's knob set, re-verified by read site (never by
     // name): the present chain runs outside pipeline descriptions (session 16B's
     // lost a7da2b4, recovered). Pacing and frame generation choose what runs a
@@ -295,7 +291,66 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_NAME_OBJECTS",
     "LARP_GPU_TIMING",
     "LARP_VRAM_TRACE",
-    "LARP_RECORD",
+    // ---- The second audit pass (this lane's read-site sweep, 128 more):
+    // every name verified by its read site first — never by its name. The
+    // emitter's codegen switches (F16_NATIVE, HOST_FLOAT, FMA_SPLIT,
+    // PACKED_SHIFTS, SUN_TILE_PACK, WATER_TAPS, RT_STUB_HIT, SHADER_OPT,
+    // ...), the content-bearing paths (SHADER_REPLACE, DLSS_INT8,
+    // MODS_DIR/NO_MODS/MNK, MFG_UNLOCKER, RT by upstream's pin) and the
+    // build-time-only vars (DEFLATE_SRC, OPUS_SRC) deliberately stay out.
+    // NVIDIA crash and diagnostics tooling: paths and report switches only.
+    "LARP_AFTERMATH", "LARP_AFTERMATH_PATH",
+    "LARP_ASK_WHY", "LARP_DLSS_LOG", "LARP_DLSS_PATH", "LARP_STREAMLINE_DIR",
+    "LARP_SL_BUFFERS",
+    "LARP_SHADER_NAMES", "LARP_SHADER_SAVE", "LARP_DUMP_DRAW_BYTES",
+    "LARP_DUMP_TARGETS", "LARP_EMIT_DUMP", "LARP_AUDIT_DIR", "LARP_AUDIT_MAX_WAVE",
+    "LARP_AUDIT_OUT", "LARP_DXIL", "LARP_CLZERO_STATS",
+    "LARP_TEST_COMPUTE_CONTAINER", "LARP_TEST_HEATHAZE_DIR",
+    // Pass recording is diagnostics-only (one knob per limit).
+    "LARP_RECORD_CROP", "LARP_RECORD_FLASH", "LARP_RECORD_FIRST",
+    "LARP_RECORD_COPIES", "LARP_RECORD_CONSTANTS", "LARP_RECORD_RING_MB",
+    "LARP_RECORD_DEPTH", "LARP_RECORD_POOL_MB", "LARP_RECORD_CHUNK_MB",
+    "LARP_RECORD_BACKLOG_MB", "LARP_RECORD_TOGGLE_GB",
+    "LARP_WATCH_PICKS", "LARP_WRITERS", "LARP_LOOP_REPORT",
+    // D3D12 diagnostics layers.
+    "LARP_D3D12_DEBUG", "LARP_D3D12_GBV", "LARP_D3D12_DRED", "LARP_D3D12_BACKGROUND",
+    // The present chain's runtime state.
+    "LARP_DLSS_JITTER", "LARP_DLSS_AUTO_EXPOSURE", "LARP_UPSCALER_AUTO_EXPOSURE",
+    "LARP_DLSS_INT8_FG", "LARP_UPSCALER", "LARP_UPSCALER_SCALE", "LARP_DISPLAY_MODE",
+    // Scheduling, queues, waits and locks.
+    "LARP_COALESCE_SENDS", "LARP_ONE_QUEUE", "LARP_OPT_FEED_UNLOCKED",
+    "LARP_OPT_FENCE_WAIT", "LARP_SWEEP", "LARP_BURY_LAG", "LARP_WAIT_PIPELINES",
+    "LARP_PRIORITY_BOOST", "LARP_THROTTLE_NV_COMPILER", "LARP_SKIP_PIPELINES",
+    "LARP_GUARD_HOT", "LARP_GUARD_RT_DISPATCH", "LARP_EXPOSURE_WAIT",
+    "LARP_WINDOW_CULL_ORDER", "LARP_WATER_CLEAR", "LARP_COLD_SKIP",
+    "LARP_EPOCH_SHIFT", "LARP_DIRTY_4K", "LARP_LIGHT_REFRESH",
+    "LARP_BUNDLE_RUNS", "LARP_BUNDLE_SUBRANGES", "LARP_ARRAY_VIEWS",
+    "LARP_PLANE_RANGES", "LARP_TWIN_STRIPS", "LARP_TWIN_VERSIONS",
+    "LARP_TWIN_VERSIONING", "LARP_SHADOW_PAD_ELIDE",
+    // Memory, heaps, aliasing and streaming.
+    "LARP_ALIAS_DIRECT", "LARP_ALIAS_OVERLAP_LIMIT", "LARP_ALIAS_POOL_DUMP",
+    "LARP_RESIDENCY_ALIAS_POOL", "LARP_HEAP_COALESCE", "LARP_HEAP_GAP",
+    "LARP_HEAP_CHECK", "LARP_HEAP_SCATTER", "LARP_NO_SPARSE",
+    "LARP_KEPT_AGAIN", "LARP_KEPT_CHECK", "LARP_KEPT_FLOOR_MB",
+    "LARP_BCPACK_OLD_BC7", "LARP_UNCAPPED_VIEWS",
+    "LARP_VIEW_SHAPES", "LARP_VIEW_SHAPES_FRAMES",
+    "LARP_DROP_UNBUILT_RT", "LARP_RT_FAST_TRACE", "LARP_RT_POSITIONS_MB",
+    "LARP_RT_STUB", "LARP_RT_WHOLE", "LARP_RR", "LARP_RR_GBUFFER",
+    "LARP_RR_PRESET", "LARP_RR_PROBE", "LARP_RR_PROBE_DIR", "LARP_DRS",
+    "LARP_CAPTURE_SCENE",
+    // Audio, input and title-behavior paths (no blob of ours changes).
+    "LARP_AUDIO_ASYNC", "LARP_INFLATE", "LARP_OPUS", "LARP_DENORMALS",
+    "LARP_PATCH_CLZERO", "LARP_LANGUAGE_GUARD", "LARP_TITLE_DENOISERS",
+    "LARP_TRACE_FOV", "LARP_FIRST_PERSON", "LARP_DUALSENSE",
+    "LARP_HIDE_PAD_CURSOR", "LARP_HAPTICS_GAIN_DB", "LARP_HAPTICS_LOG",
+    "LARP_PAD_EFFECTS_LOG", "LARP_PAD_SECONDS", "LARP_SDL_PATH",
+    "LARP_DSTORAGE_CACHE_CHECK", "LARP_DSTORAGE_STAGING_MB",
+    // The settings surface's env-backed picture knobs (larp-game settings.rs):
+    // they steer runtime title state, never a description.
+    "LARP_AIM_VIGNETTE", "LARP_CROWD_DENSITY", "LARP_DARK_EDGES",
+    "LARP_DEPTH_OF_FIELD", "LARP_DRAW_SCALE", "LARP_HEAT_HAZE",
+    "LARP_SHARPENER", "LARP_SHARPENING", "LARP_TEXTURE_DETAIL",
+    "LARP_TRAFFIC_DENSITY", "LARP_VIGNETTE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -1582,6 +1637,14 @@ mod tests {
             "LARP_P11_SPLIT", "LARP_RT_PHASE_BOOST",
 "LARP_STARTUP_PRETRANSLATE", "LARP_SAMPLER_AUDIT", "LARP_WAVE64_AUDIT", "LARP_UNBOUNDED_TRACE",
             "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS", "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
+            // Fifteen of the second audit pass's registrations, pinned: the
+            // pacing, present-chain and memory knobs the FPS A/B work toggles
+            // the most — a toggle is provably free of a recompile.
+            "LARP_EVEN_PACING", "LARP_FG_PACE_MADE", "LARP_MVFG_OFF",
+            "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX",
+            "LARP_HDR", "LARP_DLSS_JITTER", "LARP_CARD_WAIT",
+            "LARP_STAGING_IDLE_MS", "LARP_JOIN_WAKE", "LARP_KEPT_AGAIN",
+            "LARP_CACHE_PRUNE", "LARP_GPU_TIMING", "LARP_TEXTURE_DETAIL",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));

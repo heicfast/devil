@@ -98,10 +98,10 @@ fn take_safe_start(data_dir: &Path) -> bool {
 }
 
 fn mark_safe_start(data_dir: &Path) {
-    if !data_dir.as_os_str().is_empty() {
-        if let Err(error) = std::fs::write(safe_start_path(data_dir), b"") {
-            eprintln!("could not write the safe-start marker: {error}");
-        }
+    if !data_dir.as_os_str().is_empty()
+        && let Err(error) = std::fs::write(safe_start_path(data_dir), b"")
+    {
+        eprintln!("could not write the safe-start marker: {error}");
     }
 }
 
@@ -495,7 +495,7 @@ fn prune_crash_dumps(dir: &Path) {
             Some((modified, entry.path()))
         })
         .collect();
-    dumps.sort_by(|a, b| b.0.cmp(&a.0));
+    dumps.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     for (_, path) in dumps.into_iter().skip(5) {
         if let Err(error) = fs::remove_file(&path) {
             eprintln!("could not prune the old crash dump {}: {error}", path.display());
