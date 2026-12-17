@@ -204,6 +204,33 @@ unsafe impl Sync for Ready {}
 
 static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
+/// The empty top level for hosts below ray-tracing tier 1.1 (vodka #3623/#3262/#2845):
+/// their dispatches were dropped whole ([`structure`] returning `None` when [`made`] is),
+/// which shows as black or blown rendering — the title's RT lighting passes still run,
+/// their compute pipelines are just refused by the tier. Binding an empty top level
+/// instead keeps the dispatches running (rays simply hit nothing), which is exactly what
+/// `LARP_RT=off` does on a host that does pass the tier. Built lazily, once: a host that
+/// cannot build it (no `ID3D12Device5`, prebuild or build refused — a DXR 1.0 driver may
+/// lack the calls) keeps the old dropping behaviour, no worse than before.
+static EMPTY_TLAS: OnceLock<Option<(ID3D12Resource, u64)>> = OnceLock::new();
+
+/// The empty top level a below-tier host binds, or `None` when none could be built.
+fn empty_tlas() -> Option<(ID3D12Resource, u64)> {
+    EMPTY_TLAS
+        .get_or_init(|| {
+            let host = host()?;
+            let device = host.device.cast::<ID3D12Device5>().ok()?;
+            let empty = make_empty(host, &device)?;
+            // SAFETY: live buffers owned by the cell for the process lifetime.
+            let gpu = unsafe { empty.GetGPUVirtualAddress() };
+            tracing::warn!(
+                "host ray tracing: below tier 1.1, the programs translated with ray queries trace an empty top level"
+            );
+            Some((empty, gpu))
+        })
+        .clone()
+}
+
 /// `LARP_RT=off` keeps the DXR bindings valid with an empty TLAS.
 fn off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
@@ -2411,7 +2438,16 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
     let _ = view;
     let ready = made();
     let Some(ready) = ready else {
+        // Below tier 1.1 (or the builder not hooked yet): binding the empty
+        // top level keeps the dispatch running instead of dropping it (vodka
+        // #3623/#3262/#2845) — the counts still name the program, and a host
+        // that cannot build the empty one drops as before.
         count(hash, P_DROPPED);
+        if let Some((empty, gpu)) = empty_tlas() {
+            list.keep(&empty);
+            count(hash, P_BOUND_EMPTY);
+            return Some((gpu, 0));
+        }
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             tracing::warn!(
