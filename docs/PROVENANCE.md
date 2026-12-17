@@ -948,7 +948,6 @@ GPL-3.0-or-later, same lineage). Landed on main as the fast-forward
 
 New third-party files: none. (The sixth commit of this lane, the thin-yield opt-in restoration, was dropped at the race rebase as a true duplicate of the parallel lane's 07e281e — same opt_in_flag, same VIrage A/B comment, same test assertions; substance verified before dropping.)
 
-<<<<<<< HEAD
 ## Session 23 (2026-12-17, reference-borrow lane II — new repos)
 
 Reference repos: GimzzyLarp (git.gtahub.st/gimzzy/GimzzyLarp,
@@ -972,14 +971,24 @@ agents.
   driver workaround — excluded path), #3691 (FG pacing, 387 lines),
   Legend 2913e33 (q3_guard.rs absent here), d382253 (2.6k-line
   replacement shader, needs on-title validation).
-=======
+
 ## Session 26 (2026-12-17): issue+PR lane
 
-- `crates/larp-gpu/src/mip_bias.rs` — vodka PR #3698 (fe2e96ea): NaN MipLODBias normalised at the verdict (the 0-offset NaN reached CreateSampler as-is).
+- `crates/larp-gpu/src/mip_bias.rs` — vodka PR #3698 (fe2e96ea): NaN MipLODBias normalised at the verdict (the 0-offset NaN reached CreateSampler as-is). Raced the K lane's `1e7b731`; the code-level duplicate was reconciled by `412bccb` (the NaN-bias test exists once) — the ledger counts the PR once.
 - `apps/larp/src/mods.rs` — vodka PR #3692: host_done dedup + failed-host retry across folders; two tests.
 - `crates/larp-hle/src/modules/gameinput/mnk.rs`, `native_actions.rs` — vodka PR #3702: the wheel notch's free time is at least the late poll's ms+1 (both generators).
 - `crates/larp-gpu/src/rt.rs` — vodka PR #3687 base half: live_slab_capacity(total, pressure) — 2 MiB / 1 MiB / 512 KiB by streaming level; the PR's own cursor-sweep half rides on unmerged upstream machinery (deferred, noted).
 - `crates/larp-gpu/src/rt.rs` — issue #3623 (+#3262/#2845 class): EMPTY_TLAS OnceLock + structure()'s None path binds the empty top level below tier 1.1 instead of dropping dispatches.
 - `crates/larp-game/src/settings.rs` — one-line clippy repair of peer lane's 154becc.
 - #3573/#3250: forensic dispositions in docs/UPSTREAM_TRIAGE_ISSUES_2026-12-17_22.md (no code — no safe fix without image bytes / upstream delta; documented for the owning lanes).
->>>>>>> a32b703 (docs: session 26 record — 4 PRs, the #3623 fix, #3573/#3250 forensics; totals 90/1046)
+
+## Session 27 (2026-12-17): launcher-red-repair + queued-PR lane
+
+| Commit | Source | License | Taken / dropped / adapted |
+|---|---|---|---|
+| 228cc7b (rebased) | fork-authored repair of the b90fa72/5882a08 half-ports | — | The upstream-dropped launcher files (state/shell/paths/persistence/render/graphics-presets, pages/, src-tauri diagnostics.rs + platform/ incl. platform/linux) deleted whole — unreachable from this fork's main.ts entry and carrying the excluded Linux launcher surface. vram-fit.ts kept and wired live for the first time through the new fit-host.ts boundary (the channel's own budget.test.mjs VM contract unchanged); the masked `state.definitions` slider crash (ReferenceError on the first FOV/HDR/percentage slider save in the shipped bundle, hidden by the VM harness's `const state = globalThis` shim) fixed to the fork's own definitions map. config_fit Tauri command + facts-bar line + hint/meter complete the GPU-arch wave's feature natively. budget.ts/linux blocks stripped (excluded platform). |
+| 45a33ec (rebased) | skuza-oss/vodka PR #3438 + PR #3512 (head diffs) | GPL-3.0-or-later (same family) | #3438 whole (preparation_checkpoint + primary_exception, collapsed onto this fork's flat process.rs; upstream's runner wiring adapted to the existing output.note path). #3512 whole (WHEA_IDS 18/19/47, wevtutil XML query, whea_check into run_checks, hardware_error_hint riding `.or` after archive_hint, diagnose_exit 3-tuple); 13 locale catalogs carry upstream's own translations; backend-text formattedMessages entry; the linux platform stub dropped with the platform. |
+| 255d6b7 (rebased) | skuza-oss/vodka PR #3492 (head diff) | GPL-3.0-or-later (same family) | Engine half whole: adapter_ids captured at creation, append_removal_reason/failure_header, fail() reworked (Aftermath wait and debug-layer message preserved). Launcher half adapted to the flat process.rs: removal_name factoring + the removed_hr= prefix parse + DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020) named; the Play notice refine regex + localization test pin it across all catalogs. Upstream's crash-card serialization does not apply (this launcher has no crash card; the notice line is the user surface). nr/runtime.rs local_fixture + ci-dxc.ps1 + .gitattributes were already carried by this fork's #3445 port (verified); shortcut.rs/linux tests dropped with their platforms. |
+| 5f4b6d6 (rebased) | fork-authored CI repair | — | The Legend scalar-load port's unused test imports trimmed (larp-shader buffer_tests) — -D warnings test-lane red repair. |
+
+New third-party files: none. hardware.rs/architecture() and vram_bytes/logical_cores field exposure repair the never-compiled src-tauri state (the launcher crate sits outside the cargo workspace, so no CI lane had compiled it since b90fa72).
