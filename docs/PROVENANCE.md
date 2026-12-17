@@ -1088,3 +1088,26 @@ per-record; the wave JSONs carry the full cluster root causes.
   a635166. The a88725f vendor.rs half was landed during the session
   and then REVERTED — compact_prebuilt_rt without its rt.rs engine
   would be an inert knob that lies to the user.
+
+## Session 30 (2026-12-17, issue-fix lane)
+
+- `8c93878`: the heapwide marker — build.rs writes `<name>.heapwide`
+  only for view_heap_layout sources; the loader gates the wide refusal
+  on needs_wide (File field) and the guarded set agrees. Corrects the
+  racing lane's 9125d63 (whose base.heap gate was wrong for all four
+  layout sources: none declares `heap` in .views).
+- `47bf609` (vodka #3817): a creation the cache lists as made that
+  fails now logs one error per key with the cache-clear advice.
+- `51664d7` (vodka #3825, #3829): a staged shader-replace folder whose
+  top-level bytes equal its wide variant's (the 0.7.7.0 flat-staging
+  fault) is refused at load, both heaps; the translation runs with
+  correct bindings instead of wrong view slots (white-square particles,
+  edge/fog squares).
+- `1204bc8` (vodka PR #3802, head 421d15ef309b, ported; issues
+  #3166/#3594/#3783): the title's 20,000-record pool raised to 40,000
+  in its region's unused tail after layout, and a full pool returns the
+  none-record + memory of ours instead of writing address 0. LARP_RECORD_POOL
+  tunes (runtime-only in the manifest identity).
+- `8489ec3` (vodka #3823): the RR fallback log is count-gated (first,
+  first per reason, powers of two) instead of re-firing on every reason
+  flip (~60/frame in the report).
