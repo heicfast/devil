@@ -1902,6 +1902,17 @@ fn subresource(shape: &Shape, hosted: &Hosted, level: u32, slice: u32) -> Option
 /// The footprint of subresource `sub` of a texture of description `d`, its
 /// rows, the bytes of a row with no padding, and its bytes.
 fn footprint(d: &D3D12_RESOURCE_DESC, sub: u32) -> Option<(D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64, u64)> {
+    // Layout arithmetic only: the last few answers, no resource or data kept
+    // (GimzzyLarp 331359d's cache, after LMB 0.5.0's CPU trial).
+    type Answer = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64, u64);
+    thread_local! {
+        static PLANS: std::cell::RefCell<Vec<(D3D12_RESOURCE_DESC, u32, Answer)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let known = PLANS.with_borrow(|p| p.iter().rev().find(|(key, i, _)| key == d && *i == sub).map(|e| e.2));
+    if known.is_some() {
+        return known;
+    }
     let host = crate::host::host()?;
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
     let (mut rows, mut row_bytes, mut bytes) = (0u32, 0u64, 0u64);
@@ -1918,7 +1929,16 @@ fn footprint(d: &D3D12_RESOURCE_DESC, sub: u32) -> Option<(D3D12_PLACED_SUBRESOU
             Some(&mut bytes),
         );
     }
-    (bytes != u64::MAX && bytes > 0).then_some((footprint, rows, row_bytes, bytes))
+    let answer = (bytes != u64::MAX && bytes > 0).then_some((footprint, rows, row_bytes, bytes));
+    if let Some(answer) = answer {
+        PLANS.with_borrow_mut(|p| {
+            if p.len() >= 32 {
+                p.remove(0);
+            }
+            p.push((*d, sub, answer));
+        });
+    }
+    answer
 }
 
 /// `layout` with the levels `pieces` names of slice `slice` placed where they
