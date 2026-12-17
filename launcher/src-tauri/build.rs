@@ -44,6 +44,27 @@ fn emit_shipped_shaders() {
         }
     }
     code.push_str("];\n");
+
+    // The bundled-pack fingerprint the PC check compares the installed pack
+    // against, derived from this tree at build time (vodka #3755: the
+    // hand-pinned digest drifted from the shipped pack after every shader
+    // change, so clean installs read "files differ"). Same recipe as
+    // pcsetup's shader_fingerprint: sorted names (the release manifest plus
+    // the guarded variant, which the walk above does not see in its
+    // subdirectory), each name, NUL, then the file's SHA-256.
+    let mut names = names.clone();
+    names.push("nvidia-od/191ecaed66eea3b1.compute.dxil".to_owned());
+    names.sort();
+    use sha2::{Digest, Sha256};
+    let mut pack = Sha256::new();
+    for name in &names {
+        let bytes = fs::read(shaders_dir.join(name)).unwrap_or_default();
+        let digest = Sha256::digest(&bytes);
+        pack.update(name.as_bytes());
+        pack.update([0]);
+        pack.update(digest);
+    }
+    code.push_str(&format!("pub(crate) const SHADER_PACK_SHA256: &str = \"{:x}\";\n", pack.finalize()));
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
 }
 
