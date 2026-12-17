@@ -1726,11 +1726,20 @@ fn sr_override(value: &str) -> Option<bool> {
     }
 }
 
-/// A resident feature needs less spare memory than a speculative creation:
-/// keep SR resident on GPUs of 10 GiB budget with 1 GiB of headroom
-/// (vodka 90aeb8f); below that the idle release below frees its VRAM.
+/// Avoid recreating a resident fallback on larger budgets just because
+/// headroom dropped below 1 GiB: the recreation itself is the hitch
+/// (vodka #3544 — 0.7.6's release-then-recreate cycle measured 235-475 ms
+/// per SR recreation on a 16 GiB card). Still release it at the budget
+/// limit. The smaller-budget rule, explicit override and prewarming are
+/// unchanged. (ryaav's patch from the upstream thread.)
 fn keep_sr_room(budget: u64, used: u64) -> bool {
-    budget >= 10 << 30 && budget.saturating_sub(used) >= 1 << 30
+    const GIB: u64 = 1 << 30;
+    const LARGE_BUDGET: u64 = 12 * GIB;
+
+    if budget >= LARGE_BUDGET {
+        return used < budget;
+    }
+    budget >= 10 * GIB && budget.saturating_sub(used) >= GIB
 }
 
 // A context can be replaced during a settings change. Keep the backoff for
@@ -2820,6 +2829,26 @@ mod tests {
         assert!(!rr_refused(&slot, request, false));
     }
 
+
+
+/// vodka #3544 (ryaav's patch from the upstream thread): on large budgets
+/// the resident SR fallback stays until the limit, never released on a
+/// 1 GiB headroom dip and recreated (the 235-475 ms hitches).
+#[test]
+fn sr_on_large_budgets_stays_resident_until_the_limit() {
+    use super::keep_sr_room;
+    let gib = 1u64 << 30;
+    let budget = 14 * gib;
+    assert!(keep_sr_room(budget, budget - gib / 2));
+    assert!(keep_sr_room(12 * gib, 12 * gib - 1));
+    assert!(!keep_sr_room(budget, budget));
+    assert!(!keep_sr_room(budget, budget + 1));
+    assert!(!keep_sr_room(12 * gib - 1, 12 * gib - 2));
+    // The old rule stays for the smaller budgets.
+    assert!(keep_sr_room(10 * gib, 10 * gib - gib));
+    assert!(!keep_sr_room(10 * gib, 10 * gib - gib / 2));
+    assert!(!keep_sr_room(9 * gib, 0));
+}
 
     #[test]
     fn sr_on_8gb_requires_three_seconds_of_consecutive_rr_before_release() {
