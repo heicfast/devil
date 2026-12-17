@@ -50,3 +50,17 @@
 3. **#3573** 仍需标题镜像字节（伞形护栏加宽的字节验证）；PR #3683 已改判 excluded-amd（RX 7000 workaround，上游自己都没验证）。
 4. **P1 队列**：#3255 placement_cap（cardmem.rs:986 / larpcity #6345 同类）、#3544 keep_sr_room（dlss.rs:1732）、#3111 lighting-split A2-before-A1、#794 诊断入口门、#2782 firstperson selecting()（上游 PR #2365）、#2711/#764/#1339/#2068/#2580/#2762/#2185/#2254/#2445。
 5. lmb/larpcity 分诊已归档（2026-12-17H）；其 AMER perf 候选（#6358/#6357/#6356/#6355）全部核实已在树，无需再借。
+
+## 已合并（Session 30，graphics/visual-first lane，2026-12-17N）
+- **d9191da** ping-pong 交换 bank 在 own-loop 程序中弃用（vodka #2185/#3747，反射伪影家族的根因）：XOR 奇偶寄存器仅在两个 host half 步进次数一致时成立；CS_IrradianceCache_Shade 的 OR 位遍历 own-loop 里奇偶失步 → 之后每次交换读到陈旧 bank → 错误辐照度 + 12–67ms 自旋。`exchange_parity_safe`（own_loop_blocks，即 LarpCity #6131 的谓词）门住全部三个 bank 轮换（exchange/batch/gone）；own-loop 程序走平双字交换（报告者 A/B 验证过的形态）。两个机制测试（直线交替 + 环头 phi 的逐轮奇偶=失步本身）。
+- **4b6b226** PR #3748 的 resource 半：lazy depth-UAV twins（首个 UAV 视图时才建）；对上游 PR 的适配修复：Resource::drop 也 retire 懒建的 twin（上游把释放留给 drop，在未跑完的 list 仍引用时立即释放 = GPU-page-fault 类）。heaps 半被赛跑 lane 的 c796fa6（vodka 7132b81 全量）取代，我方 hunk 已弃并记录。
+- **ab576b2** exposure readback 环（DLSS 根因 #5 的读取半，Legend 3e8ae91 G02 适配）：小 float 读 Map 上 8 个对齐 GPU 槽 + CPU 槽、按提交号轮换、提交末栅栏标记、读取时刷新 CPU 足迹为最新完成槽——总是完整写。LARP_EXPOSURE_READ_SYNC=wait/hold 选入；默认 observe 零行为变化。lmb #9 根因清单至此全部落地。
+- **41a376f** PR #3741 的第二个调用点（Presenting::reap 处的 Frame Warp Off trim 重试）——66fbb1e 取了 host.rs 的调用点、漏了 reap 这处；锁序不变。
+- **9e9dacc** shader-pack 摘要从构建产物推导 + 可再生的 pin 文件（vodka #3749/#3755）：根因=手钉摘要无再生工具；并修正赛跑 lane 165fb64 的错误值（其哈希 .hlsl 源树=每 shader 空替身，08deb74d ≠ 真包 bb4cce99，已独立数值验证）+ 其名字列表用了 shipped 而校验用 release。工具 bundled_shader_fingerprint（src/bin）落地，构建时优先取 target/shader-replace 的真实字节，缺包时回落 pin（带 cargo:warning）。
+- 记录簿之外的修复：G 文档里 lane rebase 烤进去的合并标记（两份 session 记录合在一起）；沙盒凭据库格式（`https://user:token@host`，第三行=host=token 形式推送必失败——回收后丢失了修好的那份）。
+
+## 给下个 agent 的接续（Session 30 增补；前文队列仍有效）
+1. **#3750**（FG 节奏家族）：日志显示 GPU 空转、所有层内时段 <2ms 而 ~210ms/帧、Streamline 每帧重置计时器、周期性 present_ms 79–164ms 尖峰——即 #3691 的 387 行节奏重设计；需先拿 0.7.7 构建 + 硬件 A/B，不许盲修。
+2. **#3744**（SAPI 5 朗读）与 29G 记录中的 **PR #3734/#3728**（launcher 侧小件）未移植。
+3. exposure 环的 wait/hold 模式需要一次硬件 A/B（对 observe 基线）再决定是否推荐为默认。
+4. 上游最新窗口仍有：#3752/#3753（CPU 100%，等日志）、#3742/#3740（设备移除类，已有追踪）。

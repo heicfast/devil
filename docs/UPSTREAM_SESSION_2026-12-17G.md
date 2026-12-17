@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Session G (issue lane continuation, post-recycle #2) — 2026-12-17
 
 Environment rebuilt from scratch after a second full recycle (libs+dxc from the /tmp mirror, 4 clones, rust 1.98.1; recipe in the session-K record). Toolchain smoke check green before any graft.
@@ -17,7 +16,9 @@ Audited the entire wait/notify graph the timeline implicates: LINE_LANDED/RELAY_
 - **#3573** (P0): needs the title image's bytes to byte-verify a VEH resume site — protocol forbids a guessed guard. The symbolication assets (v0.7.6 binary in upstream-work/bin/, scripts/symbolicate_23b.py) are cached for the lane with image access.
 - Remaining P1s with sketches (from the F-session doc): #3255 placement_cap (cardmem.rs:986), #3111/#3666 lighting-split, #794 entry gate, #2782 PR #2365, #2711 PR #2808, #764 PR #1123, #1339, #2068/#2580/#2762 late-streaming trio, #2185 (needs visual retest), #2254, #2445.
 - Deferred borrow-queue: Legend d382253 pack, RT series (2188da1/1d9684a/8562474), larpcity fe2c716af audit. keptagain periodic trim: verified already landed by a lane (mips::trim_if_needed in sweep()).
-=======
+
+---
+
 # Upstream session 29 — 2026-12-17G (post-recycle, PR + 0.7.7-issue window)
 
 Fork base at start: 21c79ae (session 28's head; 28 peer commits since my
@@ -95,4 +96,3 @@ PRs: 96 + 2 = **98 / 200**. Issues: 1,255 + 1 fixed (#3755) + 4 new
 dispositions (#3756 forensics, #3754 routed, #3753/#3752/#3750
 not-actionable-yet) = **1,260 / 100**. Records: this file, the triage
 addendum (38f7d94), PROVENANCE row.
->>>>>>> 9b6035b (docs: session 29G record — 2 PRs, the #3755 fix, the 0.7.7-window dispositions; totals 98/1260)
