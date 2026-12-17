@@ -1944,8 +1944,19 @@ fn live_table_layout(table_words: usize, offset_words: usize) -> (u64, u64) {
     (offsets_at, total)
 }
 
-/// Minimum size of a bump-suballocated GPU slab holding [`LiveGpu`] snapshots (2 MiB).
-const LIVE_SLAB_MIN: u64 = 2 << 20;
+/// The floor of a new bump-suballocated GPU slab holding [`LiveGpu`] snapshots
+/// at the card's streaming pressure: 2 MiB at ease, 1 MiB at levels 2-3,
+/// 512 KiB at level 4 and past it (PR #3687, adapted — the flat 2 MiB floor
+/// reserved a full slab for each small allocation during sustained
+/// streaming pressure; a larger table always gets its full size).
+fn live_slab_capacity(total: u64, pressure: u32) -> u64 {
+    let floor = match pressure {
+        0 | 1 => 2 << 20,
+        2 | 3 => 1 << 20,
+        _ => 512 << 10,
+    };
+    total.max(floor)
+}
 
 /// Append-only CPU-visible GPU slab for [`Live`] table/offset snapshots (#1444).
 /// Placed in CPU-visible VRAM (`card_mapped_buffer`) when available so `INSTANCES`
@@ -2002,7 +2013,7 @@ fn upload_live_tables(table: &[u64], offsets: &[u32]) -> Option<LiveGpu> {
         Some(pair) => pair,
         None => {
             let host = host()?;
-            let cap = total.max(LIVE_SLAB_MIN);
+            let cap = live_slab_capacity(total, crate::cardmem::pressure_level());
             let (resource, data) = host
                 .card_mapped_buffer(crate::hostmem::Pool::RayTracing, cap)
                 .or_else(|| host.upload_buffer(crate::hostmem::Pool::RayTracing, cap))?;
@@ -8084,10 +8095,20 @@ mod triangles_shader_tests {
 
 #[cfg(test)]
 mod cpu_overhaul_tests {
+    #[test]
+    fn live_slab_reserve_never_truncates_a_snapshot() {
+        // (PR #3687, adapted: the floor follows the streaming pressure.)
+        let small = 2048;
+        for (pressure, floor) in [(0, 2048), (1, 2048), (2, 1024), (3, 1024), (4, 512)] {
+            assert_eq!(live_slab_capacity(small, pressure), floor << 10);
+            assert_eq!(live_slab_capacity((3 << 20) + 256, pressure), (3 << 20) + 256);
+        }
+    }
+
     use super::{
         AcceptedBuild, COPY_ACCESS, DestBatch, HEAP_SLOTS, ListAccess, LiveCache, PostCopyBarriers, PublishedInto,
-        Recordings, SLOTS_EPOCH, Shown, SlotNow, Structure, Titles, Versions, heap_slots_mut, map, map_read,
-        publish_builds, readers_into, slot_owners, slots_snapshot, still_previous,
+        Recordings, SLOTS_EPOCH, Shown, SlotNow, Structure, Titles, Versions, heap_slots_mut, live_slab_capacity,
+        map, map_read, publish_builds, readers_into, slot_owners, slots_snapshot, still_previous,
     };
     use std::collections::BTreeMap;
     use std::sync::Arc;
