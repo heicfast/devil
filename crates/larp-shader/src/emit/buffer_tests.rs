@@ -392,13 +392,14 @@ mod scalar_load_skip_tests {
         [
             0xBE94_047E, // s_mov_b64 s[20:21], exec
             0x7DA4_0080, // v_cmpx_eq_u32 exec, 0, v0
-            // s_cbranch_execz over the six words below (0x0c * 4 = 0x30 bytes ahead)
-            0xBF89_0030,
+            // s_cbranch_execz over the six words below (SIMM is a word
+            // count: 6 words = 24 bytes, landing on the join).
+            0xBF88_0006,
             0x3D << 26 | 8 << 18 | 12 << 6 | 4, // s_buffer_load_dword s12, s[8:11], 0
             125 << 25,
             0x3D << 26 | 8 << 18 | 13 << 6 | 4, // s_buffer_load_dword s13, s[8:11], 4
             125 << 25 | 4,
-            0x7E00_030C, // v_mov_b32 v0, s12
+            0x7E00_020C, // v_mov_b32 v0, s12 (VOP1: src is the low 9 bits, a plain SGPR)
             0x08 << 25 | 13, // v_mul_f32 v0, s13, v0
         ]
     }
@@ -423,8 +424,9 @@ mod scalar_load_skip_tests {
         for live in [12u32, 13] {
             let mut words = body().to_vec();
             words.push(0xBEFE_0414); // restore EXEC
-            // v1 reads the live scalar after the restore.
-            words.push(0x7E00_0300 | live << 9); // v_mov_b32 v0, s<live>
+            // v1 reads the live scalar after the restore (a plain SGPR
+            // source: VGPRs are 0x100 + n in the 9-bit field).
+            words.push(0x7E00_0200 | live); // v_mov_b32 v0, s<live>
             let native = compute(&words, 0);
             let p = ir::build(&native.code, native.wave64, native.vgprs).expect("IR");
             assert!(

@@ -1904,7 +1904,7 @@ fn check_reducible(p: &Program, order: &[usize], index: &[usize]) -> Result<(), 
 
 #[cfg(test)]
 mod implication_tests {
-    use super::{Atom, Bool, Bools, Value};
+    use super::{Atom, Bool, Bools, ITE_EMPTY, Value};
 
     #[test]
     fn implication_matches_every_pair_of_three_variable_truth_tables() {
@@ -1956,8 +1956,12 @@ mod implication_tests {
         let x = b.atom(Atom::Lane(Value(0)), 0);
         let y = b.atom(Atom::Lane(Value(1)), 0);
         assert_ne!(b.and(x, y), Bool::FALSE);
-        // The walk reads the bucket head before anything else.
+        // The walk reads the bucket head before anything else. The ITE
+        // cache the intact build filled must not answer for it: drain it,
+        // so `and` walks the corrupted chain and not the memo.
+        let empty_cache = |b: &mut Bools| b.ite_cache.fill(ITE_EMPTY);
         b.buckets.iter_mut().for_each(|h| *h = 4026531839); // 0xEFFFFFFF, as the report
+        empty_cache(&mut b);
         let r = b.and(x, y);
         assert_eq!(r, Bool::FALSE);
         assert!(b.overflow);
@@ -1965,6 +1969,7 @@ mod implication_tests {
         b.overflow = false;
         b.buckets[0] = 0;
         b.next[0] = 4026531839;
+        empty_cache(&mut b);
         assert_eq!(b.and(x, y), Bool::FALSE);
         assert!(b.overflow);
     }
