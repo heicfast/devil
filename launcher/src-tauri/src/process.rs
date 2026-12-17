@@ -2114,6 +2114,9 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+mod tests_contract;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
