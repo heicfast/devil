@@ -258,6 +258,28 @@ const MINIGAME_RIGHT_STICK_HASHES: &[u32] = &[
     0xbba2_a415,
 ];
 
+/// The minigame the right-stick context switched into, by the hash of the
+/// control that matched (0: none / not in a minigame).
+static MATCHED_MINIGAME_HASH: AtomicU32 = AtomicU32::new(0);
+
+/// Rotation minigames (vodka #3662): the reel turns by the direction the
+/// mouse moves in, so any size of circle turns the stick a full revolution;
+/// the hold-type minigames (lockpicking, slim jim, safe crack) keep the
+/// accumulated positional stick, which holds its exact angle.
+const ROTATION_MINIGAME_HASHES: &[u32] = &[
+    joaat("INPUT_MINIGAME_FISHING_RIGHT_AXIS_X"),
+    joaat("INPUT_MINIGAME_FISHING_RIGHT_AXIS_Y"),
+    joaat("INPUT_MINIGAME_ROTATE_RIGHT_STICK_X"),
+    joaat("INPUT_MINIGAME_ROTATE_RIGHT_STICK_Y"),
+];
+
+/// Whether the active minigame is a rotation one (the mouse should follow
+/// the direction it moves in) rather than a hold-angle one.
+pub(crate) fn rotation_minigame() -> bool {
+    let hash = MATCHED_MINIGAME_HASH.load(Ordering::Acquire);
+    ROTATION_MINIGAME_HASHES.contains(&hash)
+}
+
 /// Normal world camera-look right-stick actions. When NONE of these are enabled
 /// (`mapping + 0x41 == 1` AND `[control + 0x158] & 2 != 0`) while another right-stick
 /// control IS enabled, the game has suppressed camera look (e.g. via `DISABLE_CONTROL_ACTION`
@@ -761,6 +783,7 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
                         (usize::from(ctl) < count).then(|| control_hash(cptr, usize::from(ctl)))
                     })
                 });
+                MATCHED_MINIGAME_HASH.store(matched_hash.unwrap_or(0), Ordering::Release);
                 tracing::info!(
                     active = context == StickContext::Minigame,
                     ?context,

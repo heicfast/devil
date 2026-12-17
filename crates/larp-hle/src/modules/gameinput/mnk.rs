@@ -2112,6 +2112,25 @@ impl Mouse {
         self.pos_stick = [x, y];
         self.stick = [x, y];
     }
+
+    /// The rotation-minigame variant (vodka #3662): the stick follows the
+    /// direction the mouse moves in, so any size of circle turns the stick
+    /// one full revolution instead of accumulating a position that hugs the
+    /// edge of the range. The deflection comes from the move's size; a tiny
+    /// drift (a hand at rest) recentres so the reel does not creep.
+    fn update_rotation_stick(&mut self, delta: [i32; 2]) {
+        let [dx, dy] = delta;
+        let magnitude = (dx as f32 * 0.04).hypot(dy as f32 * 0.04);
+        if magnitude < 0.08 {
+            self.stick = [0.0, 0.0];
+            return;
+        }
+        let len = (dx as f32).hypot(dy as f32);
+        let [x, y] = [dx as f32 / len, -dy as f32 / len];
+        let deflection = magnitude.min(1.0);
+        self.pos_stick = [x, y];
+        self.stick = [x * deflection, y * deflection];
+    }
 }
 
 fn normalize_unit_circle(x: f32, y: f32) -> (f32, f32) {
@@ -2544,7 +2563,13 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         } else {
             [0, 0]
         };
-        m.update_positional_stick(delta, b.sensitivity);
+        if pos_mode == 3 && crate::native_actions::rotation_minigame() {
+            // The fishing reel and its siblings: direction the mouse moves
+            // in, not a held angle (vodka #3662).
+            m.update_rotation_stick(delta);
+        } else {
+            m.update_positional_stick(delta, b.sensitivity);
+        }
     } else if unlocked || (crate::mouselook::installed() && !crate::mouselook::captured()) {
         // A menu or F6 unlock: the cursor is the title's and the player's, not the look's.
         *m = Mouse { window: hwnd as usize, routing: std::mem::take(&mut m.routing), ..Default::default() };
@@ -2963,6 +2988,35 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
     None
 }
 
+
+#[cfg(test)]
+mod rotation_stick_tests {
+    use super::*;
+
+    fn mouse() -> Mouse {
+        Mouse::default()
+    }
+
+    #[test]
+    fn rotation_minigame_follows_direction_and_full_circles_of_any_size() {
+        // (vodka #3662: any size of circle turns the stick one full turn.)
+        let mut m = mouse();
+        m.update_rotation_stick([40, 0]);
+        assert!(m.stick[0] > 0.9 && m.stick[1].abs() < 1e-6);
+        m.update_rotation_stick([0, 40]);
+        assert!(m.stick[1] < -0.9 && m.stick[0].abs() < 1e-6);
+        // A small move in the same direction: same angle, smaller deflection.
+        m.update_rotation_stick([5, 5]);
+        let small = m.stick;
+        m.update_rotation_stick([50, 50]);
+        let big = m.stick;
+        assert!(small[0] / small[1] - big[0] / big[1] < 1e-4 || (small[0] - small[1]).abs() < 1e-4);
+        assert!(big[0].hypot(big[1]) > small[0].hypot(small[1]));
+        // A resting hand's tiny drift recentres, so the reel does not creep.
+        m.update_rotation_stick([1, 0]);
+        assert_eq!(m.stick, [0.0, 0.0]);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
