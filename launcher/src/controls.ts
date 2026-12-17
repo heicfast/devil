@@ -291,14 +291,14 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'mipBias',
     label: 'Texture Mip Bias',
-    description: 'Lower values sharpen textures but may cause shimmer.',
+    description: "Leave blank to use the game's default bias. Try -0.5 or -1.0 to sharpen upscaled textures. Stronger sharpening may cause shimmer.",
     control: 'decimal',
-    placeholder: 'Auto',
+    placeholder: 'Default (off)',
   },
   {
     key: 'streamBudget',
     label: 'Stream Budget',
-    description: 'Memory for loading textures and objects (minimum 512 MB; enter MB, e.g. 4096 for 4 GB).',
+    description: "A number can only lower the game's streaming limits per category. On Windows with 12 to 24 GB of VRAM, leave blank to keep the full native pool.",
     control: 'integer',
     min: 512,
     placeholder: 'Default',
@@ -588,6 +588,7 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_warp: 'Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.',
   frame_warp_reach: 'Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.',
   texture_detail: 'Lower this if you run out of video memory.',
+  decoration_resolution_shift: '0 keeps tattoos and decals at full resolution. Each step halves the resolution, down to 1/8 at 3. Restart the game to apply.',
   motion_blur: 'Blurs movement to make it look smoother.',
   depth_of_field: 'Blurs objects outside the focus area.',
   vignette: 'Darkens the corners of the screen.',
@@ -604,6 +605,16 @@ export const friendlyDescriptions: Record<string, string> = {
   motion_blur_limit: 'Limits how far moving objects blur.',
   motion_blur_scale: 'Adjusts the strength of motion blur.',
   sync_interval: 'How many screen refreshes each frame stays visible.',
+}
+
+export const decorationResolution = {
+  label: 'Decoration texture resolution',
+  choices: {
+    '0': '0 (Full resolution)',
+    '1': '1 (Half)',
+    '2': '2 (Quarter)',
+    '3': '3 (One eighth)',
+  } as Record<string, string>,
 }
 
 export interface SegmentedOption {

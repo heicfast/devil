@@ -5,7 +5,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import {
-  upscalingTabFields, titleSwitchOff,
+  upscalingTabFields, titleSwitchOff, decorationResolution,
   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
   advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, hdrSliderFields, autoPadLayoutControl, pathsReady,
 } from '../src/controls.ts'
@@ -303,6 +303,65 @@ test('shader progress toggle and drawer messages are translated in all 13 locale
       assert.ok(catalog[key]?.trim(), code + ' missing ' + key)
       assert.notEqual(catalog[key], key, code + ' untranslated ' + key)
       if (!key.includes('{0}')) assert.equal(t(key, 1, 2), catalog[key], code + ' ' + key)
+    }
+  }
+  await setLanguage('en', null)
+})
+
+test('texture controls explain defaults, the decoration shift names its steps, in every language', async () => {
+  const names = ['launchChoiceLabel', 'renderLaunchFieldRow', 'renderTitleSettingRow']
+  const functions = mainFile.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+  const launch = { mipBias: null, streamBudget: null }
+  const bias = launchFields.find(field => field.key === 'mipBias')
+  const stream = launchFields.find(field => field.key === 'streamBudget')
+  const def = {
+    key: 'decoration_resolution_shift', label: 'Decoration texture shift', advanced: false,
+    choices: ['0', '1', '2', '3'],
+  }
+  const state = {
+    config: { launch }, launchFields, icons: { chevron: 'v', revert: 'r', download: 'd', folder: 'f', close: 'x' },
+    runtimesChecked: false, packages: [], dlssFgStackState: () => ({ checked: false }),
+    setLaunchOptionValue(key, value) { launch[key] = value },
+    getFieldDimState: () => ({ disabled: false }), isLaunchModified: () => false,
+    isTitleModified: () => false, isBinarySwitchDef: () => false,
+    displayChoice: () => '0', titleSwitchOff, segmentedTitleControls: {},
+    friendlyDescriptions, decorationResolution, hdrSliderFields,
+    automaticSwitchOptions: [], renderSegmentedHtml: () => '', renderSwitch: () => '',
+    renderUpscalerModeSelectHtml: () => '', defaultResolutionLabel: () => 'default',
+    frameGenerationOptions: () => [], formatChoiceLabel: c => c, formatSliderReadout: () => ({}),
+    isSeriesS: () => false, nativeAvailable: () => false, launchChoiceLabel: l => t(l),
+    t, esc, tx: (text, ...args) => esc(t(text, ...args)),
+  }
+  runInNewContext(ts.transpileModule(functions.map(node => node.getText(mainFile)).join('\n'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText, state)
+  assert.equal(bias.placeholder, 'Default (off)')
+  assert.match(bias.description, /default bias.*-0\.5 or -1\.0/)
+  assert.match(stream.description, /only lower.*per category.*12 to 24 GB.*leave blank/)
+  assert.deepEqual(Object.values(decorationResolution.choices), [
+    '0 (Full resolution)', '1 (Half)', '2 (Quarter)', '3 (One eighth)',
+  ])
+  assert.match(friendlyDescriptions[def.key], /1\/8 at 3.*Restart/)
+  const keys = [bias.placeholder, bias.description, stream.description, decorationResolution.label,
+    friendlyDescriptions[def.key], ...Object.values(decorationResolution.choices)]
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    if (code !== 'en') for (const key of keys) assert.notEqual(t(key), key, code + ' ' + key)
+    const empty = state.renderLaunchFieldRow(bias)
+    const wantPh = `placeholder="${esc(t(bias.placeholder))}"`
+    const wantDesc = esc(t(bias.description))
+    const srow = state.renderLaunchFieldRow(stream)
+    const wantStream = esc(t(stream.description))
+    assert.ok(empty.includes(wantPh), `PH1 ${code} has=${empty.includes(wantPh)} want=${JSON.stringify(wantPh)}`)
+    assert.ok(empty.includes(wantDesc), `DESC1 ${code} has=${empty.includes(wantDesc)}`)
+    assert.ok(srow.includes(wantStream), `STREAM1 ${code} has=${srow.includes(wantStream)} want=${JSON.stringify(wantStream)}`)
+    state.displayChoice = () => '0'
+    const row = state.renderTitleSettingRow(def)
+    assert.ok(row.includes(esc(t(decorationResolution.label))), code)
+    assert.ok(row.includes(esc(t(friendlyDescriptions[def.key]))), code)
+    for (const [value, label] of Object.entries(decorationResolution.choices)) {
+      state.displayChoice = () => value
+      assert.ok(state.renderTitleSettingRow(def).includes(`<option value="${value}" selected>${esc(t(label))}</option>`), code)
     }
   }
   await setLanguage('en', null)

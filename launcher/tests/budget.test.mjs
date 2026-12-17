@@ -12,7 +12,7 @@ registerHooks({
     return next(specifier === './controls' ? specifier + '.ts' : specifier, context)
   },
 })
-const { evaluateConfigFit, fitSignature, trimEdits, presetAdvice } = await import('../src/budget.ts')
+const { evaluateConfigFit, fitSignature, trimEdits, presetAdvice, minimumVramAdvice } = await import('../src/budget.ts')
 const cases = JSON.parse(readFileSync(new URL('budget-cases.json', import.meta.url)))
 const config = (launch = {}) => ({
   launch: { console: 'series-s', resolution: 'default', dlssPreset: 'default', dlssInt8: 'off', ...launch },
@@ -204,12 +204,31 @@ test('trim restores inherited choices and never offers a no-op on a small GPU', 
   assert.match(app.renderFitHint(), /dismiss-fit/)
 })
 
+test('minimum warning uses physical memory before rounding and only applies when over', () => {
+  const cfg = config({ resolution: '7680x4320' })
+  const values = { upscaler_mode: 'performance' }
+  for (const vramBytes of [6 * 2 ** 30, 7.5 * 2 ** 30 - 1, 7.5 * 2 ** 30, 8 * 2 ** 30]) {
+    const fit = evaluateConfigFit({ ...ampere, vramBytes }, cfg, values)
+    assert.equal(fit.verdict, 'over', String(vramBytes))
+    assert.deepEqual(fit.trim_actions, [], String(vramBytes))
+    assert.equal(fit.reasons[0].key === minimumVramAdvice, vramBytes < 7.5 * 2 ** 30, String(vramBytes))
+  }
+  const tight = evaluateConfigFit({ ...ampere, vramBytes: 6.25 * 2 ** 30 }, config(), values)
+  assert.notEqual(tight.verdict, 'over')
+  assert.notEqual(tight.reasons[0].key, minimumVramAdvice)
+  // A trim still available means the advice waits: the 6 GB card over budget
+  // with upscaler native offers a trim instead of the minimum note.
+  const before = evaluateConfigFit({ ...ampere, vramBytes: 6 * 2 ** 30 }, config(), { texture_detail: '2 levels down' })
+  assert.ok(before.trim_actions.length > 0)
+  assert.notEqual(before.reasons[0].key, minimumVramAdvice)
+})
+
 test('VRAM labels and all structured reasons are translated across the 13 catalogs', async () => {
   const locales = new URL('../src/locales/', import.meta.url)
   const files = readdirSync(locales).filter(file => file.endsWith('.ts'))
   assert.equal(files.length, 13)
   const keys = ['Approx. VRAM fit', '{0} / {1} GB usable', 'Heavy VRAM', 'Experimental', 'Trim to fit', 'Undo',
-    'Graphics settings trimmed.', 'Dismiss', presetAdvice,
+    'Graphics settings trimmed.', 'Dismiss', presetAdvice, minimumVramAdvice,
     'Estimated VRAM use meets or exceeds the usable budget of {0} GB.', 'At most {0} GB of VRAM headroom.',
     ...fixture().currentFit().segments.slice(1).map(s => s.labelKey)]
   for (const file of files) {

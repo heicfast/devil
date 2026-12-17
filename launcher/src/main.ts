@@ -20,6 +20,7 @@ import {
   autoCenterOptions,
   autoPadLayoutControl,
   automaticSwitchOptions,
+  decorationResolution,
   friendlyDescriptions,
   gameTabLaunchFields,
   dualsenseFields,
@@ -1562,6 +1563,9 @@ function renderPlay(): string {
 
 function renderTitleSettingRow(def: Definition): string {
   const isRes = def.launchOnly && def.key === 'resolution'
+  // The decoration shift's own label and choice names explain what the steps mean.
+  const decoration = def.key === 'decoration_resolution_shift' ? decorationResolution : undefined
+  const label = decoration?.label ?? def.label
   const current = isRes ? config.launch.resolution : displayChoice(def.key)
   const modified = isRes ? isLaunchModified('resolution') : isTitleModified(def.key)
   const dim = getFieldDimState(def.key)
@@ -1600,10 +1604,12 @@ function renderTitleSettingRow(def: Definition): string {
       : def.defaultDetail
         ? t('Auto ({0})', formatChoiceLabel(def.defaultDetail))
         : t('Auto')
-    const opts: [string, string][] = [
-      ['default', defaultLabel],
-      ...def.choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
-    ]
+    const opts: [string, string][] = decoration
+      ? Object.entries(decoration.choices)
+      : [
+        ['default', defaultLabel],
+        ...def.choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
+      ]
     const attr = isRes ? 'data-option="resolution"' : `data-setting="${esc(def.key)}"`
     controlHtml = `
       <div class="select-wrap">
@@ -1619,8 +1625,8 @@ function renderTitleSettingRow(def: Definition): string {
       <div class="setting-info">
         <div class="setting-label-row">
           ${!isRes && !titleSwitchOff[def.key] && (segmentedTitleControls[def.key] || isBinarySwitchDef(def))
-            ? `<span class="setting-label">${tx(def.label)}</span>`
-            : `<label class="setting-label" for="${id}">${tx(def.label)}</label>`}
+            ? `<span class="setting-label">${tx(label)}</span>`
+            : `<label class="setting-label" for="${id}">${tx(label)}</label>`}
           <span class="mod-dot" title="${esc(t('Modified from default'))}"></span>
         </div>
         ${def.advanced ? '' : '<p class="setting-desc">' + tx(desc) + '</p>'}
@@ -1628,7 +1634,7 @@ function renderTitleSettingRow(def: Definition): string {
       <div class="${cellClass}">
         <button type="button" class="btn sm icon-only ghost revert-btn"
           data-revert-kind="${isRes ? 'option' : 'setting'}" data-revert-key="${esc(def.key)}"
-          title="${tx('Reset {0}', t(def.label))}" aria-label="${tx('Reset {0}', t(def.label))}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
+          title="${tx('Reset {0}', t(label))}" aria-label="${tx('Reset {0}', t(label))}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
         ${controlHtml}
       </div>
     </div>`
