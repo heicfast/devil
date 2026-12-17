@@ -1209,7 +1209,12 @@ fn choose_form(
         // around its cross-lane code are the whole wave's ([`widen`]), and the two host
         // waves exchange there.
         if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
-            let again = widen(c, native, p, false);
+            // A register waterfall's backedge is reached per lane on
+            // subsequent iterations (Legend a3be0e2): seed it as wide so the
+            // two host waves also take it together, or different light-list
+            // starts split the group across retries.
+            let wide = register_waterfalls(p);
+            let again = widen_wide_seeded(c, native, p, false, wide);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
             }
@@ -1545,6 +1550,18 @@ fn widen(
     p: &ir::Program,
     per_lane_resources: bool,
 ) -> Result<(Form, Option<u32>), ShaderError> {
+    widen_wide_seeded(c, native, p, per_lane_resources, Vec::new())
+}
+
+/// [`widen`] with blocks pre-seeded into the wide set (Legend a3be0e2's
+/// register-waterfall headers; empty for every other caller).
+fn widen_wide_seeded(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+    per_lane_resources: bool,
+    seeded: Vec<usize>,
+) -> Result<(Form, Option<u32>), ShaderError> {
     widen_can_run(native)?;
     let io = io::raise(p, native)?;
     let per_lane = if per_lane_resources {
@@ -1559,8 +1576,28 @@ fn widen(
         p,
         &io,
         per_lane.as_ref(),
-        std::collections::HashSet::new(),
+        seeded.into_iter().collect(),
     )
+}
+
+/// A register waterfall reads one active lane's index, serves the lanes
+/// that share it and retries with the remaining EXEC bits. The loop header
+/// is reached by everyone once, but not on subsequent per-lane iterations.
+/// A Wave64 first-lane read may exchange through group memory on Wave32:
+/// both halves must therefore also take the backedge as a single wave.
+/// (Legend a3be0e2, covering 0x0b68 and 0x2510 of 2620618869072a85.)
+fn register_waterfalls(p: &ir::Program) -> Vec<usize> {
+    p.blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(b, block)| {
+            (matches!(block.exit, ir::Exit::Branch { taken, .. } if taken == b)
+                && block.insts.last().is_some_and(|i| i.name() == "s_cbranch_execnz")
+                && block.insts.iter().any(|i| i.name() == "v_readfirstlane_b32")
+                && block.insts.iter().any(|i| i.name() == "v_movrels_b32"))
+                .then_some(b)
+        })
+        .collect()
 }
 
 fn widen_loop(
@@ -2161,5 +2198,44 @@ mod paired_retry_tests {
         }));
         let result = paired_or_refused(Ok(host_shader()), paired, 0x1234, false);
         assert!(matches!(result, Ok(shader) if shader.stage == HwStage::Cs));
+    }
+}
+
+/// Legend a3be0e2's regression test: a register waterfall's loop header
+/// must be seeded wide even though every lane reaches it once, so the
+/// per-lane backedge cannot split the group across the two host waves.
+#[cfg(test)]
+mod register_waterfall_tests {
+    use super::{ir, register_waterfalls, structure};
+
+    // Synthetic wave64: group lanes by v0, read v[2 + v0] and restore EXEC.
+    fn program(read: u32) -> ir::Program {
+        let words = [
+            0xbe88_047e, // s_mov_b64 s[8:9], exec
+            0x7e0c_0500, // v_readfirstlane_b32 s6, v0
+            0xd4c2_0002, 0x0002_0006, // v_cmp_eq_u32 s[2:3], s6, v0
+            0xbe82_2402, // s_and_saveexec_b64 s[2:3], s[2:3]
+            0xbefc_0306, // s_mov_b32 m0, s6
+            read,
+            0x89fe_027e, // s_xor_b64 exec, exec, s[2:3]
+            0xbf89_fff8, // s_cbranch_execnz back to v_readfirstlane
+            0xbefe_0408, // s_mov_b64 exec, s[8:9]
+            0xbf81_0000, // s_endpgm
+        ];
+        let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        ir::build(&bytes, true, 8).unwrap()
+    }
+
+    #[test]
+    fn indexed_read_retries_together_even_when_every_lane_reaches_the_header() {
+        let p = program(0x7e02_8702); // v_movrels_b32 v1, v2
+        let header = p.blocks.iter().position(|b| b.offset == 4).unwrap();
+        let wide = register_waterfalls(&p);
+        assert_eq!(wide, [header]);
+        let st = structure::structure_wide(&p, &wide.into_iter().collect()).unwrap();
+        assert!(st.wide.contains(&header));
+        assert_eq!(st.wave_any[header], Some(true));
+        // An ordinary v_mov_b32 is not a waterfall.
+        assert!(register_waterfalls(&program(0x7e02_0302)).is_empty());
     }
 }
