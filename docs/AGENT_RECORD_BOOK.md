@@ -70,3 +70,18 @@
 - **Issue 处置 3 条**：#3763（39fps 出处=changelog 基准配置，3060/617/720p/no-FG 差异说明，非代码缺陷）、#3752（CPU 100% 主线程：v0.7.7 PGO 修复族方向 + larp.log 请求）、#3753（#3752 的重复提交，指路评论）。
 - **四项图形优先认领经深比对的分歧图已写入 UPSTREAM_RECORDBOOK_2026-12-18.md「DIVERGENCE MAPS」节**：a88725f（resolved_build_flags 4参 vs 5参等 4 处接口差）、0e53bc9（拆分规则：xess.rs 整块+xefg 的 XeSS 部分排除）、658fe2e（随 a88725f 之后）、f87f5a6（我方 nr.rs 已有自研 VRAM 重试；真缺=会话标记、DIRECT 暂停=#3756/#3766 修复族、300帧 Recovery 窗）。a635166 已被竞速 launcher lane 落地（2c5d686）。下个 lane 取图形项前必读该节。
 - 沙盒第 3 次硬重置恢复配方验证有效：mingw 头文件从 deb 重解压（wtypes.h 陷阱）、token 已轮换（新 token 存 .git-cred-store）、win-check.sh 路径重钉。
+
+## 已合并（Session 31，launcher-queue lane，2026-12-18C）
+- **7417710** c00f5ed 适配（updater GET 重试 #2283 + HAGS 活状态 #3192）：retry_interrupted_get（一次 250ms 退避重试，reqwest/hyper 源链下探）；HAGS 走 D3DKMT WDDM 2.7 caps（四态 + 注册表回退，"已启用但仍未生效，需重启"文案类）。
+- **9f3580e** 84a687d 适配（13 语言区 shader 进度措辞：Preparing shaders · {0} / {1}）。
+- **9b56905** d024011 适配（mipBias 默认措辞、decoration_resolution_shift 步名 UI（引擎设置自 base 就有，launcher 侧补齐 decorationResolution）、streamBudget 只降不升、6GB below-minimum 诚实首因）。
+- **4e060bd** CI-red 修复 + 半移植补全：赛跑 lane 的 2c5d686（a635166）只落了 hardware/budget/types 却捆了 0f3cfc6 的测试——SelectedRuntime/SidecarRepair 是幻影类型、Hardware 只 derive Serialize。补齐 0f3cfc6 机制（#2623 检查式恢复：仅本 launcher 的运行时 + 本 release 的包）、a635166 被丢的 halves（startup_gpu_lines、facts-bar chip、types.ts driver?）、其缺陷上游对齐（additional_adapters 用真实 vendor 而非硬编码 0x10de；NVIDIA 尾仅五位方案可容时解码）。
+- **0acccbb** fmt 卫生提交。
+- 一次 rebase 竞速和解：我的 a635166 弃重（他们的先落）；c00f5ed/84a687d/d024011 签名 grep 验证远端为零后作为独有工作落地。
+
+## 给下个 agent 的接续（Session 31 增补；前文队列仍有效）
+1. **v0.7.7 perf 波次（最高优先，用户 perf/内存/VRAM 目标）**：2b49376（AVX2+FMA DSP convolver/FFT — Intel 优先）、fcffdc1（XMA 位 reservoir）、a88725f（RT BLAS compaction + 4MiB RT slabs；注意 N lane 的 divergence map：rt.rs resolved_build_flags 4 参对上游 5 参）、658fe2e、d9ea23e、2475487、B 系列（b96831a/907360f/7b81822）、Wave 2 draw（8a34cee/c4a948a/75441f2/294efd7/ae5890b/2898e85/5ebf5bc/6cf4b1b）。
+2. 0e53bc9 拆分（DLSS-G fence safety + Reflex recovery + fenced Frame Warp；FSR/XeSS 出）。
+3. larpcity perf-mine 大件：4321006be、336c19069、287220940、1aefb0298、c68ecc2ff。
+4. 75aada9（输入/音频）、0baee1c（Photo Mode #1756 拆分）、e3882f8（launcher profiles #521）、e3f08bd。
+5. 硬件注意：launcher --tests 门禁现在真实（SelectedRuntime 等已定义）；Hybrid 已 Deserialize；build_stamp 已 pub(crate)。
