@@ -39,7 +39,10 @@ fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     for &name in names {
         let mut file = fs::File::open(dir.join(name)).with_context(|| format!("Missing {name}"))?;
         let len = file.metadata()?.len();
-        anyhow::ensure!((1..=16 * 1024 * 1024).contains(&len), "Invalid size for {name}");
+        anyhow::ensure!(
+            (1..=16 * 1024 * 1024).contains(&len),
+            "Invalid size for {name}"
+        );
         let mut digest = Sha256::new();
         let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)?;
         anyhow::ensure!(read == len, "Incomplete read of {name}");
@@ -164,7 +167,11 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         } else {
             Status::Warn
         };
-        return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
+        return Check::new("shaders", title, status, detail).fix(
+            "Remove foreign shaders",
+            false,
+            false,
+        );
     }
     if audit.vodka_files == 0 && !audit.is_source_tree {
         return Check::new(
@@ -174,7 +181,8 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
         );
     }
-    if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
+    if config.paths.shader_replace.as_os_str().is_empty()
+        && !audit.is_source_tree
         && audit.release_files < RELEASE_SHADERS.len()
     {
         let missing = RELEASE_SHADERS.len() - audit.release_files;
@@ -182,11 +190,15 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Warn,
-            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."),
+            format!(
+                "Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."
+            ),
         );
         // Distinguish a missing pair from an orphaned declaration.
         if let Some(name) = RELEASE_SHADERS.iter().find(|name| {
-            !name.ends_with(".dxil") && dir.join(name).is_file() && !dir.join(name).with_extension("dxil").is_file()
+            !name.ends_with(".dxil")
+                && dir.join(name).is_file()
+                && !dir.join(name).with_extension("dxil").is_file()
         }) {
             check.detail.push_str(&format!(" Orphaned sidecar {name}."));
         }
@@ -196,7 +208,10 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         "shaders",
         title,
         Status::Ok,
-        format!("Clean ({} VODKA shader files, no foreign shader packs).", audit.vodka_files),
+        format!(
+            "Clean ({} VODKA shader files, no foreign shader packs).",
+            audit.vodka_files
+        ),
     );
     // The bundled fingerprint runs only in the default location, outside the
     // source tree, once the audit is otherwise clean.
@@ -212,7 +227,9 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
                     RELEASE_SHADERS.binary_search(name).is_err() && dir.join(name).is_file()
                 }) {
                     check.status = Status::Warn;
-                    check.detail = format!("Retired shader file {retired} found. Restore shader-replace from the matching release.");
+                    check.detail = format!(
+                        "Retired shader file {retired} found. Restore shader-replace from the matching release."
+                    );
                 }
                 return check;
             }
@@ -221,7 +238,8 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         };
         check.status = Status::Bad;
         check.fix = None;
-        check.detail = format!("{issue} Restore the entire shader-replace folder from the matching release.");
+        check.detail =
+            format!("{issue} Restore the entire shader-replace folder from the matching release.");
     }
     check
 }
@@ -254,8 +272,22 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(id: &'static str, title: &'static str, status: Status, detail: impl Into<String>) -> Self {
-        Self { id, title, status, detail: detail.into(), fix: None, admin: false, reboot: false, action: None }
+    fn new(
+        id: &'static str,
+        title: &'static str,
+        status: Status,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            status,
+            detail: detail.into(),
+            fix: None,
+            admin: false,
+            reboot: false,
+            action: None,
+        }
     }
     fn fix(mut self, label: &'static str, admin: bool, reboot: bool) -> Self {
         if self.status != Status::Ok {
@@ -316,7 +348,13 @@ fn processes() -> Vec<String> {
     run("tasklist.exe", &["/FO", "CSV", "/NH"])
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.trim().strip_prefix('"')?.split('"').next().map(str::to_ascii_lowercase))
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix('"')?
+                .split('"')
+                .next()
+                .map(str::to_ascii_lowercase)
+        })
         .collect()
 }
 
@@ -325,9 +363,16 @@ fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
         for i in 0..4 {
-            out.push(if i <= chunk.len() { ABC[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+            out.push(if i <= chunk.len() {
+                ABC[((n >> (18 - 6 * i)) & 63) as usize] as char
+            } else {
+                '='
+            });
         }
     }
     out
@@ -336,7 +381,10 @@ fn base64(bytes: &[u8]) -> String {
 /// A PowerShell expression for the string `text`, carried as base64 data so
 /// no character of it (quotes, typographic quotes, `$`) is read as script.
 fn ps_string(text: &str) -> String {
-    format!("[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{}'))", base64(text.as_bytes()))
+    format!(
+        "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{}'))",
+        base64(text.as_bytes())
+    )
 }
 
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
@@ -351,7 +399,14 @@ fn elevated_powershell(script: &str) -> Result<()> {
         "try {{ $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','{encoded}' }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode"
     );
     let status = command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &outer])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &outer,
+        ])
         .status()
         .context("Starting PowerShell")?;
     if !status.success() {
@@ -373,6 +428,12 @@ struct Facts {
     nvidia_driver: Option<(u32, u32)>,
     /// Hardware (non-software) adapters.
     adapters: usize,
+    /// Live scheduling state of the card PC Setup shows (#3192: the
+    /// registry names the setting, WDDM 2.7 caps name the card's actual
+    /// state — Windows can hold one enabled while the card sits on the
+    /// other until the next reboot).
+    #[cfg(windows)]
+    hags: Hags,
     /// The high-performance GPU's `D3D12_RAYTRACING_TIER` (0 none, 10 tier
     /// 1.0, 11 tier 1.1), when a D3D12 device could be made on it.
     raytracing_tier: Option<i32>,
@@ -382,7 +443,10 @@ struct Facts {
 #[cfg(windows)]
 fn facts() -> Facts {
     use windows::Win32::{
-        Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE},
+        Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,
+        },
         System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
     };
     use windows::core::Interface;
@@ -393,7 +457,10 @@ fn facts() -> Facts {
             let mut adapters: Vec<IDXGIAdapter1> = Vec::new();
             if let Ok(f6) = factory.cast::<IDXGIFactory6>() {
                 let mut i = 0;
-                while let Ok(a) = f6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) {
+                while let Ok(a) = f6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                    i,
+                    DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                ) {
                     adapters.push(a);
                     i += 1;
                 }
@@ -410,11 +477,15 @@ fn facts() -> Facts {
                 .filter(|(_, d)| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
                 // Real GPUs only: virtual display adapters (Parsec, remote
                 // desktop) have no video memory and are no choice for a game.
-                .filter(|(_, d)| d.DedicatedVideoMemory > 0 || matches!(d.VendorId, 0x10de | 0x1002 | 0x8086))
+                .filter(|(_, d)| {
+                    d.DedicatedVideoMemory > 0 || matches!(d.VendorId, 0x10de | 0x1002 | 0x8086)
+                })
                 .collect();
             facts.adapters = hardware.len();
             if let Some((adapter, desc)) = hardware.first() {
-                facts.gpu = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_owned();
+                facts.gpu = String::from_utf16_lossy(&desc.Description)
+                    .trim_end_matches('\0')
+                    .to_owned();
                 facts.vendor = desc.VendorId;
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
                 facts.raytracing_tier = raytracing_tier(adapter);
@@ -423,9 +494,15 @@ fn facts() -> Facts {
                 {
                     facts.nvidia_driver = Some(nvidia_version(umd as u64));
                 }
+                if desc.VendorId == 0x10de {
+                    facts.hags = live_hags(desc.AdapterLuid);
+                }
             }
         }
-        let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let mut memory = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
         if GlobalMemoryStatusEx(&mut memory).is_ok() {
             facts.ram_gb = memory.ullTotalPhys as f64 / (1u64 << 30) as f64;
         }
@@ -440,7 +517,10 @@ fn facts() -> Facts {
 fn raytracing_tier(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> Option<i32> {
     use windows::Win32::Graphics::{
         Direct3D::D3D_FEATURE_LEVEL_12_0,
-        Direct3D12::{D3D12_FEATURE_D3D12_OPTIONS5, D3D12_FEATURE_DATA_D3D12_OPTIONS5, D3D12CreateDevice, ID3D12Device},
+        Direct3D12::{
+            D3D12_FEATURE_D3D12_OPTIONS5, D3D12_FEATURE_DATA_D3D12_OPTIONS5, D3D12CreateDevice,
+            ID3D12Device,
+        },
     };
     let mut device: Option<ID3D12Device> = None;
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
@@ -449,7 +529,11 @@ fn raytracing_tier(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> O
     unsafe {
         D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device).ok()?;
         device?
-            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut options).cast(), size_of_val(&options) as u32)
+            .CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS5,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            )
             .ok()?;
     }
     Some(options.RaytracingTier.0)
@@ -542,10 +626,18 @@ fn extract_drive(entry: &str) -> Option<String> {
 /// Drives that have a system-managed pagefile according to `PagingFiles` (and
 /// `ExistingPageFiles` when `PagingFiles` uses `?:\pagefile.sys`), falling back
 /// to `sys_drive` when no explicit drive letter is present (#236).
-fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive: &str) -> Vec<String> {
+fn managed_pagefile_drives(
+    paging_files: &str,
+    existing: Option<&str>,
+    sys_drive: &str,
+) -> Vec<String> {
     let mut drives = Vec::new();
     let mut saw_auto = false;
-    for entry in paging_files.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+    for entry in paging_files
+        .split("\\0")
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
         if fixed_pagefile(entry).is_some() {
             continue;
         }
@@ -557,10 +649,12 @@ fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive
             drives.push(d);
         }
     }
-    if saw_auto
-        && let Some(existing) = existing
-    {
-        for entry in existing.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+    if saw_auto && let Some(existing) = existing {
+        for entry in existing
+            .split("\\0")
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+        {
             if let Some(d) = extract_drive(entry)
                 && !drives.contains(&d)
             {
@@ -633,7 +727,12 @@ fn check_gpu(facts: &Facts) -> Check {
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new("gpu", title, Status::Info, format!("{vram} · AMD Radeon (Experimental)")),
+        0x1002 => Check::new(
+            "gpu",
+            title,
+            Status::Info,
+            format!("{vram} · AMD Radeon (Experimental)"),
+        ),
         _ => Check::new("gpu", title, Status::Warn, vram),
     }
 }
@@ -666,7 +765,11 @@ fn check_raytracing(facts: &Facts) -> Option<Check> {
             "raytracing",
             title,
             Status::Ok,
-            format!("DirectX Raytracing tier {}.{}: supported.", tier / 10, tier % 10),
+            format!(
+                "DirectX Raytracing tier {}.{}: supported.",
+                tier / 10,
+                tier % 10
+            ),
         ),
         Some(tier) => Check::new(
             "raytracing",
@@ -692,10 +795,23 @@ fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
         "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)".to_owned()
     };
     Some(if ok {
-        Check::new("preset", title, Status::Ok, format!("Matches the recommendation for {:.0} GB: {wanted}.", facts.vram_gb))
+        Check::new(
+            "preset",
+            title,
+            Status::Ok,
+            format!(
+                "Matches the recommendation for {:.0} GB: {wanted}.",
+                facts.vram_gb
+            ),
+        )
     } else {
-        Check::new("preset", title, Status::Warn, format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb))
-            .fix("Apply recommended", false, false)
+        Check::new(
+            "preset",
+            title,
+            Status::Warn,
+            format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb),
+        )
+        .fix("Apply recommended", false, false)
     })
 }
 
@@ -704,7 +820,12 @@ fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
         return None;
     }
     let title = "NVIDIA shader cache profile";
-    let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
+    let code = command(exe)
+        .current_dir(root)
+        .arg("nvprofile")
+        .status()
+        .ok()?
+        .code();
     Some(match code {
         Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
         Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
@@ -728,7 +849,15 @@ fn gpu_pref_value(exe: &Path) -> Result<String> {
     let mut size = 0u32;
     // SAFETY: both names are NUL-terminated. No data buffer on the size query.
     let status = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut size))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
     };
     if status == ERROR_FILE_NOT_FOUND {
         return Ok(String::new());
@@ -761,7 +890,9 @@ fn gpu_pref_value(_exe: &Path) -> Result<String> {
 
 fn gpu_preference(field: &str) -> Option<&str> {
     let (key, value) = field.split_once('=')?;
-    key.trim().eq_ignore_ascii_case("GpuPreference").then(|| value.trim())
+    key.trim()
+        .eq_ignore_ascii_case("GpuPreference")
+        .then(|| value.trim())
 }
 
 // The same REG_SZ can contain other graphics settings for this executable.
@@ -857,15 +988,137 @@ fn hw_sch_mode() -> Option<u32> {
     None
 }
 
+/// The card's own hardware-scheduling state, asked of the driver's WDDM
+/// 2.7 caps rather than the registry's intent (#3192).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Hags {
+    #[default]
+    Unavailable,
+    Unsupported,
+    Disabled,
+    Enabled,
+}
+
+#[cfg(windows)]
+fn live_hags(luid: windows::Win32::Foundation::LUID) -> Hags {
+    use windows::Wdk::Graphics::Direct3D::{
+        D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
+    };
+    // SAFETY: each synchronous call borrows a correctly sized structure. The
+    // caps buffer stays alive until the query returns and the handle belongs
+    // to this call.
+    query_hags(
+        luid,
+        |open| unsafe { D3DKMTOpenAdapterFromLuid(open) },
+        |query| unsafe { D3DKMTQueryAdapterInfo(query) },
+        |close| unsafe { D3DKMTCloseAdapter(close) },
+    )
+}
+
+fn query_hags(
+    luid: windows::Win32::Foundation::LUID,
+    open: impl FnOnce(
+        &mut windows::Wdk::Graphics::Direct3D::D3DKMT_OPENADAPTERFROMLUID,
+    ) -> windows::Win32::Foundation::NTSTATUS,
+    query: impl FnOnce(
+        &mut windows::Wdk::Graphics::Direct3D::D3DKMT_QUERYADAPTERINFO,
+    ) -> windows::Win32::Foundation::NTSTATUS,
+    close: impl FnOnce(
+        &windows::Wdk::Graphics::Direct3D::D3DKMT_CLOSEADAPTER,
+    ) -> windows::Win32::Foundation::NTSTATUS,
+) -> Hags {
+    let mut adapter = windows::Wdk::Graphics::Direct3D::D3DKMT_OPENADAPTERFROMLUID {
+        AdapterLuid: luid,
+        hAdapter: 0,
+    };
+    if open(&mut adapter).is_err() {
+        return Hags::Unavailable;
+    }
+    let mut caps = windows::Wdk::Graphics::Direct3D::D3DKMT_WDDM_2_7_CAPS::default();
+    let status = query(
+        &mut windows::Wdk::Graphics::Direct3D::D3DKMT_QUERYADAPTERINFO {
+            hAdapter: adapter.hAdapter,
+            Type: windows::Wdk::Graphics::Direct3D::KMTQAITYPE_WDDM_2_7_CAPS,
+            pPrivateDriverData: (&raw mut caps).cast(),
+            PrivateDriverDataSize: std::mem::size_of_val(&caps) as u32,
+        },
+    );
+    let _ = close(&windows::Wdk::Graphics::Direct3D::D3DKMT_CLOSEADAPTER {
+        hAdapter: adapter.hAdapter,
+    });
+    if status.is_err() {
+        return Hags::Unavailable;
+    }
+    // SAFETY: Value views the initialized WDDM 2.7 bitfield as a DWORD.
+    let value = unsafe { caps.Anonymous.Value };
+    match value & 0b11 {
+        0b11 => Hags::Enabled,  // HwSchSupported and HwSchEnabled
+        0b01 => Hags::Disabled, // HwSchSupported only
+        _ => Hags::Unsupported,
+    }
+}
+
 fn check_hags(facts: &Facts) -> Option<Check> {
-    (facts.vendor == 0x10de).then(|| hags_check(hw_sch_mode()))
+    #[cfg(windows)]
+    {
+        (facts.vendor == 0x10de).then(|| hags_status(facts.hags, hw_sch_mode()))
+    }
+    #[cfg(not(windows))]
+    {
+        (facts.vendor == 0x10de).then(|| hags_check(hw_sch_mode()))
+    }
+}
+
+const HAGS_TITLE: &str = "Hardware-accelerated GPU scheduling";
+
+pub(crate) fn hags_status(live: Hags, mode: Option<u32>) -> Check {
+    let title = HAGS_TITLE;
+    match (live, mode) {
+        (Hags::Enabled, _) => Check::new(
+            "hags",
+            title,
+            Status::Ok,
+            "On (needed for DLSS Frame Generation).",
+        ),
+        (Hags::Unsupported, _) => Check::new(
+            "hags",
+            title,
+            Status::Info,
+            "The graphics card shown here does not support hardware scheduling.",
+        ),
+        (Hags::Disabled, Some(2)) => Check::new(
+            "hags",
+            title,
+            Status::Warn,
+            "Enabled in Windows settings but still inactive on this card. You may need to restart Windows.",
+        ),
+        (Hags::Disabled, _) => Check::new(
+            "hags",
+            title,
+            Status::Warn,
+            "Off: DLSS Frame Generation cannot run without it.",
+        )
+        .fix("Turn on", true, true),
+        (Hags::Unavailable, mode) => hags_check(mode),
+    }
 }
 
 fn hags_check(mode: Option<u32>) -> Check {
-    let title = "Hardware-accelerated GPU scheduling";
+    let title = HAGS_TITLE;
     match mode {
-        Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
-        Some(1) => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
+        Some(2) => Check::new(
+            "hags",
+            title,
+            Status::Ok,
+            "Enabled in Windows settings. The current state could not be checked.",
+        ),
+        Some(1) => Check::new(
+            "hags",
+            title,
+            Status::Warn,
+            "Disabled in Windows settings. The current state could not be checked.",
+        )
+        .fix("Turn on", true, true),
         // A missing override, an unknown mode or a failed read cannot establish Off (#269).
         _ => Check::new("hags", title, Status::Info, "Could not be checked."),
     }
@@ -873,8 +1126,14 @@ fn hags_check(mode: Option<u32>) -> Check {
 
 /// Files of the game dump whose absence the title asserts on.
 const GAME_FILES: &[(&str, &str)] = &[
-    ("appdata0.rpf", "appdata0.rpf next to game_scarlett_master.exe"),
-    (r"data\ttdb\graphics\ttdb_graphics.ttpf", r"data\ttdb\graphics\ttdb_graphics.ttpf"),
+    (
+        "appdata0.rpf",
+        "appdata0.rpf next to game_scarlett_master.exe",
+    ),
+    (
+        r"data\ttdb\graphics\ttdb_graphics.ttpf",
+        r"data\ttdb\graphics\ttdb_graphics.ttpf",
+    ),
 ];
 
 fn check_game_files(game_dir: &Path) -> Check {
@@ -883,25 +1142,56 @@ fn check_game_files(game_dir: &Path) -> Check {
 
     let title = "Game files";
     if game_dir.as_os_str().is_empty() {
-        return Check::new("gamefiles", title, Status::Info, "Choose the game folder in Settings → Game & Paths first.");
+        return Check::new(
+            "gamefiles",
+            title,
+            Status::Info,
+            "Choose the game folder in Settings → Game & Paths first.",
+        );
     }
     // Basic DOS header sanity check only. It does not identify supported builds.
     let mut header = [0; 64];
-    if fs::File::open(game_dir.join(GAME_EXE)).and_then(|mut f| f.read_exact(&mut header)).is_err()
+    if fs::File::open(game_dir.join(GAME_EXE))
+        .and_then(|mut f| f.read_exact(&mut header))
+        .is_err()
         || !header.starts_with(b"MZ")
     {
         return Check::new(
             "gamefiles",
             title,
             Status::Bad,
-            format!("Could not read a valid header from {GAME_EXE}. Check the game folder and verify the executable."),
+            format!(
+                "Could not read a valid header from {GAME_EXE}. Check the game folder and verify the executable."
+            ),
         );
     }
-    let missing: Vec<&str> = GAME_FILES.iter().filter(|(p, _)| !game_dir.join(p).metadata().is_ok_and(|m| m.is_file() && m.len() > 0)).map(|(_, l)| *l).collect();
+    let missing: Vec<&str> = GAME_FILES
+        .iter()
+        .filter(|(p, _)| {
+            !game_dir
+                .join(p)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+        })
+        .map(|(_, l)| *l)
+        .collect();
     if missing.is_empty() {
-        Check::new("gamefiles", title, Status::Ok, "The files the game checks at start are there.")
+        Check::new(
+            "gamefiles",
+            title,
+            Status::Ok,
+            "The files the game checks at start are there.",
+        )
     } else {
-        Check::new("gamefiles", title, Status::Bad, format!("Missing or empty: {}. Re-copy your game dump.", missing.join(", ")))
+        Check::new(
+            "gamefiles",
+            title,
+            Status::Bad,
+            format!(
+                "Missing or empty: {}. Re-copy your game dump.",
+                missing.join(", ")
+            ),
+        )
     }
 }
 
@@ -920,7 +1210,11 @@ pub struct ShaderPackAudit {
 /// Resolves the active `shader-replace` directory the same way `process.rs` does.
 pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBuf> {
     if !config.paths.shader_replace.as_os_str().is_empty() {
-        return config.paths.shader_replace.is_dir().then(|| config.paths.shader_replace.clone());
+        return config
+            .paths
+            .shader_replace
+            .is_dir()
+            .then(|| config.paths.shader_replace.clone());
     }
     let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
     [root.join("shader-replace"), source_shaders]
@@ -964,7 +1258,10 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         .filter(|p| p.is_file())
         .collect();
     // Dev checkouts pointing directly at `shaders/replace` contain `.hlsl` sources.
-    if files.iter().any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hlsl"))) {
+    if files.iter().any(|p| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("hlsl"))
+    }) {
         audit.is_source_tree = true;
         audit.vodka_files = files.len();
         return audit;
@@ -1004,10 +1301,17 @@ const REMAPPERS: &[(&str, &str)] = &[
     ("joytokey.exe", "JoyToKey"),
     ("antimicrox.exe", "AntiMicroX"),
 ];
-const OVERLAYS: &[(&str, &str)] = &[("rtss.exe", "RivaTuner Statistics Server"), ("msiafterburner.exe", "MSI Afterburner")];
+const OVERLAYS: &[(&str, &str)] = &[
+    ("rtss.exe", "RivaTuner Statistics Server"),
+    ("msiafterburner.exe", "MSI Afterburner"),
+];
 
 fn running(list: &[(&str, &'static str)], procs: &[String]) -> Vec<&'static str> {
-    let mut found: Vec<&'static str> = list.iter().filter(|(exe, _)| procs.iter().any(|p| p == exe)).map(|(_, n)| *n).collect();
+    let mut found: Vec<&'static str> = list
+        .iter()
+        .filter(|(exe, _)| procs.iter().any(|p| p == exe))
+        .map(|(_, n)| *n)
+        .collect();
     found.dedup();
     found
 }
@@ -1049,9 +1353,25 @@ fn check_overlays(procs: &[String]) -> Option<Check> {
 
 #[cfg(windows)]
 fn free_gb(path: &Path) -> Option<f64> {
-    let drive = path.components().next()?.as_os_str().to_string_lossy().into_owned();
-    let text = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &format!("(Get-PSDrive '{}').Free", drive.trim_end_matches(':'))])?;
-    text.trim().parse::<f64>().ok().map(|b| b / (1u64 << 30) as f64)
+    let drive = path
+        .components()
+        .next()?
+        .as_os_str()
+        .to_string_lossy()
+        .into_owned();
+    let text = run(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("(Get-PSDrive '{}').Free", drive.trim_end_matches(':')),
+        ],
+    )?;
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .map(|b| b / (1u64 << 30) as f64)
 }
 
 #[cfg(not(windows))]
@@ -1071,10 +1391,15 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
             notes.push(format!("{:.0} GB RAM.", facts.ram_gb));
         }
     }
-    if let Some(free) = (!cache_dir.as_os_str().is_empty()).then(|| free_gb(cache_dir)).flatten() {
+    if let Some(free) = (!cache_dir.as_os_str().is_empty())
+        .then(|| free_gb(cache_dir))
+        .flatten()
+    {
         if free < 20.0 {
             status = Status::Warn;
-            notes.push(format!("Only {free:.0} GB free on the shader cache drive: keep at least 20 GB free."));
+            notes.push(format!(
+                "Only {free:.0} GB free on the shader cache drive: keep at least 20 GB free."
+            ));
         } else {
             notes.push(format!("{free:.0} GB free on the shader cache drive."));
         }
@@ -1113,7 +1438,11 @@ fn defender_state(cache_dir: &Path) -> Defender {
     let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
                   try { $s = Get-MpComputerStatus -ErrorAction Stop; 'rtp=' + $s.RealTimeProtectionEnabled; 'mode=' + $s.AMRunningMode } catch { 'rtp=none' }; \
                   try { (Get-MpPreference -ErrorAction Stop).ExclusionPath | ForEach-Object { 'excl=' + $_ } } catch { 'excl=N/A' }";
-    let text = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script]).unwrap_or_default();
+    let text = run(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    )
+    .unwrap_or_default();
     parse_defender(&text, cache_dir)
 }
 
@@ -1150,16 +1479,26 @@ fn clean_dir(p: &str) -> Option<String> {
         return (!parts.is_empty()).then(|| format!(r"\\{}", parts.join("\\")));
     }
     let drive = parts.first()?;
-    if !(drive.len() == 2 && drive.as_bytes()[0].is_ascii_alphabetic() && drive.as_bytes()[1] == b':') {
+    if !(drive.len() == 2
+        && drive.as_bytes()[0].is_ascii_alphabetic()
+        && drive.as_bytes()[1] == b':')
+    {
         return None;
     }
-    Some(if parts.len() == 1 { format!(r"{drive}\") } else { parts.join("\\") })
+    Some(if parts.len() == 1 {
+        format!(r"{drive}\")
+    } else {
+        parts.join("\\")
+    })
 }
 
 /// The key two Windows paths compare by: cleaned (or just trimmed when
 /// unclean), without case and without a trailing slash.
 fn dir_key(p: &str) -> String {
-    clean_dir(p).unwrap_or_else(|| p.trim().replace('/', "\\")).trim_end_matches('\\').to_lowercase()
+    clean_dir(p)
+        .unwrap_or_else(|| p.trim().replace('/', "\\"))
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 /// Windows paths compare without case and with any spelling of the slashes.
@@ -1171,15 +1510,30 @@ fn same_dir(a: &str, b: &str) -> bool {
 /// profile, AppData, Windows, Program Files and where downloads land, each
 /// also resolved (junctions, short names) when it exists.
 fn protected_dirs() -> Vec<String> {
-    let mut dirs: Vec<String> = ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "PUBLIC", "TEMP", "OneDrive"]
-        .iter()
-        .filter_map(|v| std::env::var(v).ok())
-        .collect();
+    let mut dirs: Vec<String> = [
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "SystemRoot",
+        "PUBLIC",
+        "TEMP",
+        "OneDrive",
+    ]
+    .iter()
+    .filter_map(|v| std::env::var(v).ok())
+    .collect();
     if let Ok(home) = std::env::var("USERPROFILE") {
         dirs.extend(["Desktop", "Documents", "Downloads"].map(|d| format!("{home}\\{d}")));
     }
     dirs.extend(known_folders());
-    let resolved: Vec<String> = dirs.iter().filter_map(|d| fs::canonicalize(d).ok()).map(|c| c.to_string_lossy().into_owned()).collect();
+    let resolved: Vec<String> = dirs
+        .iter()
+        .filter_map(|d| fs::canonicalize(d).ok())
+        .map(|c| c.to_string_lossy().into_owned())
+        .collect();
     dirs.extend(resolved);
     dirs
 }
@@ -1187,11 +1541,21 @@ fn protected_dirs() -> Vec<String> {
 /// Folders nothing below may be excluded either: Windows and Program Files
 /// hold programs (unlike AppData and ProgramData, where per-app caches live).
 fn system_dirs() -> Vec<String> {
-    let mut dirs: Vec<String> = ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+    let mut dirs: Vec<String> = [
+        "SystemRoot",
+        "windir",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+    ]
+    .iter()
+    .filter_map(|v| std::env::var(v).ok())
+    .collect();
+    let resolved: Vec<String> = dirs
         .iter()
-        .filter_map(|v| std::env::var(v).ok())
+        .filter_map(|d| fs::canonicalize(d).ok())
+        .map(|c| c.to_string_lossy().into_owned())
         .collect();
-    let resolved: Vec<String> = dirs.iter().filter_map(|d| fs::canonicalize(d).ok()).map(|c| c.to_string_lossy().into_owned()).collect();
     dirs.extend(resolved);
     dirs
 }
@@ -1205,13 +1569,16 @@ fn known_folders() -> Vec<String> {
     let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
                   foreach ($f in 'Desktop','MyDocuments','MyPictures','MyMusic','MyVideos') { [Environment]::GetFolderPath($f) }; \
                   try { (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch {}";
-    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script])
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect()
+    run(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::trim)
+    .filter(|l| !l.is_empty())
+    .map(str::to_owned)
+    .collect()
 }
 
 /// Characters Defender reads as wildcards (`*`, `?`) or variables (`%`) in
@@ -1221,7 +1588,11 @@ const NOT_IN_EXCLUSION: &[char] = &['*', '?', '%', '<', '>', '|', '"'];
 /// Why the cleaned path `dir` is no folder to exclude from Defender: a
 /// drive or share root, a folder holding (or being) one of `protected`, or
 /// one inside `system`.
-fn too_broad_for_exclusion(dir: &str, protected: &[String], system: &[String]) -> Option<&'static str> {
+fn too_broad_for_exclusion(
+    dir: &str,
+    protected: &[String],
+    system: &[String],
+) -> Option<&'static str> {
     let d = dir_key(dir);
     let unc = d.starts_with(r"\\");
     let is_drive = d.len() == 2 && d.ends_with(':');
@@ -1239,14 +1610,21 @@ fn too_broad_for_exclusion(dir: &str, protected: &[String], system: &[String]) -
         let p = dir_key(p);
         !p.is_empty() && (p == d || d.starts_with(&format!("{p}\\")))
     };
-    system.iter().any(inside).then_some("it is inside the Windows or Program Files folder")
+    system
+        .iter()
+        .any(inside)
+        .then_some("it is inside the Windows or Program Files folder")
 }
 
 /// The folder to exclude for the cache folder `dir`, as Windows resolves it
 /// (junctions, short names) when it exists, or the reason not to: the cache
 /// folder is user-editable, and an exclusion covers everything below it.
 /// Both the spelling given and the resolved folder must pass.
-fn exclusion_target(dir: &Path, protected: &[String], system: &[String]) -> Result<String, &'static str> {
+fn exclusion_target(
+    dir: &Path,
+    protected: &[String],
+    system: &[String],
+) -> Result<String, &'static str> {
     const WILD: &str = "it contains wildcard or variable characters (* ? %)";
     // Checked after cleaning: the `\\?\` device prefix has a `?` of its own.
     let raw = dir.to_string_lossy();
@@ -1256,7 +1634,10 @@ fn exclusion_target(dir: &Path, protected: &[String], system: &[String]) -> Resu
         None if raw.contains(NOT_IN_EXCLUSION) => return Err(WILD),
         None => return Err("it is not a full folder path"),
     };
-    let resolved = fs::canonicalize(dir).ok().and_then(|c| clean_dir(&c.to_string_lossy())).unwrap_or_else(|| given.clone());
+    let resolved = fs::canonicalize(dir)
+        .ok()
+        .and_then(|c| clean_dir(&c.to_string_lossy()))
+        .unwrap_or_else(|| given.clone());
     if resolved.contains(NOT_IN_EXCLUSION) {
         return Err(WILD);
     }
@@ -1269,14 +1650,20 @@ fn exclusion_target(dir: &Path, protected: &[String], system: &[String]) -> Resu
 }
 
 fn parse_defender(text: &str, cache_dir: &Path) -> Defender {
-    let field = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key).map(str::trim));
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(key).map(str::trim))
+    };
     let active = field("rtp=").is_some_and(|v| v.eq_ignore_ascii_case("true"))
         && field("mode=").is_none_or(|m| m.is_empty() || m.eq_ignore_ascii_case("normal"));
     if !active {
         return Defender::Inactive;
     }
     let dir = cache_dir.to_string_lossy();
-    let excluded: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("excl=")).collect();
+    let excluded: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("excl="))
+        .collect();
     if excluded.iter().any(|e| e.starts_with("N/A")) {
         Defender::Unknown
     } else if excluded.iter().any(|e| same_dir(e, &dir)) {
@@ -1378,7 +1765,10 @@ pub(crate) fn whea_errors(hours: u64) -> Option<usize> {
         "/q:*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and ({ids}) and TimeCreated[timediff(@SystemTime) <= {}]]]",
         hours * 3_600_000
     );
-    let out = run("wevtutil.exe", &["qe", "System", &query, "/f:xml", "/c:500"])?;
+    let out = run(
+        "wevtutil.exe",
+        &["qe", "System", &query, "/f:xml", "/c:500"],
+    )?;
     Some(whea_count(&out))
 }
 
@@ -1395,7 +1785,9 @@ fn whea_check(count: Option<usize>) -> Check {
             "whea",
             title,
             Status::Warn,
-            format!("{n} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers."),
+            format!(
+                "{n} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers."
+            ),
         ),
         None => Check::new("whea", title, Status::Info, "Could not be checked."),
     }
@@ -1461,13 +1853,18 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
         // The checked, resolved folder is the one changed.
         let target = match exclusion_target(dir, &protected_dirs(), &system_dirs()) {
             Ok(target) => target,
-            Err(reason) => bail!("Not changing a Defender exclusion for {}: {reason}.", dir.display()),
+            Err(reason) => bail!(
+                "Not changing a Defender exclusion for {}: {reason}.",
+                dir.display()
+            ),
         };
         // The folder travels as data, never as script source.
         let path = ps_string(&target);
         if id == "defender-remove" {
             elevated_powershell(&format!("Remove-MpPreference -ExclusionPath ({path})"))?;
-            return Ok("Defender exclusion removed: Windows Defender scans the shader cache again.".into());
+            return Ok(
+                "Defender exclusion removed: Windows Defender scans the shader cache again.".into(),
+            );
         }
         elevated_powershell(&format!("Add-MpPreference -ExclusionPath ({path})"))?;
         return Ok("Defender exclusion added for the shader cache folder.".into());
@@ -1484,7 +1881,10 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
             elevated_powershell(
                 "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' -Name HwSchMode -Type DWord -Value 2",
             )?;
-            Ok("Hardware-accelerated GPU scheduling turned on. Restart Windows to apply it.".into())
+            Ok(
+                "Hardware-accelerated GPU scheduling turned on. Restart Windows to apply it."
+                    .into(),
+            )
         }
         SetupFix::NvProfile(exe) => {
             if let Some(reason) = crate::cpu::incompatibility(exe) {
@@ -1493,8 +1893,12 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
             use crate::process::NvProfileAttempt;
             match crate::process::run_nvprofile_elevated(exe, root) {
                 NvProfileAttempt::Applied => Ok("NVIDIA shader cache profile applied.".into()),
-                NvProfileAttempt::Unavailable => bail!("The NVIDIA driver settings are unavailable; the shader profile was not applied."),
-                NvProfileAttempt::Failed => bail!("The NVIDIA profile was not applied (administrator approval canceled or failed)."),
+                NvProfileAttempt::Unavailable => bail!(
+                    "The NVIDIA driver settings are unavailable; the shader profile was not applied."
+                ),
+                NvProfileAttempt::Failed => bail!(
+                    "The NVIDIA profile was not applied (administrator approval canceled or failed)."
+                ),
             }
         }
         SetupFix::GpuPref(exe) => {
@@ -1554,9 +1958,15 @@ pub fn find_saves(current: &Path, extra: Option<&Path>) -> Vec<SaveSource> {
                 continue;
             }
             for sub in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
-                candidates.push((sub.path().join("data"), entry.file_name().to_string_lossy().into_owned()));
+                candidates.push((
+                    sub.path().join("data"),
+                    entry.file_name().to_string_lossy().into_owned(),
+                ));
                 for deeper in fs::read_dir(sub.path()).into_iter().flatten().flatten() {
-                    candidates.push((deeper.path().join("data"), entry.file_name().to_string_lossy().into_owned()));
+                    candidates.push((
+                        deeper.path().join("data"),
+                        entry.file_name().to_string_lossy().into_owned(),
+                    ));
                 }
             }
         }
@@ -1638,10 +2048,22 @@ mod tests {
     fn whea_count_reads_cpu_and_memory_error_ids_from_xml() {
         // (vodka PR #3512: the XML form is locale-independent; only 18/19/47
         // are CPU or RAM machine checks, and attributes must not hide the id.)
-        let event = |id: &str| format!("<Event><System><Provider Name='Microsoft-Windows-WHEA-Logger'/><EventID{id}</EventID></System></Event>");
-        let xml = [">19", " Qualifiers='0'>19", ">17", ">47", ">18", ">46", ">x"]
-            .map(event)
-            .concat();
+        let event = |id: &str| {
+            format!(
+                "<Event><System><Provider Name='Microsoft-Windows-WHEA-Logger'/><EventID{id}</EventID></System></Event>"
+            )
+        };
+        let xml = [
+            ">19",
+            " Qualifiers='0'>19",
+            ">17",
+            ">47",
+            ">18",
+            ">46",
+            ">x",
+        ]
+        .map(event)
+        .concat();
         assert_eq!(whea_count(&xml), 4);
         assert_eq!(whea_count(""), 0);
     }
@@ -1651,7 +2073,11 @@ mod tests {
         assert!(matches!(whea_check(Some(0)).status, Status::Ok));
         let warn = whea_check(Some(13));
         assert!(matches!(warn.status, Status::Warn));
-        assert!(warn.detail.starts_with("13 hardware errors"), "{}", warn.detail);
+        assert!(
+            warn.detail.starts_with("13 hardware errors"),
+            "{}",
+            warn.detail
+        );
         assert!(matches!(whea_check(None).status, Status::Info));
     }
 
@@ -1664,15 +2090,26 @@ mod tests {
         fs::write(&title, b"fixture").unwrap();
         fs::write(&launcher, b"fixture").unwrap();
 
-        for exe in [title.as_path(), launcher.as_path(), missing.as_path(), Path::new("relative.exe")] {
+        for exe in [
+            title.as_path(),
+            launcher.as_path(),
+            missing.as_path(),
+            Path::new("relative.exe"),
+        ] {
             assert!(setup_runner(exe).is_err(), "{}", exe.display());
             for id in ["nvprofile", "gpupref"] {
                 assert!(setup_fix(id, exe).is_err(), "{id}: {}", exe.display());
             }
         }
-        assert!(matches!(setup_fix("pagefile", &title), Ok(SetupFix::Pagefile)));
+        assert!(matches!(
+            setup_fix("pagefile", &title),
+            Ok(SetupFix::Pagefile)
+        ));
         assert!(matches!(setup_fix("hags", &title), Ok(SetupFix::Hags)));
-        assert!(matches!(setup_fix("shaders", &title), Ok(SetupFix::Shaders)));
+        assert!(matches!(
+            setup_fix("shaders", &title),
+            Ok(SetupFix::Shaders)
+        ));
     }
 
     #[test]
@@ -1700,32 +2137,77 @@ mod tests {
     fn defender_output_is_read() {
         let dir = Path::new(r"C:\Users\a\AppData\Roaming\app.skuza.vodka\cache");
         assert_eq!(parse_defender("rtp=none\r\n", dir), Defender::Inactive);
-        assert_eq!(parse_defender("rtp=True\r\nmode=Passive Mode\r\n", dir), Defender::Inactive);
-        assert_eq!(parse_defender("rtp=False\r\nmode=Normal\r\n", dir), Defender::Inactive);
-        assert_eq!(parse_defender("rtp=True\r\nmode=Normal\r\n", dir), Defender::Scanned);
         assert_eq!(
-            parse_defender("rtp=True\r\nmode=Normal\r\nexcl=N/A: Must be an administrator to view exclusions\r\n", dir),
+            parse_defender("rtp=True\r\nmode=Passive Mode\r\n", dir),
+            Defender::Inactive
+        );
+        assert_eq!(
+            parse_defender("rtp=False\r\nmode=Normal\r\n", dir),
+            Defender::Inactive
+        );
+        assert_eq!(
+            parse_defender("rtp=True\r\nmode=Normal\r\n", dir),
+            Defender::Scanned
+        );
+        assert_eq!(
+            parse_defender(
+                "rtp=True\r\nmode=Normal\r\nexcl=N/A: Must be an administrator to view exclusions\r\n",
+                dir
+            ),
             Defender::Unknown
         );
         assert_eq!(
-            parse_defender("rtp=True\r\nmode=\r\nexcl=D:\\x\r\nexcl=c:\\users\\A\\AppData\\Roaming\\app.skuza.vodka\\cache\\\r\n", dir),
+            parse_defender(
+                "rtp=True\r\nmode=\r\nexcl=D:\\x\r\nexcl=c:\\users\\A\\AppData\\Roaming\\app.skuza.vodka\\cache\\\r\n",
+                dir
+            ),
             Defender::Excluded
         );
         // Get-MpPreference failed: unknown, not "scanned".
-        assert_eq!(parse_defender("rtp=True\r\nmode=Normal\r\nexcl=N/A\r\n", dir), Defender::Unknown);
+        assert_eq!(
+            parse_defender("rtp=True\r\nmode=Normal\r\nexcl=N/A\r\n", dir),
+            Defender::Unknown
+        );
         // Either slash, and non-ASCII user names in any case.
-        assert_eq!(parse_defender("rtp=True\r\nmode=Normal\r\nexcl=C:/Users/a/AppData/Roaming/app.skuza.vodka/cache/\r\n", dir), Defender::Excluded);
+        assert_eq!(
+            parse_defender(
+                "rtp=True\r\nmode=Normal\r\nexcl=C:/Users/a/AppData/Roaming/app.skuza.vodka/cache/\r\n",
+                dir
+            ),
+            Defender::Excluded
+        );
         let jorg = Path::new(r"C:\Users\J\u{f6}rg\cache");
-        assert_eq!(parse_defender("rtp=True\r\nmode=Normal\r\nexcl=c:\\users\\J\u{d6}RG\\cache\r\n", jorg), Defender::Excluded);
-        assert_eq!(parse_defender("rtp=True\r\nmode=Normal\r\nexcl=C:\\Users\\Jorg\\cache\r\n", jorg), Defender::Scanned);
+        assert_eq!(
+            parse_defender(
+                "rtp=True\r\nmode=Normal\r\nexcl=c:\\users\\J\u{d6}RG\\cache\r\n",
+                jorg
+            ),
+            Defender::Excluded
+        );
+        assert_eq!(
+            parse_defender(
+                "rtp=True\r\nmode=Normal\r\nexcl=C:\\Users\\Jorg\\cache\r\n",
+                jorg
+            ),
+            Defender::Scanned
+        );
     }
 
     #[test]
     fn paths_are_cleaned_to_one_spelling() {
-        assert_eq!(clean_dir(r"C:\Users\\a\cache\").as_deref(), Some(r"C:\Users\a\cache"));
-        assert_eq!(clean_dir(r"C:/Users/a. /cache").as_deref(), Some(r"C:\Users\a\cache"));
+        assert_eq!(
+            clean_dir(r"C:\Users\\a\cache\").as_deref(),
+            Some(r"C:\Users\a\cache")
+        );
+        assert_eq!(
+            clean_dir(r"C:/Users/a. /cache").as_deref(),
+            Some(r"C:\Users\a\cache")
+        );
         assert_eq!(clean_dir(r"\\?\D:\x").as_deref(), Some(r"D:\x"));
-        assert_eq!(clean_dir(r"\\?\UNC\nas\share\x").as_deref(), Some(r"\\nas\share\x"));
+        assert_eq!(
+            clean_dir(r"\\?\UNC\nas\share\x").as_deref(),
+            Some(r"\\nas\share\x")
+        );
         assert_eq!(clean_dir("d:").as_deref(), Some(r"d:\"));
         assert_eq!(clean_dir(r"D:\\").as_deref(), Some(r"D:\"));
         assert_eq!(clean_dir("cache"), None);
@@ -1736,11 +2218,22 @@ mod tests {
 
     #[test]
     fn broad_folders_are_never_excluded() {
-        let protected = [r"C:\Users\a".to_owned(), r"C:\Users\a\AppData\Roaming".to_owned(), r"C:\Users\a\Downloads".to_owned(), r"C:\Windows".to_owned()];
+        let protected = [
+            r"C:\Users\a".to_owned(),
+            r"C:\Users\a\AppData\Roaming".to_owned(),
+            r"C:\Users\a\Downloads".to_owned(),
+            r"C:\Windows".to_owned(),
+        ];
         let system = [r"C:\Windows".to_owned(), r"C:\Program Files".to_owned()];
         let target = |d: &str| exclusion_target(Path::new(d), &protected, &system);
-        assert_eq!(target(r"C:\Users\a\AppData\Roaming\app.skuza.vodka\cache").as_deref(), Ok(r"C:\Users\a\AppData\Roaming\app.skuza.vodka\cache"));
-        assert_eq!(target(r"D:\Games\\vodka-cache\").as_deref(), Ok(r"D:\Games\vodka-cache"));
+        assert_eq!(
+            target(r"C:\Users\a\AppData\Roaming\app.skuza.vodka\cache").as_deref(),
+            Ok(r"C:\Users\a\AppData\Roaming\app.skuza.vodka\cache")
+        );
+        assert_eq!(
+            target(r"D:\Games\\vodka-cache\").as_deref(),
+            Ok(r"D:\Games\vodka-cache")
+        );
         // Shares: string checks only, resolving would touch the network.
         let unc = |d: &str| too_broad_for_exclusion(&clean_dir(d).unwrap(), &protected, &system);
         assert_eq!(unc(r"\\nas\share\cache"), None);
@@ -1749,20 +2242,55 @@ mod tests {
         for whole in [r"D:\", "d:", "D:/", r"D:\\", r"\\?\D:\"] {
             assert_eq!(target(whole), Err("it is a whole drive"), "{whole}");
         }
-        for p in [r"C:\Users", r"c:\users\A\", r"C:\Users\\a", r"C:\Users\a.", r"C:\Users\.\a", r"C:\Users\a\AppData\Roaming", r"C:\Users\a\Downloads", r"C:\Windows", r"\\?\C:\Windows"] {
+        for p in [
+            r"C:\Users",
+            r"c:\users\A\",
+            r"C:\Users\\a",
+            r"C:\Users\a.",
+            r"C:\Users\.\a",
+            r"C:\Users\a\AppData\Roaming",
+            r"C:\Users\a\Downloads",
+            r"C:\Windows",
+            r"\\?\C:\Windows",
+        ] {
             assert!(target(p).is_err(), "{p}");
         }
-        for inside in [r"C:\Windows\System32", r"C:\Program Files\Windows Defender", r"c:\program files\vodka\cache"] {
-            assert_eq!(target(inside), Err("it is inside the Windows or Program Files folder"), "{inside}");
+        for inside in [
+            r"C:\Windows\System32",
+            r"C:\Program Files\Windows Defender",
+            r"c:\program files\vodka\cache",
+        ] {
+            assert_eq!(
+                target(inside),
+                Err("it is inside the Windows or Program Files folder"),
+                "{inside}"
+            );
         }
         // Per-app caches under AppData and ProgramData stay allowed.
         assert!(target(r"C:\ProgramData\vodka\cache").is_ok());
-        assert!(target(r"C:\Program Files Cache\vodka").is_ok(), "only a prefix of the name");
-        for wild in [r"C:\*", r"C:\Win*", r"C:\Window?", r"%windir%", r"C:\Users\%USERNAME%"] {
-            assert_eq!(target(wild), Err("it contains wildcard or variable characters (* ? %)"), "{wild}");
+        assert!(
+            target(r"C:\Program Files Cache\vodka").is_ok(),
+            "only a prefix of the name"
+        );
+        for wild in [
+            r"C:\*",
+            r"C:\Win*",
+            r"C:\Window?",
+            r"%windir%",
+            r"C:\Users\%USERNAME%",
+        ] {
+            assert_eq!(
+                target(wild),
+                Err("it contains wildcard or variable characters (* ? %)"),
+                "{wild}"
+            );
         }
         for not_full in ["cache", r"D:\Games\..\", ""] {
-            assert_eq!(target(not_full), Err("it is not a full folder path"), "{not_full}");
+            assert_eq!(
+                target(not_full),
+                Err("it is not a full folder path"),
+                "{not_full}"
+            );
         }
     }
 
@@ -1776,7 +2304,10 @@ mod tests {
         assert_eq!(base64("O\u{2019}Connor".as_bytes()), "T+KAmUNvbm5vcg==");
         // Only base64 characters reach the script, whatever the path holds.
         let expr = ps_string("C:\\Users\\O\u{2019}Connor\\it's'; Write-Output pwned");
-        assert!(!expr.contains('\u{2019}') && !expr.contains("pwned"), "{expr}");
+        assert!(
+            !expr.contains('\u{2019}') && !expr.contains("pwned"),
+            "{expr}"
+        );
     }
 
     #[test]
@@ -1786,7 +2317,9 @@ mod tests {
         assert!(apply("defender-add", &cfg, Path::new(".")).is_err());
         assert!(apply("defender", &cfg, Path::new(".")).is_err());
         cfg.paths.cache_dir = PathBuf::from(r"D:\");
-        let err = apply("defender-add", &cfg, Path::new(".")).unwrap_err().to_string();
+        let err = apply("defender-add", &cfg, Path::new("."))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("whole drive"), "{err}");
     }
 
@@ -1794,11 +2327,17 @@ mod tests {
     fn raytracing_below_tier_1_1_warns_without_a_fix() {
         #[cfg(windows)]
         {
-            use windows::Win32::Graphics::Direct3D12::{D3D12_RAYTRACING_TIER_1_0, D3D12_RAYTRACING_TIER_1_1};
+            use windows::Win32::Graphics::Direct3D12::{
+                D3D12_RAYTRACING_TIER_1_0, D3D12_RAYTRACING_TIER_1_1,
+            };
             assert_eq!(RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_1_1.0);
             assert_eq!(RAYTRACING_TIER_1_0, D3D12_RAYTRACING_TIER_1_0.0);
         }
-        let facts = |tier| Facts { gpu: "GPU".into(), raytracing_tier: tier, ..Facts::default() };
+        let facts = |tier| Facts {
+            gpu: "GPU".into(),
+            raytracing_tier: tier,
+            ..Facts::default()
+        };
         let ok = check_raytracing(&facts(Some(11))).unwrap();
         assert_eq!(ok.status, Status::Ok);
         assert!(ok.detail.contains("tier 1.1"), "{}", ok.detail);
@@ -1806,11 +2345,28 @@ mod tests {
             let warn = check_raytracing(&facts(Some(tier))).unwrap();
             assert_eq!(warn.status, Status::Warn);
             assert!(warn.fix.is_none());
-            assert!(warn.detail.contains("not supported") && warn.detail.contains("black"), "{}", warn.detail);
+            assert!(
+                warn.detail.contains("not supported") && warn.detail.contains("black"),
+                "{}",
+                warn.detail
+            );
         }
-        assert!(check_raytracing(&facts(Some(10))).unwrap().detail.starts_with("DirectX Raytracing tier 1.0 only"));
-        assert!(check_raytracing(&facts(Some(0))).unwrap().detail.starts_with("No DirectX Raytracing support"));
-        assert_eq!(check_raytracing(&facts(Some(12))).unwrap().detail, "DirectX Raytracing tier 1.2: supported.");
+        assert!(
+            check_raytracing(&facts(Some(10)))
+                .unwrap()
+                .detail
+                .starts_with("DirectX Raytracing tier 1.0 only")
+        );
+        assert!(
+            check_raytracing(&facts(Some(0)))
+                .unwrap()
+                .detail
+                .starts_with("No DirectX Raytracing support")
+        );
+        assert_eq!(
+            check_raytracing(&facts(Some(12))).unwrap().detail,
+            "DirectX Raytracing tier 1.2: supported."
+        );
         assert_eq!(check_raytracing(&facts(None)).unwrap().status, Status::Info);
         assert!(check_raytracing(&Facts::default()).is_none());
     }
@@ -1819,20 +2375,36 @@ mod tests {
     fn pagefile_values_are_read() {
         assert_eq!(parse_pagefile(r"?:\pagefile.sys"), Pagefile::Managed);
         assert_eq!(parse_pagefile(r"C:\pagefile.sys 0 0"), Pagefile::Managed);
-        assert_eq!(parse_pagefile(r"C:\pagefile.sys 16 4096"), Pagefile::Custom(4096));
-        assert_eq!(parse_pagefile(r"C:\pagefile.sys 1024 2048\0D:\pagefile.sys 8192 32768"), Pagefile::Custom(34816));
+        assert_eq!(
+            parse_pagefile(r"C:\pagefile.sys 16 4096"),
+            Pagefile::Custom(4096)
+        );
+        assert_eq!(
+            parse_pagefile(r"C:\pagefile.sys 1024 2048\0D:\pagefile.sys 8192 32768"),
+            Pagefile::Custom(34816)
+        );
         assert_eq!(parse_pagefile(""), Pagefile::None);
         // Issue #236: configured non-C: managed pagefile drive is respected instead of assuming C:.
-        assert_eq!(managed_pagefile_drives(r"g:\pagefile.sys 0 0", None, "C:"), vec!["G:"]);
         assert_eq!(
-            managed_pagefile_drives(r"C:\pagefile.sys 1024 2048\0G:\pagefile.sys 0 0", None, "C:"),
+            managed_pagefile_drives(r"g:\pagefile.sys 0 0", None, "C:"),
+            vec!["G:"]
+        );
+        assert_eq!(
+            managed_pagefile_drives(
+                r"C:\pagefile.sys 1024 2048\0G:\pagefile.sys 0 0",
+                None,
+                "C:"
+            ),
             vec!["G:"]
         );
         assert_eq!(
             managed_pagefile_drives(r"?:\pagefile.sys", Some(r"\??\G:\pagefile.sys"), "C:"),
             vec!["G:"]
         );
-        assert_eq!(managed_pagefile_drives(r"?:\pagefile.sys", None, "C:"), vec!["C:"]);
+        assert_eq!(
+            managed_pagefile_drives(r"?:\pagefile.sys", None, "C:"),
+            vec!["C:"]
+        );
     }
 
     #[test]
@@ -1853,13 +2425,18 @@ mod tests {
             parse_pagefile(r"C:\pagefile.sys 16 18446744073709551615\0D:\pagefile.sys 16 4096"),
             Pagefile::Custom(u64::MAX)
         );
-        assert_eq!(parse_pagefile(r"C:\pagefile.sys 16 4096\0D:\pagefile.sys 0 0"), Pagefile::Managed);
+        assert_eq!(
+            parse_pagefile(r"C:\pagefile.sys 16 4096\0D:\pagefile.sys 0 0"),
+            Pagefile::Managed
+        );
     }
 
     #[test]
     fn reg_query_output_is_parsed() {
         let data = r"C:\pagefile.sys 16 4096\0D:\pagefile.sys 0 0";
-        let text = format!("\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    {data}\r\n\r\n");
+        let text = format!(
+            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    {data}\r\n\r\n"
+        );
         assert_eq!(parse_reg_value(&text, "PagingFiles").as_deref(), Some(data));
     }
 
@@ -1876,7 +2453,10 @@ mod tests {
         }
         for value in ["", current, "GpuPreference=20;", "OtherGpuPreference=2;"] {
             let check = gpu_pref_check(Some(value));
-            assert_eq!((check.status, check.fix), (Status::Warn, Some("Use High performance GPU")));
+            assert_eq!(
+                (check.status, check.fix),
+                (Status::Warn, Some("Use High performance GPU"))
+            );
         }
         let unreadable = gpu_pref_check(None);
         assert_eq!((unreadable.status, unreadable.fix), (Status::Info, None));
@@ -2317,11 +2897,111 @@ mod shared_tests {
 
     #[test]
     fn radeon_does_not_offer_nvidia_fixes() {
-        let facts = Facts { vendor: 0x1002, gpu: "AMD Radeon".into(), vram_gb: 12., ..Facts::default() };
+        let facts = Facts {
+            vendor: 0x1002,
+            gpu: "AMD Radeon".into(),
+            vram_gb: 12.,
+            ..Facts::default()
+        };
         let check = check_gpu(&facts);
         assert_eq!(check.status, Status::Info);
         assert!(check.fix.is_none());
         assert!(check_driver(&facts).is_none());
+    }
+
+    #[test]
+    fn live_hags_state_wins_over_registry_intent() {
+        for mode in [None, Some(0), Some(1), Some(2), Some(3)] {
+            let on = hags_status(Hags::Enabled, mode);
+            assert_eq!((on.status, on.fix), (Status::Ok, None));
+            assert!(!on.admin && !on.reboot);
+            let unsupported = hags_status(Hags::Unsupported, mode);
+            assert_eq!((unsupported.status, unsupported.fix), (Status::Info, None));
+            assert!(!unsupported.admin && !unsupported.reboot);
+            assert!(unsupported.detail.contains("does not support"));
+
+            let off = hags_status(Hags::Disabled, mode);
+            assert_eq!(off.status, Status::Warn);
+            if mode == Some(2) {
+                assert!(off.detail.contains("restart Windows"));
+                assert!(off.fix.is_none() && !off.admin && !off.reboot);
+            } else {
+                assert_eq!(off.fix, Some("Turn on"));
+                assert!(off.admin && off.reboot);
+            }
+
+            let fallback = hags_status(Hags::Unavailable, mode);
+            assert!(
+                fallback
+                    .detail
+                    .to_ascii_lowercase()
+                    .ends_with("could not be checked.")
+            );
+            assert_eq!(fallback.fix, (mode == Some(1)).then_some("Turn on"));
+            match mode {
+                Some(2) => assert_eq!(fallback.status, Status::Ok),
+                Some(1) => assert_eq!(fallback.status, Status::Warn),
+                _ => assert_eq!(fallback.status, Status::Info),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_hags_open_never_queries_or_closes() {
+        use windows::Win32::Foundation::{LUID, NTSTATUS};
+        let state = query_hags(
+            LUID::default(),
+            |_| NTSTATUS(-1),
+            |_| panic!("query after failed open"),
+            |_| panic!("close after failed open"),
+        );
+        assert_eq!(state, Hags::Unavailable);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wddm_caps_and_query_failures_close_the_opened_adapter() {
+        use windows::Wdk::Graphics::Direct3D::D3DKMT_WDDM_2_7_CAPS;
+        use windows::Win32::Foundation::{LUID, NTSTATUS};
+        let caps = |bits: Option<u32>| {
+            let mut caps = D3DKMT_WDDM_2_7_CAPS::default();
+            if let Some(bits) = bits {
+                // Union field assignment of a Copy type needs no unsafe; reads below do.
+                caps.Anonymous.Value = bits;
+            }
+            caps
+        };
+        for (bits, expected) in [
+            (None, Hags::Unavailable),
+            (Some(0b00), Hags::Unsupported),
+            (Some(0b01), Hags::Disabled),
+            (Some(0b11), Hags::Enabled),
+        ] {
+            let mut queried = false;
+            let state = query_hags(
+                LUID::default(),
+                |open| {
+                    open.hAdapter = 7;
+                    NTSTATUS(0)
+                },
+                |query| {
+                    queried = true;
+                    let buffer = query.pPrivateDriverData.cast::<D3DKMT_WDDM_2_7_CAPS>();
+                    // SAFETY: the query's own buffer, sized by the caller.
+                    unsafe {
+                        *buffer = caps(bits);
+                    }
+                    NTSTATUS(if bits.is_some() { 0 } else { -1 })
+                },
+                |close| {
+                    assert_eq!(close.hAdapter, 7);
+                    NTSTATUS(0)
+                },
+            );
+            assert_eq!(state, expected);
+            assert!(queried);
+        }
     }
 
     #[test]
@@ -2422,7 +3102,8 @@ mod shared_tests {
         let b = root.path().join("B");
         let saves = a.join(TITLE).join("saves");
         let slot = save_layout::container_dir(&saves.join("profile/title"), "SARC0001");
-        let other = save_layout::container_dir(&b.join(TITLE).join("saves/profile/title"), "SARC0002");
+        let other =
+            save_layout::container_dir(&b.join(TITLE).join("saves/profile/title"), "SARC0002");
         let write = |slot: &Path, version: &str, name: &str, blobs: &[&str], seconds: u64| {
             let path = slot.join(version);
             fs::create_dir_all(&path).unwrap();
@@ -2485,16 +3166,23 @@ mod shared_tests {
         assert_eq!(story_slots(root.path()).0, 1);
     }
 
-
     #[test]
     fn saves_import_keeps_a_backup() {
         let temp = tempfile::tempdir().unwrap();
         let larp = temp.path().join("larp").join("data");
-        let game = larp.join(TITLE).join("saves").join("0009000000000001").join("t");
+        let game = larp
+            .join(TITLE)
+            .join("saves")
+            .join("0009000000000001")
+            .join("t");
         let slot = save_layout::container_dir(&game, "SARC0001").join("v1");
         fs::create_dir_all(&slot).unwrap();
         fs::write(slot.join("0"), b"save").unwrap();
-        fs::write(slot.join("manifest"), save_layout::manifest("SARC0001", "", &["story"])).unwrap();
+        fs::write(
+            slot.join("manifest"),
+            save_layout::manifest("SARC0001", "", &["story"]),
+        )
+        .unwrap();
         let vodka = temp.path().join("vodka");
         let own = vodka.join(TITLE).join("saves").join("old");
         fs::create_dir_all(&own).unwrap();
@@ -2506,8 +3194,18 @@ mod shared_tests {
 
         let message = crate::save_import::import_saves(&larp, &vodka).unwrap();
         assert!(message.contains("Imported 2"), "{message}");
-        assert!(vodka.join(TITLE).join("saves").join("0009000000000001").is_dir());
-        let backups = fs::read_dir(vodka.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
+        assert!(
+            vodka
+                .join(TITLE)
+                .join("saves")
+                .join("0009000000000001")
+                .is_dir()
+        );
+        let backups = fs::read_dir(vodka.join(TITLE))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-"))
+            .count();
         assert_eq!(backups, 1);
     }
 
@@ -2527,9 +3225,15 @@ mod shared_tests {
             assert!(!release_shader_name(&format!("{name}.bak")));
             let foreign = dir.join(format!("0123456789abcdef.compute.{ext}"));
             fs::write(&foreign, b"foreign").unwrap();
-            assert_eq!(audit_shader_replace(&dir).foreign_files, vec![foreign.clone()]);
+            assert_eq!(
+                audit_shader_replace(&dir).foreign_files,
+                vec![foreign.clone()]
+            );
             fs::remove_file(&foreign).unwrap();
-            assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+            assert_eq!(
+                check_shader_replace(&config, temp.path()).status,
+                Status::Ok
+            );
             fs::remove_file(dir.join(&name)).unwrap();
             let check = check_shader_replace(&config, temp.path());
             assert_eq!(check.status, Status::Warn);
@@ -2552,11 +3256,17 @@ mod shared_tests {
         for name in RELEASE_SHADERS {
             fs::write(dir.join(name), b"fixture").unwrap();
         }
-        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+        assert_eq!(
+            check_shader_replace(&config, temp.path()).status,
+            Status::Ok
+        );
         for name in SHIPPED_SHADERS {
             fs::write(dir.join(name), b"fixture").unwrap();
         }
-        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+        assert_eq!(
+            check_shader_replace(&config, temp.path()).status,
+            Status::Ok
+        );
 
         fs::remove_file(dir.join(RELEASE_SHADERS[0])).unwrap();
         let check = check_shader_replace(&config, temp.path());
@@ -2564,7 +3274,11 @@ mod shared_tests {
         assert!(check.detail.contains("1 missing"));
         assert!(check.fix.is_none());
 
-        fs::write(dir.join(RELEASE_SHADERS[0].to_ascii_uppercase()), b"fixture").unwrap();
+        fs::write(
+            dir.join(RELEASE_SHADERS[0].to_ascii_uppercase()),
+            b"fixture",
+        )
+        .unwrap();
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Warn);
         assert!(check.detail.contains("1 missing"));
@@ -2573,13 +3287,24 @@ mod shared_tests {
 
     #[test]
     fn shader_replace_audit_flags_and_removes_foreign_packs() {
-        assert!(!SHIPPED_SHADERS.is_empty(), "build.rs should populate SHIPPED_SHADERS");
+        assert!(
+            !SHIPPED_SHADERS.is_empty(),
+            "build.rs should populate SHIPPED_SHADERS"
+        );
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("shader-replace");
         fs::create_dir_all(&dir).unwrap();
         let shipped = SHIPPED_SHADERS[0];
         fs::write(dir.join(shipped), b"vodka").unwrap();
-        let unrelated = ["vodka.exe", "launcher-config.json", "readme.txt", "custom.dxil", "user.views", "my.interface", "a53a7977fe762268.compute.dxil.bak"];
+        let unrelated = [
+            "vodka.exe",
+            "launcher-config.json",
+            "readme.txt",
+            "custom.dxil",
+            "user.views",
+            "my.interface",
+            "a53a7977fe762268.compute.dxil.bak",
+        ];
         for other in unrelated {
             fs::write(dir.join(other), b"keep").unwrap();
         }
@@ -2599,7 +3324,10 @@ mod shared_tests {
 
         let msg = apply("shaders", &cfg, temp.path()).unwrap();
         assert!(msg.contains("Removed 2"), "{msg}");
-        assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
+        assert!(
+            dir.join(shipped).is_file(),
+            "VODKA's shipped file must remain"
+        );
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());
         for other in unrelated {
@@ -2614,12 +3342,22 @@ mod shared_tests {
     fn a_turned_off_pagefile_is_read_as_off() {
         // With "No paging file" on every drive PagingFiles is an empty
         // REG_MULTI_SZ, and `reg query` prints no data after the type.
-        let text = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
+        let text =
+            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
         let data = parse_reg_value(text, "PagingFiles");
         assert_eq!(data.as_deref(), Some(""));
         assert_eq!(parse_pagefile(&data.unwrap()), Pagefile::None);
         // Another value that only starts with the name is not it.
-        assert_eq!(parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"), None);
-        assert_eq!(parse_reg_value("ERROR: The system was unable to find the specified registry key or value.\r\n", "PagingFiles"), None);
+        assert_eq!(
+            parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"),
+            None
+        );
+        assert_eq!(
+            parse_reg_value(
+                "ERROR: The system was unable to find the specified registry key or value.\r\n",
+                "PagingFiles"
+            ),
+            None
+        );
     }
 }

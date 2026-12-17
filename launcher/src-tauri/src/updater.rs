@@ -308,7 +308,13 @@ fn check_source(source: Source) -> Result<UpdateInfo> {
     history::release(source, None)
 }
 
-fn emit_progress(app: &AppHandle, stage: &str, message: impl Into<String>, bytes: u64, total: Option<u64>) {
+fn emit_progress(
+    app: &AppHandle,
+    stage: &str,
+    message: impl Into<String>,
+    bytes: u64,
+    total: Option<u64>,
+) {
     let _ = app.emit(
         "update-progress",
         UpdateProgress {
@@ -320,6 +326,37 @@ fn emit_progress(app: &AppHandle, stage: &str, message: impl Into<String>, bytes
     );
 }
 
+// Only for idempotent GETs before a response body or file transaction exists.
+fn retry_interrupted_get<T, E: std::error::Error + 'static>(
+    send: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    retry_interrupted_get_with(send, std::thread::sleep)
+}
+
+fn retry_interrupted_get_with<T, E: std::error::Error + 'static>(
+    mut send: impl FnMut() -> Result<T, E>,
+    wait: impl FnOnce(Duration),
+) -> Result<T, E> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    let error = match send() {
+        Ok(response) => return Ok(response),
+        Err(error) => error,
+    };
+    let mut cause: &(dyn std::error::Error + 'static) = &error;
+    loop {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>()
+            && matches!(io.kind(), BrokenPipe | ConnectionAborted | ConnectionReset)
+        {
+            // Back off once, then leave any further failure to the source fallback.
+            wait(Duration::from_millis(250));
+            return send();
+        }
+        let Some(next) = cause.source() else {
+            return Err(error);
+        };
+        cause = next;
+    }
+}
 /// Checks the release signature over the checksum file, when this build has a
 /// release key compiled in. Without one there is nothing to check against, so
 /// the update continues on the SHA-256 comparison alone.
@@ -332,7 +369,10 @@ fn verify_release_signature(client: &Client, checksums_url: &str, checksums: &[u
         return Ok(());
     }
     let signature_url = format!("{checksums_url}.sig");
-    ensure!(allowed_update_url(&signature_url), "Refusing a release signature from an unknown host");
+    ensure!(
+        allowed_update_url(&signature_url),
+        "Refusing a release signature from an unknown host"
+    );
     let response = client
         .get(&signature_url)
         .send()
@@ -342,7 +382,8 @@ fn verify_release_signature(client: &Client, checksums_url: &str, checksums: &[u
         "This release is not signed ({CHECKSUMS_NAME}.sig download returned HTTP {}). Refusing to install it.",
         response.status()
     );
-    let text = history::response_text(response, 4 * 1024).context("Reading the release signature")?;
+    let text =
+        history::response_text(response, 4 * 1024).context("Reading the release signature")?;
     signature::verify(checksums, &text).map(|_| ())
 }
 
@@ -377,19 +418,19 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let sums_resp = client
-        .get(checksums_url)
-        .send()
+    let sums_resp = retry_interrupted_get(|| client.get(checksums_url).send())
         .context("Downloading SHA256SUMS.txt")?;
     ensure!(
         sums_resp.status().is_success(),
         "SHA256SUMS.txt download returned HTTP {}",
         sums_resp.status()
     );
-    let sums_text = history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
+    let sums_text =
+        history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
     verify_release_signature(client, checksums_url, sums_text.as_bytes())?;
-    let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
-        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
+    let expected_hash = parse_checksum(&sums_text, ASSET_NAME).with_context(|| {
+        format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}")
+    })?;
 
     emit_progress(
         app,
@@ -398,16 +439,17 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let mut response = client
-        .get(asset_url)
-        .send()
+    let mut response = retry_interrupted_get(|| client.get(asset_url).send())
         .context("Downloading vodka-win64.zip")?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",
         response.status()
     );
-    ensure!(allowed_update_url(response.url().as_str()), "Unexpected download host");
+    ensure!(
+        allowed_update_url(response.url().as_str()),
+        "Unexpected download host"
+    );
     let total = response.content_length().or(info.asset_size);
     if let Some(len) = total {
         ensure!(len <= MAX_RELEASE_ZIP, "Update archive exceeds size limit");
@@ -447,7 +489,10 @@ fn download_verified_zip(
         }
     }
     if let Some(expected) = info.asset_size {
-        ensure!(downloaded == expected, "Release size differs from the published metadata");
+        ensure!(
+            downloaded == expected,
+            "Release size differs from the published metadata"
+        );
     }
     temp.flush().context("Flushing update archive")?;
     temp.as_file_mut().seek(SeekFrom::Start(0))?;
@@ -524,10 +569,20 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
             | "CHANGELOG.md",
             None,
         ) => Some(clean),
-        ("scripts", Some(file)) if file.as_os_str() == "get-runtimes.ps1" && iter.next().is_none() => Some(clean),
-        ("licenses", Some(file)) if iter.next().is_none() && matches!(
-            file.as_os_str().to_str()?, "D3D12MA-LICENSE.txt" | "D3D12MA-NOTICES.txt" | "VI-Ultrawide-CREDITS.txt"
-        ) => Some(clean),
+        ("scripts", Some(file))
+            if file.as_os_str() == "get-runtimes.ps1" && iter.next().is_none() =>
+        {
+            Some(clean)
+        }
+        ("licenses", Some(file))
+            if iter.next().is_none()
+                && matches!(
+                    file.as_os_str().to_str()?,
+                    "D3D12MA-LICENSE.txt" | "D3D12MA-NOTICES.txt" | "VI-Ultrawide-CREDITS.txt"
+                ) =>
+        {
+            Some(clean)
+        }
         ("shader-replace", Some(file)) => {
             let name = file.as_os_str().to_str()?;
             if name == "nvidia-od" {
@@ -557,16 +612,25 @@ fn shader_inventory(file: File) -> Result<BTreeSet<PathBuf>> {
         if member.is_dir() || !name.starts_with("shader-replace/") {
             continue;
         }
-        let path = allowed_release_entry(name)
-            .with_context(|| format!("Unsupported shader file {name}. Extract the complete release manually."))?;
+        let path = allowed_release_entry(name).with_context(|| {
+            format!("Unsupported shader file {name}. Extract the complete release manually.")
+        })?;
         let rel = path.strip_prefix("shader-replace")?;
-        ensure!(member.size() != 0 && name == name.to_ascii_lowercase(), "Invalid shader file {name}");
+        ensure!(
+            member.size() != 0 && name == name.to_ascii_lowercase(),
+            "Invalid shader file {name}"
+        );
         names.insert(rel.to_owned());
     }
     ensure!(!names.is_empty(), "Release is missing shader-replace");
     for name in &names {
-        let dxil = Path::new(name.file_name().context("Missing shader name")?).with_extension("dxil");
-        ensure!(names.contains(&dxil), "Orphaned shader file {}", name.display());
+        let dxil =
+            Path::new(name.file_name().context("Missing shader name")?).with_extension("dxil");
+        ensure!(
+            names.contains(&dxil),
+            "Orphaned shader file {}",
+            name.display()
+        );
     }
     Ok(names)
 }
@@ -578,7 +642,12 @@ fn restore_shader(saved: &Path, dest: &Path) -> Result<()> {
     {
         use windows::{Win32::Storage::FileSystem::MoveFileW, core::HSTRING};
         // SAFETY: both nul-terminated path strings live until the call returns.
-        unsafe { MoveFileW(&HSTRING::from(saved.as_os_str()), &HSTRING::from(dest.as_os_str())) }?;
+        unsafe {
+            MoveFileW(
+                &HSTRING::from(saved.as_os_str()),
+                &HSTRING::from(dest.as_os_str()),
+            )
+        }?;
     }
     #[cfg(not(windows))]
     fs::hard_link(saved, dest)?;
@@ -617,7 +686,10 @@ fn restart_with_clean_pack(
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;
-                ensure!(meta.file_attributes() & 0x400 == 0, "Linked nvidia-od directory");
+                ensure!(
+                    meta.file_attributes() & 0x400 == 0,
+                    "Linked nvidia-od directory"
+                );
             }
             ensure!(meta.is_dir(), "Invalid nvidia-od directory");
             if dir.join(od).try_exists()? && fs::symlink_metadata(dir.join(od))?.is_file() {
@@ -628,7 +700,9 @@ fn restart_with_clean_pack(
     if stale.is_empty() {
         return restart();
     }
-    let backup = tempfile::Builder::new().prefix("vodka-previous-shaders-").tempdir_in(root)?;
+    let backup = tempfile::Builder::new()
+        .prefix("vodka-previous-shaders-")
+        .tempdir_in(root)?;
     if stale.iter().any(|p| p == od) {
         fs::create_dir(backup.path().join("nvidia-od"))?;
     }
@@ -651,7 +725,10 @@ fn restart_with_clean_pack(
             }
         }
         if failed {
-            bail!("{error:#}. Previous shaders retained in {}", backup.keep().display());
+            bail!(
+                "{error:#}. Previous shaders retained in {}",
+                backup.keep().display()
+            );
         }
         return Err(error);
     }
@@ -684,7 +761,10 @@ impl CloseGate {
     }
 
     fn begin_install(&self) -> Result<std::sync::MutexGuard<'_, bool>> {
-        let closing = self.0.try_lock().map_err(|_| anyhow!("Another update is in progress"))?;
+        let closing = self
+            .0
+            .try_lock()
+            .map_err(|_| anyhow!("Another update is in progress"))?;
         ensure!(!*closing, "VODKA is closing");
         Ok(closing)
     }
@@ -714,7 +794,8 @@ impl UpdateTarget<'_> {
             } else {
                 ensure!(
                     self.selected.file_name().is_some_and(|name| {
-                        name.eq_ignore_ascii_case("vodka.exe") || name.eq_ignore_ascii_case("larp.exe")
+                        name.eq_ignore_ascii_case("vodka.exe")
+                            || name.eq_ignore_ascii_case("larp.exe")
                     }),
                     "Select the VODKA executable (vodka.exe)"
                 );
@@ -752,7 +833,12 @@ impl UpdateTarget<'_> {
 }
 
 /// Resolve the selected tag again. Only the official release hosts determine what to install.
-pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Option<&str>) -> Result<UpdateInfo> {
+pub fn install_and_restart(
+    app: &AppHandle,
+    base: &Path,
+    core_exe: &Path,
+    version: Option<&str>,
+) -> Result<UpdateInfo> {
     let mut info = match version {
         Some(tag) => history::rollback(tag)?,
         None => check()?,
@@ -774,7 +860,9 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
     let download = |info: &UpdateInfo| -> Result<(install::Package, BTreeSet<PathBuf>)> {
         let temp = download_verified_zip(app, &client, info, &install_dir)?;
         let shaders = shader_inventory(temp.reopen()?)?;
-        let archive = temp.reopen().context("Reopening downloaded update archive")?;
+        let archive = temp
+            .reopen()
+            .context("Reopening downloaded update archive")?;
         Ok((install::unpack(archive, version)?, shaders))
     };
     let (package, shaders) = match download(&info) {
@@ -790,8 +878,9 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
                 "Download from GitHub failed ({github:#}); the mirror does not have v{} yet",
                 info.latest_version
             );
-            let package = download(&mirror)
-                .with_context(|| format!("GitHub download failed ({github:#}), then mirror download failed"))?;
+            let package = download(&mirror).with_context(|| {
+                format!("GitHub download failed ({github:#}), then mirror download failed")
+            })?;
             info = mirror;
             package
         }
@@ -828,6 +917,85 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retry_only_broken_download_connections_once() {
+        use std::io::{Error, ErrorKind};
+        for (kind, expected) in [
+            (ErrorKind::ConnectionReset, 2),
+            (ErrorKind::ConnectionAborted, 2),
+            (ErrorKind::BrokenPipe, 2),
+            (ErrorKind::TimedOut, 1),
+            (ErrorKind::PermissionDenied, 1),
+            (ErrorKind::ConnectionRefused, 1),
+            (ErrorKind::UnexpectedEof, 1),
+            (ErrorKind::InvalidData, 1),
+        ] {
+            let mut calls = 0;
+            let mut waits = Vec::new();
+            let result = retry_interrupted_get_with(
+                || {
+                    calls += 1;
+                    Err::<(), _>(Error::from(kind))
+                },
+                |delay| waits.push(delay),
+            );
+            assert_eq!(result.unwrap_err().kind(), kind);
+            assert_eq!(calls, expected);
+            assert_eq!(waits, vec![Duration::from_millis(250); expected - 1]);
+        }
+    }
+
+    #[test]
+    fn interrupted_get_returns_the_second_result_without_retrying_again() {
+        use std::io::{Error, ErrorKind};
+        for second in [Ok(42), Err(ErrorKind::BrokenPipe)] {
+            let mut attempts = [Err(ErrorKind::ConnectionReset), second].into_iter();
+            let result = retry_interrupted_get_with(
+                || attempts.next().unwrap().map_err(Error::from),
+                |_| {},
+            );
+            assert_eq!(result.map_err(|e| e.kind()), second);
+            assert_eq!(attempts.len(), 0);
+        }
+        // HTTP errors arrive as responses. Status and body handling stay outside the retry.
+        for status in [200, 403, 503] {
+            let response = retry_interrupted_get_with(
+                || Ok::<_, Error>(status),
+                |_| panic!("unexpected backoff"),
+            );
+            assert_eq!(response.unwrap(), status);
+        }
+    }
+
+    #[test]
+    fn retry_finds_a_broken_connection_below_wrapping_errors() {
+        // reqwest reports a reset as its own error with the io::Error further down the
+        // source chain (reqwest -> hyper -> io), so only walking the chain finds it.
+        #[derive(Debug)]
+        struct Wrapped(Box<dyn std::error::Error + 'static>);
+        impl std::fmt::Display for Wrapped {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("error sending request")
+            }
+        }
+        impl std::error::Error for Wrapped {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(self.0.as_ref())
+            }
+        }
+        use std::io::{Error, ErrorKind};
+        let nested = |kind| Wrapped(Box::new(Wrapped(Box::new(Error::from(kind)))));
+        for (kind, expected) in [(ErrorKind::ConnectionReset, 2), (ErrorKind::TimedOut, 1)] {
+            let mut calls = 0;
+            let result = retry_interrupted_get(|| {
+                calls += 1;
+                Err::<(), _>(nested(kind))
+            });
+            assert!(result.is_err());
+            assert_eq!(calls, expected);
+        }
+    }
+
     #[test]
     fn cleanup_leaves_unrelated_backups_and_runners_untouched() {
         let folder = tempfile::tempdir().unwrap();
@@ -869,7 +1037,12 @@ mod tests {
         for name in ["setup.sh", "run.sh", "common.sh", "README.md"] {
             assert!(super::allowed_release_entry(&format!("linux/{name}")).is_some());
         }
-        for path in ["linux/build.sh", "linux/local.env", "linux/run.sh/extra", "linux/../run.sh"] {
+        for path in [
+            "linux/build.sh",
+            "linux/local.env",
+            "linux/run.sh/extra",
+            "linux/../run.sh",
+        ] {
             assert!(super::allowed_release_entry(path).is_none());
         }
     }
@@ -919,31 +1092,57 @@ mod tests {
         fs::write(&current, b"launcher").unwrap();
         fs::write(&runner, b"original").unwrap();
         fs::write(other.join("game.exe"), b"unrelated").unwrap();
-        let target = UpdateTarget { base, current: &current, selected: &runner, rollback: false };
+        let target = UpdateTarget {
+            base,
+            current: &current,
+            selected: &runner,
+            rollback: false,
+        };
         for path in [
             other.clone(),
             other.join("game.exe"),
             other.join("larp.exe"),
             "vodka.exe".into(),
         ] {
-            assert!(UpdateTarget { selected: &path, ..target }.root().is_err());
+            assert!(
+                UpdateTarget {
+                    selected: &path,
+                    ..target
+                }
+                .root()
+                .is_err()
+            );
         }
         let root = target.root().unwrap();
         assert_eq!(root, base.canonicalize().unwrap());
         // A valid runner in a different directory cannot authorize the original destination.
         let changed = other.join("vodka.exe");
         fs::write(&changed, b"other").unwrap();
-        let redirected = UpdateTarget { selected: &changed, ..target };
-        assert!(redirected.apply(&root, update_package(), |_| panic!()).is_err());
+        let redirected = UpdateTarget {
+            selected: &changed,
+            ..target
+        };
+        assert!(
+            redirected
+                .apply(&root, update_package(), |_| panic!())
+                .is_err()
+        );
         // Even an unchanged directory loses rollback authorization if the
         // saved external selection disappears while downloading.
         let config = base.join("launcher-config.json");
         let saved = serde_json::json!({"paths": {"larpExe": changed}});
         fs::write(&config, saved.to_string()).unwrap();
-        let rollback = UpdateTarget { rollback: true, ..redirected };
+        let rollback = UpdateTarget {
+            rollback: true,
+            ..redirected
+        };
         let external = rollback.root().unwrap();
         fs::remove_file(&config).unwrap();
-        assert!(rollback.apply(&external, update_package(), |_| panic!()).is_err());
+        assert!(
+            rollback
+                .apply(&external, update_package(), |_| panic!())
+                .is_err()
+        );
         assert_eq!(fs::read(&changed).unwrap(), b"other");
         assert_eq!(fs::read(&runner).unwrap(), b"original");
         fs::remove_file(&runner).unwrap();
@@ -965,16 +1164,26 @@ mod tests {
             if rollback {
                 fs::write(base.join("vodka.exe"), b"original").unwrap();
             }
-            let target = UpdateTarget { base, current: &current, selected: Path::new(""), rollback };
+            let target = UpdateTarget {
+                base,
+                current: &current,
+                selected: Path::new(""),
+                rollback,
+            };
             let root = target.root().unwrap();
-            target.apply(&root, update_package(), |exe| {
-                assert_eq!(exe, current);
-                assert_eq!(fs::read(append_suffix(exe, ".old")).unwrap(), b"launcher");
-                assert_eq!(fs::read(exe).unwrap(), b"replacement");
-                Ok(())
-            }).unwrap();
+            target
+                .apply(&root, update_package(), |exe| {
+                    assert_eq!(exe, current);
+                    assert_eq!(fs::read(append_suffix(exe, ".old")).unwrap(), b"launcher");
+                    assert_eq!(fs::read(exe).unwrap(), b"replacement");
+                    Ok(())
+                })
+                .unwrap();
             assert_eq!(fs::read(base.join("vodka.exe")).unwrap(), b"replacement");
-            assert_eq!(fs::read(base.join("vodka-launcher.exe")).unwrap(), b"replacement");
+            assert_eq!(
+                fs::read(base.join("vodka-launcher.exe")).unwrap(),
+                b"replacement"
+            );
             assert!(!base.join("launcher-config.json").exists());
         }
     }
@@ -994,9 +1203,13 @@ mod tests {
             fs::write(&current, b"portable").unwrap();
             fs::write(&launcher, b"old launcher").unwrap();
             let mut before = b"\xef\xbb\xbf".to_vec();
-            serde_json::to_writer(&mut before, &serde_json::json!({
-                "paths": {"larpExe": runner}, "futureSetting": true
-            })).unwrap();
+            serde_json::to_writer(
+                &mut before,
+                &serde_json::json!({
+                    "paths": {"larpExe": runner}, "futureSetting": true
+                }),
+            )
+            .unwrap();
             if saved {
                 fs::write(&config, &before).unwrap();
             }
@@ -1007,7 +1220,12 @@ mod tests {
                     assert!(!config.try_exists().unwrap());
                 }
             };
-            let target = UpdateTarget { base, current: &current, selected: &runner, rollback: false };
+            let target = UpdateTarget {
+                base,
+                current: &current,
+                selected: &runner,
+                rollback: false,
+            };
             let root = target.root().unwrap();
             let restart = |exe: &Path| {
                 assert_eq!(exe, current);
@@ -1024,10 +1242,12 @@ mod tests {
             assert_eq!(fs::read(&current).unwrap(), b"portable");
             assert_eq!(fs::read(&launcher).unwrap(), b"old launcher");
             assert!(!append_suffix(&current, ".old").exists());
-            target.apply(&root, update_package(), |exe| {
-                assert_eq!(exe, current);
-                Ok(())
-            }).unwrap();
+            target
+                .apply(&root, update_package(), |exe| {
+                    assert_eq!(exe, current);
+                    Ok(())
+                })
+                .unwrap();
             unchanged();
         }
     }
@@ -1167,7 +1387,9 @@ mod tests {
     fn legacy_core_archive_still_installs() {
         let dir = tempfile::tempdir().unwrap();
         let mut writer = zip::ZipWriter::new(tempfile::tempfile().unwrap());
-        writer.start_file("larp.exe", SimpleFileOptions::default()).unwrap();
+        writer
+            .start_file("larp.exe", SimpleFileOptions::default())
+            .unwrap();
         writer.write_all(b"legacy").unwrap();
         let (launcher, migrated) = apply_archive(writer.finish().unwrap(), dir.path()).unwrap();
         assert!(launcher.is_none() && !migrated);
@@ -1179,7 +1401,11 @@ mod tests {
         let inventory = |names: &[&str], bytes: &[u8]| {
             let mut zip = zip::ZipWriter::new(tempfile::tempfile().unwrap());
             for name in names {
-                zip.start_file(format!("shader-replace/{name}"), SimpleFileOptions::default()).unwrap();
+                zip.start_file(
+                    format!("shader-replace/{name}"),
+                    SimpleFileOptions::default(),
+                )
+                .unwrap();
                 zip.write_all(bytes).unwrap();
             }
             shader_inventory(zip.finish().unwrap())
@@ -1201,21 +1427,53 @@ mod tests {
 
     #[test]
     fn future_sidecars_keep_the_strict_audit_and_reject_unsafe_names() {
-        assert!(!crate::pcsetup::release_shader_name("0123456789abcdef.compute.meta"));
+        assert!(!crate::pcsetup::release_shader_name(
+            "0123456789abcdef.compute.meta"
+        ));
         for ext in [
-            "bak", "tmp", "old", "new", "exe", "dll", "bat", "cmd", "lnk", "vbs", "scr",
-            "com", "msi", "pif", "reg", "sh", "py", "js", "ps1", "hlsl", "dxil.bak",
-            "a", "abcdefghijklm", "meta2", "Meta", "meta ", "meta::$DATA", "méta",
+            "bak",
+            "tmp",
+            "old",
+            "new",
+            "exe",
+            "dll",
+            "bat",
+            "cmd",
+            "lnk",
+            "vbs",
+            "scr",
+            "com",
+            "msi",
+            "pif",
+            "reg",
+            "sh",
+            "py",
+            "js",
+            "ps1",
+            "hlsl",
+            "dxil.bak",
+            "a",
+            "abcdefghijklm",
+            "meta2",
+            "Meta",
+            "meta ",
+            "meta::$DATA",
+            "méta",
         ] {
             let path = format!("shader-replace/0123456789abcdef.compute.{ext}");
             assert!(allowed_release_entry(&path).is_none(), "{path}");
         }
         for name in [
-            "0123456789ABCDEF.compute.meta", "0123456789abcdef.unknown.meta",
-            "custom.compute.meta", "../0123456789abcdef.compute.meta",
+            "0123456789ABCDEF.compute.meta",
+            "0123456789abcdef.unknown.meta",
+            "custom.compute.meta",
+            "../0123456789abcdef.compute.meta",
             "nvidia-od/0123456789abcdef.compute.meta",
         ] {
-            assert!(allowed_release_entry(&format!("shader-replace/{name}")).is_none(), "{name}");
+            assert!(
+                allowed_release_entry(&format!("shader-replace/{name}")).is_none(),
+                "{name}"
+            );
         }
     }
 
@@ -1247,12 +1505,22 @@ mod tests {
                 })
             })
         };
-        assert!(apply(true, true).unwrap_err().to_string().contains("restart failed"));
+        assert!(
+            apply(true, true)
+                .unwrap_err()
+                .to_string()
+                .contains("restart failed")
+        );
         assert!(!root.join(sidecar).exists());
         apply(true, false).unwrap();
         assert_eq!(fs::read(root.join(sidecar)).unwrap(), sidecar.as_bytes());
         fs::remove_file(append_suffix(&current, ".old")).unwrap();
-        assert!(apply(false, true).unwrap_err().to_string().contains("restart failed"));
+        assert!(
+            apply(false, true)
+                .unwrap_err()
+                .to_string()
+                .contains("restart failed")
+        );
         assert_eq!(fs::read(root.join(sidecar)).unwrap(), sidecar.as_bytes());
         apply(false, false).unwrap();
         assert!(!root.join(sidecar).exists());
@@ -1281,7 +1549,11 @@ mod tests {
         fs::write(root.join("vodka.exe"), b"original core").unwrap();
         let attempt = |fail: bool| {
             let mut zip = zip::ZipWriter::new(tempfile::tempfile().unwrap());
-            for name in ["vodka-launcher.exe", "vodka.exe", &format!("shader-replace/{new}")] {
+            for name in [
+                "vodka-launcher.exe",
+                "vodka.exe",
+                &format!("shader-replace/{new}"),
+            ] {
                 zip.start_file(name, SimpleFileOptions::default()).unwrap();
                 zip.write_all(b"new").unwrap();
             }
@@ -1297,7 +1569,12 @@ mod tests {
                 })
             })
         };
-        assert!(attempt(true).unwrap_err().to_string().contains("restart failed"));
+        assert!(
+            attempt(true)
+                .unwrap_err()
+                .to_string()
+                .contains("restart failed")
+        );
         for name in stale.into_iter().chain([new]) {
             assert_eq!(fs::read(dir.join(name)).unwrap(), name.as_bytes());
         }
@@ -1307,10 +1584,19 @@ mod tests {
         for name in ["custom.dxil", "notes.txt"] {
             assert_eq!(fs::read(dir.join(name)).unwrap(), name.as_bytes());
         }
-        let backup = fs::read_dir(root).unwrap().flatten().find(|e| {
-            e.file_name().to_string_lossy().starts_with("vodka-previous-shaders-")
-        }).unwrap();
-        assert_eq!(fs::read(backup.path().join(stale[0])).unwrap(), stale[0].as_bytes());
+        let backup = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("vodka-previous-shaders-")
+            })
+            .unwrap();
+        assert_eq!(
+            fs::read(backup.path().join(stale[0])).unwrap(),
+            stale[0].as_bytes()
+        );
     }
 
     #[test]
@@ -1361,8 +1647,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shaders = dir.path().join("shader-replace");
         fs::create_dir(&shaders).unwrap();
-        let retired = ["adc5c689b0552cc2.mesh.dxil", "adc5c689b0552cc2.mesh.views", "adc5c689b0552cc2.mesh.interface"];
-        let custom = ["notes.txt", "custom.dxil", "0123456789abcdef.pixel.dxil.bak", "not-a-valid-hash.pixel.dxil"];
+        let retired = [
+            "adc5c689b0552cc2.mesh.dxil",
+            "adc5c689b0552cc2.mesh.views",
+            "adc5c689b0552cc2.mesh.interface",
+        ];
+        let custom = [
+            "notes.txt",
+            "custom.dxil",
+            "0123456789abcdef.pixel.dxil.bak",
+            "not-a-valid-hash.pixel.dxil",
+        ];
         for name in retired.into_iter().chain(custom) {
             fs::write(shaders.join(name), b"old").unwrap();
         }
@@ -1395,9 +1690,16 @@ mod tests {
             apply_archive(File::open(&zip_path).unwrap(), dir.path()).unwrap();
         assert!(installed_vodka);
         assert_eq!(launcher.as_deref(), Some(b"NEW-LAUNCHER".as_slice()));
-        assert_eq!(fs::read(dir.path().join("vodka.exe")).unwrap(), b"NEW-VODKA-CORE");
         assert_eq!(
-            fs::read(dir.path().join("shader-replace/0123456789abcdef.pixel.dxil")).unwrap(),
+            fs::read(dir.path().join("vodka.exe")).unwrap(),
+            b"NEW-VODKA-CORE"
+        );
+        assert_eq!(
+            fs::read(
+                dir.path()
+                    .join("shader-replace/0123456789abcdef.pixel.dxil")
+            )
+            .unwrap(),
             b"SHADER"
         );
         // User data untouched!
@@ -1425,10 +1727,16 @@ mod tests {
         ));
         // The mirror's asset redirect target (vodka #2490): allowed as a final
         // URL, still inside the SHA256 + signature-verified download pipeline.
-        assert!(allowed_update_url("https://lucia.st/git/skuza/vodka/v0.7.3/14258/SHA256SUMS.txt"));
+        assert!(allowed_update_url(
+            "https://lucia.st/git/skuza/vodka/v0.7.3/14258/SHA256SUMS.txt"
+        ));
         assert!(!allowed_update_url("https://lucia.st.evil.example/x.zip"));
-        assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
-        assert!(!allowed_update_url("https://evil.example.com/vodka-win64.zip"));
+        assert!(!allowed_update_url(
+            "https://git.gtahub.st.evil.example/x.zip"
+        ));
+        assert!(!allowed_update_url(
+            "https://evil.example.com/vodka-win64.zip"
+        ));
     }
 
     /// Network: `cargo test -- --ignored mirror_release_is_usable`.
@@ -1438,7 +1746,14 @@ mod tests {
         let info = check_source(Source::Mirror).expect("mirror answers");
         assert_eq!(info.source, "git.gtahub.st");
         assert!(info.asset_url.as_deref().is_some_and(allowed_update_url));
-        assert!(info.checksums_url.as_deref().is_some_and(allowed_update_url));
-        println!("mirror latest v{} {:?}", info.latest_version, info.asset_url);
+        assert!(
+            info.checksums_url
+                .as_deref()
+                .is_some_and(allowed_update_url)
+        );
+        println!(
+            "mirror latest v{} {:?}",
+            info.latest_version, info.asset_url
+        );
     }
 }

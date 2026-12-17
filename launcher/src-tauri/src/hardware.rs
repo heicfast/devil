@@ -229,16 +229,31 @@ fn cpu() -> Option<Cpu> {
         if max_ext >= 0x8000_0004 {
             for leaf in 0x8000_0002..=0x8000_0004 {
                 let raw = __cpuid(leaf);
-                bytes.extend([raw.eax, raw.ebx, raw.ecx, raw.edx].map(|d| d.to_le_bytes()).concat());
+                bytes.extend(
+                    [raw.eax, raw.ebx, raw.ecx, raw.edx]
+                        .map(|d| d.to_le_bytes())
+                        .concat(),
+                );
             }
         }
-        String::from_utf8_lossy(&bytes).trim_matches(['\0', ' ']).trim().to_owned()
+        String::from_utf8_lossy(&bytes)
+            .trim_matches(['\0', ' '])
+            .trim()
+            .to_owned()
     };
     let leaf1 = __cpuid(1);
-    let leaf7_0 = if max_basic >= 7 { __cpuid_count(7, 0) } else { return None };
+    let leaf7_0 = if max_basic >= 7 {
+        __cpuid_count(7, 0)
+    } else {
+        return None;
+    };
     // The Hybrid bit (leaf 7.0's EDX[15]) and the leaf 0x1F/0x1A walk are
     // the runtime reader's; see `larp-core` `cpu.rs`.
-    let hybrid = if leaf7_0.edx & (1 << 15) != 0 { hybrid_topology(max_basic) } else { None };
+    let hybrid = if leaf7_0.edx & (1 << 15) != 0 {
+        hybrid_topology(max_basic)
+    } else {
+        None
+    };
     let osxsave = leaf1.ecx & (1 << 27) != 0;
     let xcr0: u64 = if osxsave {
         // SAFETY: OSXSAVE says the OS enables XGETBV; index 0 is XCR0.
@@ -247,7 +262,11 @@ fn cpu() -> Option<Cpu> {
         0
     };
     let avx2 = xcr0 & 0b110 == 0b110 && leaf1.ecx & (1 << 28) != 0 && leaf7_0.ebx & (1 << 5) != 0;
-    Some(Cpu { brand, avx2, hybrid })
+    Some(Cpu {
+        brand,
+        avx2,
+        hybrid,
+    })
 }
 
 #[cfg(not(target_arch = "x86_64"))]
@@ -316,12 +335,17 @@ fn process_affinity() -> u64 {
     // SAFETY: kernel32's plain handles and out-parameters.
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
-        fn GetProcessAffinityMask(process: isize, process_mask: *mut usize, system_mask: *mut usize) -> i32;
+        fn GetProcessAffinityMask(
+            process: isize,
+            process_mask: *mut usize,
+            system_mask: *mut usize,
+        ) -> i32;
     }
     let mut process_mask = 0usize;
     let mut system_mask = 0usize;
     // SAFETY: both point at sized locals; the handle is the process's own.
-    let ok = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut process_mask, &mut system_mask) };
+    let ok =
+        unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut process_mask, &mut system_mask) };
     if ok != 0 { process_mask as u64 } else { 0 }
 }
 
@@ -336,7 +360,11 @@ fn process_affinity() -> u64 {
     let mut mask = [0u8; 128];
     // SAFETY: see above.
     let ok = unsafe { sched_getaffinity(0, mask.len(), mask.as_mut_ptr()) };
-    if ok == 0 { u64::from_le_bytes(mask[..8].try_into().unwrap()) } else { 0 }
+    if ok == 0 {
+        u64::from_le_bytes(mask[..8].try_into().unwrap())
+    } else {
+        0
+    }
 }
 
 /// Pins the calling thread to one logical processor of the mask

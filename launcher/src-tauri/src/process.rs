@@ -487,10 +487,17 @@ const NATIVE_MODS_OVERRIDE: &str = "LARP_NO_MODS";
 /// needs `LARP_LOG_FILE` — without them a crash on the player's path left
 /// neither. The dump folder keeps the newest five.
 fn prune_crash_dumps(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     let mut dumps: Vec<_> = entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dmp")))
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dmp"))
+        })
         .filter_map(|entry| {
             let modified = entry.metadata().ok()?.modified().ok()?;
             Some((modified, entry.path()))
@@ -499,7 +506,10 @@ fn prune_crash_dumps(dir: &Path) {
     dumps.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     for (_, path) in dumps.into_iter().skip(5) {
         if let Err(error) = fs::remove_file(&path) {
-            eprintln!("could not prune the old crash dump {}: {error}", path.display());
+            eprintln!(
+                "could not prune the old crash dump {}: {error}",
+                path.display()
+            );
         }
     }
 }
@@ -507,10 +517,17 @@ fn prune_crash_dumps(dir: &Path) {
 /// How many crash dumps the folder holds right now, so a failed run can
 /// tell whether it wrote one.
 fn crash_dump_count(data_dir: &Path) -> usize {
-    let Ok(entries) = fs::read_dir(data_dir.join("logs")) else { return 0 };
+    let Ok(entries) = fs::read_dir(data_dir.join("logs")) else {
+        return 0;
+    };
     entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dmp")))
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dmp"))
+        })
         .count()
 }
 
@@ -569,7 +586,11 @@ fn prepare_command_for_adapter(
         let logs = paths.data_dir.join("logs");
         if fs::create_dir_all(&logs).is_ok() {
             prune_crash_dumps(&logs);
-            let name = if kind == Kind::Play { "play" } else { "shaders" };
+            let name = if kind == Kind::Play {
+                "play"
+            } else {
+                "shaders"
+            };
             child
                 .env("LARP_LOG_FILE", logs.join(format!("{name}.log")))
                 .env("LARP_CRASH_DUMP_DIR", &logs);
@@ -766,10 +787,7 @@ fn prepare_command_for_adapter(
             "LARP_LAZY_PIPELINES",
             if launch.lazy_pipelines { "1" } else { "0" },
         )
-        .env(
-            "LARP_VRAM_8GB",
-            if launch.vram_8gb { "1" } else { "0" },
-        )
+        .env("LARP_VRAM_8GB", if launch.vram_8gb { "1" } else { "0" })
         .env(
             "LARP_PERF_OVERLAY",
             if launch.perf_overlay { "1" } else { "0" },
@@ -1166,9 +1184,12 @@ impl Diagnostics {
             self.terminal_backtrace = true;
             return;
         }
-        if self.terminal_backtrace && lower.starts_with(' ')
+        if self.terminal_backtrace
+            && lower.starts_with(' ')
             && (trimmed.strip_prefix("at ").is_some_and(|s| s.contains(':'))
-                || trimmed.split_once(": ").is_some_and(|(n, _)| n.parse::<u32>().is_ok()))
+                || trimmed
+                    .split_once(": ")
+                    .is_some_and(|(n, _)| n.parse::<u32>().is_ok()))
         {
             return;
         }
@@ -1623,9 +1644,7 @@ impl Runner {
 
         if output.status.kind == Kind::Play {
             output.message("Game running");
-            if minimize_window
-                && let Some(window) = output.app.get_webview_window("main")
-            {
+            if minimize_window && let Some(window) = output.app.get_webview_window("main") {
                 let _ = window.minimize();
             }
         } else if output.status.kind == Kind::Profile {
@@ -1822,7 +1841,8 @@ fn primary_exception(exit: u32, lower: &str) -> Option<(u32, Option<(&str, u64)>
     }
     let site = location.split_whitespace().next().and_then(|token| {
         let (module, offset) = token.rsplit_once("+0x")?;
-        if token.len() > 120 || module.is_empty() || !offset.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if token.len() > 120 || module.is_empty() || !offset.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return None;
         }
         Some((module, u64::from_str_radix(offset, 16).ok()?))
@@ -1869,9 +1889,8 @@ fn preparation_checkpoint(
     }
     let lower = fault.join("\n").to_ascii_lowercase();
     let (code, site) = primary_exception(exit, &lower).unwrap_or((exit, fault_site(&lower, exit)));
-    let mut line = format!(
-        "Shader preparation stopped: last progress {done}/{total}, exit 0x{exit:08X}"
-    );
+    let mut line =
+        format!("Shader preparation stopped: last progress {done}/{total}, exit 0x{exit:08X}");
     if code != exit {
         line.push_str(&format!(", exception 0x{code:08X}"));
     }
@@ -2177,11 +2196,17 @@ mod tests {
         let fault = ["larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x1285ed1".to_owned()];
         let exit = Some(0xc0000409_u32 as i32);
         let note = preparation_checkpoint(exit, Some(21912), Some(25985), &fault).unwrap();
-        assert!(note.contains("21912/25985, exit 0xC0000409, exception 0xC0000005"), "{note}");
+        assert!(
+            note.contains("21912/25985, exit 0xC0000409, exception 0xC0000005"),
+            "{note}"
+        );
         assert!(note.ends_with("nvwgf2umx.dll+0x1285ed1"), "{note}");
         let other = preparation_checkpoint(Some(1), Some(4), Some(4), &fault).unwrap();
         assert!(!other.contains("nvwgf2umx"), "{other}");
-        assert_eq!(preparation_checkpoint(Some(0), Some(4), Some(4), &fault), None);
+        assert_eq!(
+            preparation_checkpoint(Some(0), Some(4), Some(4), &fault),
+            None
+        );
         assert_eq!(preparation_checkpoint(exit, None, Some(4), &fault), None);
         assert_eq!(preparation_checkpoint(exit, Some(5), Some(4), &fault), None);
         assert_eq!(preparation_checkpoint(exit, Some(0), Some(0), &fault), None);
@@ -2190,10 +2215,19 @@ mod tests {
     #[test]
     fn profile_command_noop_is_distinct_from_an_applied_profile() {
         // (PR #3548, adapted: exit 3 is unavailable, not success.)
-        assert_eq!(NvProfileAttempt::from_exit_code(Some(0)), NvProfileAttempt::Applied);
-        assert_eq!(NvProfileAttempt::from_exit_code(Some(3)), NvProfileAttempt::Unavailable);
+        assert_eq!(
+            NvProfileAttempt::from_exit_code(Some(0)),
+            NvProfileAttempt::Applied
+        );
+        assert_eq!(
+            NvProfileAttempt::from_exit_code(Some(3)),
+            NvProfileAttempt::Unavailable
+        );
         for code in [None, Some(1), Some(2), Some(1223)] {
-            assert_eq!(NvProfileAttempt::from_exit_code(code), NvProfileAttempt::Failed);
+            assert_eq!(
+                NvProfileAttempt::from_exit_code(code),
+                NvProfileAttempt::Failed
+            );
         }
     }
 
@@ -2494,7 +2528,10 @@ mod tests {
             assert_eq!(recovery(Kind::Shaders, 1, &[text]), Some(expected));
             assert_eq!(recovery(Kind::Shaders, 1, &[HOST, text]), Some(expected));
             assert_eq!(recovery(Kind::Shaders, 0, &[text]), None);
-            assert_eq!(recovery(Kind::Shaders, 1, &[text, "Error: missing file"]), None);
+            assert_eq!(
+                recovery(Kind::Shaders, 1, &[text, "Error: missing file"]),
+                None
+            );
             for quoted in [
                 format!("title said: {text}"),
                 format!("INFO title: {text}"),
@@ -2529,7 +2566,10 @@ mod tests {
             "   1: vodka::main",
         ];
         for kind in [Kind::Shaders, Kind::Play] {
-            assert_eq!(recovery(kind, 1, &frames), Some(StartupError::D3d12(0x8000_4005)));
+            assert_eq!(
+                recovery(kind, 1, &frames),
+                Some(StartupError::D3d12(0x8000_4005))
+            );
             for other in ["Error: missing file", "   unrelated warning", THROW] {
                 let mut lines = frames.to_vec();
                 lines.push(other);
@@ -2691,7 +2731,10 @@ mod tests {
         assert!(hardware_error_hint(access, || true).is_some_and(|m| m.contains("WHEA-Logger")));
         assert!(hardware_error_hint(illegal, || true).is_some());
         assert_eq!(hardware_error_hint(access, || false), None);
-        assert_eq!(hardware_error_hint(Some(0xC000_0409_u32 as i32), || panic!("not queried")), None);
+        assert_eq!(
+            hardware_error_hint(Some(0xC000_0409_u32 as i32), || panic!("not queried")),
+            None
+        );
         assert_eq!(hardware_error_hint(None, || panic!("not queried")), None);
     }
 
@@ -2770,9 +2813,15 @@ mod tests {
         // DRED list truncated past the launcher's line limit cannot hide it —
         // and no other field may be searched for a lookalike.)
         let line = "larp: host GPU failure: removed_hr=0x887A0006; adapter=10DE:0ABC; breadcrumbs [truncated]";
-        assert_eq!(removal_reason(line), Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)"));
+        assert_eq!(
+            removal_reason(line),
+            Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)")
+        );
         assert_eq!(removal_reason(&line.replace("0006;", "00060;")), None);
-        assert_eq!(removal_reason(&line.replace("removed_hr", "debug layer: removed_hr")), None);
+        assert_eq!(
+            removal_reason(&line.replace("removed_hr", "debug layer: removed_hr")),
+            None
+        );
         assert_eq!(removal_reason(&line.replace("0006;", "0005;")), None);
     }
 
@@ -2785,12 +2834,18 @@ mod tests {
         let generic = removed(&[]);
         assert_eq!(removed(&[GPU_HUNG]), HUNG_NOTICE);
         assert_eq!(removed(&[&reset]), RESET_NOTICE);
-        let internal = GPU_HUNG.replace("Fehler (0x887A0006)", "Problema interno del driver (0x887A0020)");
+        let internal = GPU_HUNG.replace(
+            "Fehler (0x887A0006)",
+            "Problema interno del driver (0x887A0020)",
+        );
         assert_eq!(
             removed(&[&internal]),
             "GPU failure (0x887A0005). DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)."
         );
-        assert_eq!(removed(&[&internal.replace("887A0020", "887A00200")]), generic);
+        assert_eq!(
+            removed(&[&internal.replace("887A0020", "887A00200")]),
+            generic
+        );
         let quoted = format!("  title said: {GPU_HUNG}");
         let header = reset.split_once("; no debug layer").unwrap().0;
         let debug = format!("{header}; debug layer: previous error (0x887A0006)");
@@ -2871,7 +2926,10 @@ mod tests {
         let generic = diagnose("", &[]);
         assert_eq!(diagnose(&stale, &[]), generic);
         assert_eq!(diagnose(&current, &[]), (RESET_NOTICE.into(), None, None));
-        assert_eq!(diagnose(&current, &[GPU_HUNG]), (HUNG_NOTICE.into(), None, None));
+        assert_eq!(
+            diagnose(&current, &[GPU_HUNG]),
+            (HUNG_NOTICE.into(), None, None)
+        );
         assert_eq!(diagnose(&current, &[GPU_HUNG, BREAK]), generic);
         assert_eq!(
             diagnose(&current, &["larp: host GPU failure: unknown"]),
@@ -3492,8 +3550,7 @@ mod tests {
             (None, "hardware"),
         ] {
             let guard = input.map(|v| test_env_guard("LARP_RT", v));
-            let child =
-                prepare_command_for_adapter(&cfg, root, Kind::Shaders, None).unwrap();
+            let child = prepare_command_for_adapter(&cfg, root, Kind::Shaders, None).unwrap();
             assert_eq!(
                 child_env(&child, "LARP_RT").and_then(|v| v.to_str()),
                 Some(mode),
@@ -3520,14 +3577,7 @@ mod tests {
                 assert_eq!(child_env(&prep, key), Some(value), "{key}");
             }
         };
-        check(
-            &cfg,
-            &[
-                "LARP_RT",
-                "LARP_ULTRAWIDE",
-                "LARP_DLSS_PATH",
-            ],
-        );
+        check(&cfg, &["LARP_RT", "LARP_ULTRAWIDE", "LARP_DLSS_PATH"]);
 
         for (dir, file) in [
             ("streamline", "sl.interposer.dll"),
@@ -3752,7 +3802,8 @@ mod tests {
             "[overlay]\nFirstLaunchMenuShown = 1\ntogglekey = 8\n"
         );
         assert_eq!(
-            mfg_menu_marked_seen("[Overlay]\r\nFirstLaunchMenuShown=0\r\nToggleKey = 119\r\n").unwrap(),
+            mfg_menu_marked_seen("[Overlay]\r\nFirstLaunchMenuShown=0\r\nToggleKey = 119\r\n")
+                .unwrap(),
             "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey = 119\r\n"
         );
         // Commented-out keys are not keys: the seed lands after them.
