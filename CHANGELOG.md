@@ -4,11 +4,11 @@
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
 preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
-shader rebuild from any of the 567 commits in this range. The warm manifest
+shader rebuild from any of the 568 commits in this range. The warm manifest
 carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
 wave 1 re-verified the pins for this fork's replacement set).
 
-This is the fork's first stable release: 567 commits since v0.7.1, 464 files
+This is the fork's first stable release: 568 commits since v0.7.1, 464 files
 changed (+141.0k / -31.9k lines), one pinned toolchain (rustc 1.98.1, MSVC +
 windows-gnu), and a CI that now validates every pushed commit end to end —
 release build, tests, clippy `-D warnings`, packaging, signer, and the

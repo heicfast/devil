@@ -2282,7 +2282,9 @@ mod tests {
         base.needs_wide = true;
         let mut wide = test_file(2);
         wide.views = base.views.clone();
-        let with_wide = super::File { wide: Some(Box::new(wide)), ..base };
+        let mut with_wide = test_file(1);
+        with_wide.needs_wide = true;
+        with_wide.wide = Some(Box::new(wide));
         let hash = "0aa7934094794dbf";
         assert!(super::pick_for_heap(false, hash, "compute", &base).is_some());
         assert!(super::pick_for_heap(true, hash, "compute", &base).is_none());
