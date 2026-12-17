@@ -263,6 +263,38 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_SKIP_NEW_MS",
     // The size of whole buffers for streamed geometry: memory, not descriptions.
     "LARP_PIECES_WHOLE_MB",
+    // The 16B runtime-only audit's knob set, re-verified by read site (never by
+    // name): the present chain runs outside pipeline descriptions (session 16B's
+    // lost a7da2b4, recovered). Pacing and frame generation choose what runs a
+    // frame, not what a blob is named after.
+    "LARP_EVEN_PACING",
+    "LARP_FG_PACE_MADE",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
+    "LARP_MFG_STREAMLINE_MOST",
+    "LARP_MVFG_OFF",
+    "LARP_DEFER_UPSCALER_RESET",
+    "LARP_REFLEX",
+    "LARP_HDR",
+    // Worker scheduling: how many threads and how long they hold staging.
+    "LARP_JOIN_WAKE",
+    "LARP_DSTORAGE_WORKERS",
+    "LARP_STAGING_IDLE_MS",
+    "LARP_CARD_WAIT",
+    "LARP_CARD_WAIT_BOUND_S",
+    "LARP_XMA_HOLD_MS",
+    "LARP_XMA_REFILL",
+    // Cache management: where the caches live and when old entries go.
+    "LARP_CACHE_DIR",
+    "LARP_CACHE_MAX_AGE_DAYS",
+    "LARP_CACHE_PRUNE",
+    "LARP_CRASH_DUMP_DIR",
+    // Diagnostics: instruments record, never reshape.
+    "LARP_PIX",
+    "LARP_NAME_OBJECTS",
+    "LARP_GPU_TIMING",
+    "LARP_VRAM_TRACE",
+    "LARP_RECORD",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
