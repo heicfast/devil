@@ -1489,7 +1489,17 @@ fn affects_blobs(key: &OsStr) -> bool {
     key.starts_with("LARP_")
         && !RUNTIME_ONLY.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        // Raw spellings already represented by the resolved translation
+        // settings: `LARP_HOST_FLOAT` is hashed as effective bits and
+        // `LARP_HOST_NVIDIA` as the probed host vendor (the latter is only
+        // used by the offline translate command, not runtime device
+        // selection) — re-hashing the raw spellings would invalidate a
+        // warm manifest that is still true (larpcity 3c9c2d918, ported).
+        && !TRANSLATION_SETTINGS_ENV.contains(&key.as_str())
 }
+
+/// Raw spellings already represented by the resolved translation settings.
+const TRANSLATION_SETTINGS_ENV: &[&str] = &["LARP_HOST_FLOAT", "LARP_HOST_NVIDIA"];
 
 /// Those of `vars` that [`affects_blobs`], sorted by name and value.
 fn blob_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -1504,6 +1514,23 @@ fn blob_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(Vec<u8>, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_translation_settings_are_not_hashed_again_as_raw_environment() {
+        for name in super::TRANSLATION_SETTINGS_ENV {
+            let lowercase = name.to_ascii_lowercase();
+            for key in [*name, lowercase.as_str()] {
+                assert!(
+                    blob_env([(OsString::from(key), OsString::from("1"))].into_iter()).is_empty(),
+                    "{key} must be represented by resolved translation settings"
+                );
+            }
+        }
+        assert_eq!(
+            blob_env([(OsString::from("LARP_X"), OsString::from("1"))].into_iter()).len(),
+            1
+        );
+    }
 
     fn parts() -> Parts {
         Parts {
