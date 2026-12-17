@@ -431,6 +431,8 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
 /// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
 const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_LOG",
+    "LARP_LOG_FILE",
+    "LARP_CRASH_DUMP_DIR",
     "LARP_GAME_DIR",
     "LARP_CACHE_DIR",
     "LARP_SHADER_REPLACE",
@@ -479,6 +481,38 @@ fn is_managed_larp_env(upper_name: &str) -> bool {
 
 const NATIVE_MODS_OVERRIDE: &str = "LARP_NO_MODS";
 
+/// The launcher crash-dump activation (16B's lost b33a54d, recovered):
+/// the runtime's minidump needs `LARP_CRASH_DUMP_DIR` to fire, and its log
+/// needs `LARP_LOG_FILE` — without them a crash on the player's path left
+/// neither. The dump folder keeps the newest five.
+fn prune_crash_dumps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut dumps: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dmp")))
+        .filter_map(|entry| {
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect();
+    dumps.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in dumps.into_iter().skip(5) {
+        if let Err(error) = fs::remove_file(&path) {
+            eprintln!("could not prune the old crash dump {}: {error}", path.display());
+        }
+    }
+}
+
+/// How many crash dumps the folder holds right now, so a failed run can
+/// tell whether it wrote one.
+fn crash_dump_count(data_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(data_dir.join("logs")) else { return 0 };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dmp")))
+        .count()
+}
+
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     prepare_command_for_adapter(config, root, kind, std::env::var_os("LARP_WARP").as_deref())
 }
@@ -526,6 +560,20 @@ fn prepare_command_for_adapter(
     child
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
+    // Every run leaves its own log the runtime truncates per start, and the
+    // folder it lives in homes the runtime's minidump beside it (the kinds
+    // keep separate names so neither erases the other's evidence; the
+    // newest five dumps are kept — pruned before each run).
+    if matches!(kind, Kind::Play | Kind::Shaders) && !paths.data_dir.as_os_str().is_empty() {
+        let logs = paths.data_dir.join("logs");
+        if fs::create_dir_all(&logs).is_ok() {
+            prune_crash_dumps(&logs);
+            let name = if kind == Kind::Play { "play" } else { "shaders" };
+            child
+                .env("LARP_LOG_FILE", logs.join(format!("{name}.log")))
+                .env("LARP_CRASH_DUMP_DIR", &logs);
+        }
+    }
     let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
     let shader_replace = if !paths.shader_replace.as_os_str().is_empty() {
         if !paths.shader_replace.is_dir() {
@@ -1351,6 +1399,9 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            // A failed run that wrote a minidump names it in the notes; the
+            // count is taken before the child starts.
+            let dumps_before = crash_dump_count(&config.paths.data_dir);
             let result = runner.run(first, &config, &root, nvidia, &mut output);
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
@@ -1393,6 +1444,16 @@ impl Runner {
                         output.status.failed = true;
                         if kind == Kind::Play && device_removal(report.exit.code()) {
                             mark_safe_start(&config.paths.data_dir);
+                        }
+                        if !report.exit.success()
+                            && kind != Kind::Profile
+                            && crash_dump_count(&config.paths.data_dir) > dumps_before
+                        {
+                            let logs = config.paths.data_dir.join("logs");
+                            output.note(format!(
+                                "The run wrote a crash dump: {}. Attach it to any report.",
+                                logs.display()
+                            ));
                         }
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
@@ -2050,6 +2111,34 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_dumps_prune_to_the_newest_five_and_count_grows() {
+        // (16B's lost b33a54d, recovered: the folder keeps the newest five
+        // dumps, pruned before each run, and the failed-run note rides on
+        // the count growing.)
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        assert_eq!(crash_dump_count(temp.path()), 0);
+        for i in 0..7 {
+            let dump = logs.join(format!("crash-{i}.dmp"));
+            fs::write(&dump, b"").unwrap();
+            // Distinct mtimes: the newest five must be 2..6, so 0 and 1 go.
+            let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i);
+            let file = std::fs::File::options().write(true).open(&dump).unwrap();
+            file.set_modified(at).unwrap();
+        }
+        prune_crash_dumps(&logs);
+        assert_eq!(crash_dump_count(temp.path()), 5);
+        assert!(!logs.join("crash-0.dmp").exists());
+        assert!(!logs.join("crash-1.dmp").exists());
+        assert!(logs.join("crash-6.dmp").exists());
+        // Anything else in the folder is not a dump to prune.
+        fs::write(logs.join("play.log"), b"log").unwrap();
+        prune_crash_dumps(&logs);
+        assert!(logs.join("play.log").exists());
+    }
 
     #[test]
     fn safe_start_arms_on_device_removal_only_and_takes_once() {
