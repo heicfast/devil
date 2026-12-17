@@ -253,20 +253,30 @@ impl SystemCommitMib {
     }
 }
 
+/// A mebibyte, as the line's units.
+const MIB: u64 = 1 << 20;
+
 /// The system's commit now, or `None` if Windows does not say.
+///
+/// `GlobalMemoryStatusEx`, not `K32GetPerformanceInfo`: the two give the
+/// same commit numbers, but the performance-information call also counts
+/// every process, thread and handle — 4 ms a call with 380 processes —
+/// and pipeline creations read this (larpcity 8f9c7e96b, ported).
 #[cfg(windows)]
 pub fn system_commit_mib() -> Option<SystemCommitMib> {
-    use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
-    let mut info = PERFORMANCE_INFORMATION {
-        cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the pointer and size describe `info`, a writable
-    // PERFORMANCE_INFORMATION on this stack.
-    if unsafe { K32GetPerformanceInfo(&mut info, info.cb) } == 0 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in; dwLength set to its size first.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPageFile == 0 {
         return None;
     }
-    SystemCommitMib::from_pages(info.CommitTotal, info.CommitLimit, info.PageSize)
+    let committed = m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile);
+    Some(SystemCommitMib {
+        committed_mib: committed / MIB,
+        limit_mib: m.ullTotalPageFile / MIB,
+    })
 }
 
 /// The system's commit now: never known outside Windows.
