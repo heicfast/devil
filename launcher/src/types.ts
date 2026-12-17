@@ -131,6 +131,8 @@ export interface Hardware {
   gpu: string | null
   vendorId: number | null
   vramBytes: number | null
+  /** The legacy driver label of the preferred adapter (`572.42`), when the backend reports it. */
+  driver?: string
   driverVersion?: string
   additionalAdapters?: { gpu: string, vramBytes: number, driverVersion?: string }[]
   logicalCores: number

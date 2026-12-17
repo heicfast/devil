@@ -32,7 +32,9 @@ fn main() {
     names.push(SHADOW_OD);
     names.sort_unstable();
     assert!(
-        names.iter().all(|n| SHIPPED_SHADERS.binary_search(n).is_ok() || *n == SHADOW_OD),
+        names
+            .iter()
+            .all(|n| SHIPPED_SHADERS.binary_search(n).is_ok() || *n == SHADOW_OD),
         "the release list has a name the shipped list lacks"
     );
     let mut pack = sha2::Sha256::new();

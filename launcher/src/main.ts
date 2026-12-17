@@ -1449,7 +1449,10 @@ function cpuLine(): string {
 function renderFactsBarInner(): string {
   const gpuShort = compactGpuName(hardware?.gpu)
   const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : ''
-  const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
+  // The backend's own driver version beats the setup check's text: it
+  // exists even before the checks ran and names the preferred adapter.
+  const driver = hardware?.driverVersion ?? hardware?.driver ?? ''
+  const gpuLine = [vram ? `${gpuShort} · ${vram}` : gpuShort, driver].filter(Boolean).join(' · ')
   const cpu = cpuLine()
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : t('Not set')
   const { verified: verifiedCount, recommended, pending, reviewNr } = selectedRuntimes()

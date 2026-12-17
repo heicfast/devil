@@ -1424,6 +1424,11 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            // Every adapter with its own driver version, so a mismatched
+            // hybrid laptop's numbers are on record from the start.
+            for line in crate::hardware::startup_gpu_lines(&crate::hardware::detect()) {
+                output.note(line);
+            }
             // A failed run that wrote a minidump names it in the notes; the
             // count is taken before the child starts.
             let dumps_before = crash_dump_count(&config.paths.data_dir);

@@ -62,6 +62,32 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
 
+/// The build ID stamped into the installed `vodka.exe` (its
+/// `VODKA-BUILD-ID:` marker), when one is readable; the sidecar migration
+/// keys off it to know whether the installed runtime and this launcher
+/// come from the same release (vodka 536a173).
+pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_RELEASE_MEMBER {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RELEASE_MEMBER + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != meta.len() {
+        return None;
+    }
+    let stamp = history::build_stamp(&bytes).ok()?;
+    Some(
+        std::str::from_utf8(stamp)
+            .ok()?
+            .trim_end_matches(';')
+            .to_owned(),
+    )
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {

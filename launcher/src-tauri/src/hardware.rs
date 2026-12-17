@@ -9,7 +9,7 @@ pub(crate) struct AdditionalAdapter {
     pub driver_version: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
     pub gpu: Option<String>,
@@ -40,7 +40,7 @@ pub struct Hardware {
 
 /// A hybrid Intel part's cores, by the CPUID leaf 0x1F/0x1A walk
 /// (`larp-core` `cpu.rs` documents the leaves and the walk).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hybrid {
     pub p_cores: u32,
@@ -71,7 +71,13 @@ pub fn detect() -> Hardware {
     // DXGI fills the adapter descriptors, the UMD versions and the sized
     // version structure. The preference order is the one setup, launch and
     // diagnostics keep to (vodka a635166).
-    let cards: Vec<(windows::Win32::Foundation::LUID, String, u32, usize, Option<u64>)> = unsafe {
+    let cards: Vec<(
+        windows::Win32::Foundation::LUID,
+        String,
+        u32,
+        usize,
+        Option<u64>,
+    )> = unsafe {
         CreateDXGIFactory1::<IDXGIFactory1>()
             .ok()
             .map(|factory| {
@@ -137,9 +143,13 @@ pub fn detect() -> Hardware {
     let primary = cards.next();
     let (driver, driver_version) = primary.as_ref().map(driver_versions).unwrap_or_default();
     let additional_adapters = cards
-        .map(|(_, gpu, _, vram, umd)| {
-            let (_, version) = driver_versions_inner(&gpu, 0x10de, umd);
-            AdditionalAdapter { gpu, vram_bytes: vram, driver_version: version }
+        .map(|(_, gpu, vendor, vram, umd)| {
+            let (_, version) = driver_versions_inner(&gpu, vendor, umd);
+            AdditionalAdapter {
+                gpu,
+                vram_bytes: vram,
+                driver_version: version,
+            }
         })
         .collect();
     Hardware {
@@ -163,25 +173,68 @@ pub fn detect() -> Hardware {
 /// `IDXGIAdapter1::CheckInterfaceSupport`, NVIDIA's `c.d` tail mapped
 /// as `pcsetup`'s `nvidia_version` does.
 #[cfg(windows)]
-fn driver_versions(card: &(windows::Win32::Foundation::LUID, String, u32, usize, Option<u64>)) -> (Option<String>, Option<String>) {
+fn driver_versions(
+    card: &(
+        windows::Win32::Foundation::LUID,
+        String,
+        u32,
+        usize,
+        Option<u64>,
+    ),
+) -> (Option<String>, Option<String>) {
     driver_versions_inner(&card.1, card.2, card.4)
 }
 
 #[cfg(windows)]
-fn driver_versions_inner(gpu: &str, vendor: u32, umd: Option<u64>) -> (Option<String>, Option<String>) {
+fn driver_versions_inner(
+    gpu: &str,
+    vendor: u32,
+    umd: Option<u64>,
+) -> (Option<String>, Option<String>) {
     let Some(version) = umd.filter(|v| *v != 0) else {
         return (None, None);
     };
     let [a, b, c, d] = [48, 32, 16, 0].map(|shift| (version >> shift) & 0xffffu64);
     let raw = format!("{a}.{b}.{c}.{d}");
-    if vendor == 0x10de {
-        // 32.0.15.7216 → 572.16 (the UMD version's tail as the label).
+    // Only decode the marketing tail when the UMD version is complete and
+    // its five-digit scheme fits (as pcsetup's nvidia_version validates).
+    if vendor == 0x10de && version >> 48 != 0 && c % 10 != 0 && d <= 9999 {
         let tail = (c % 10) * 10000 + d;
         let label = format!("{}.{:02}", tail / 100, tail % 100);
         return (Some(label.clone()), Some(format!("{raw} (NVIDIA {label})")));
     }
     let _ = gpu;
     (Some(format!("UMD {raw}")), Some(raw))
+}
+
+/// The startup GPU lines (vodka a635166): the preferred adapter and every
+/// additional one, each with its own driver version, for the launch notes.
+pub(crate) fn startup_gpu_lines(hw: &Hardware) -> Vec<String> {
+    const UNKNOWN: &str = "unknown";
+    let stamp =
+        |label: &str, name: &str, arch: &str, vram: Option<usize>, version: Option<&str>| {
+            let name = name.replace(['\r', '\n'], " ");
+            let memory = vram.map_or_else(|| UNKNOWN.to_owned(), |v| (v >> 20).to_string());
+            let driver = version.unwrap_or(UNKNOWN);
+            format!("{label}: {name} | Arch: {arch} | VRAM (MiB): {memory} | Driver: {driver}")
+        };
+    let mut lines = vec![stamp(
+        "GPU",
+        hw.gpu.as_deref().unwrap_or(UNKNOWN),
+        &hw.arch,
+        hw.vram_bytes,
+        hw.driver_version.as_deref().or(hw.driver.as_deref()),
+    )];
+    for card in &hw.additional_adapters {
+        lines.push(stamp(
+            "Additional GPU",
+            &card.gpu,
+            &architecture(Some(&card.gpu)),
+            Some(card.vram_bytes),
+            card.driver_version.as_deref(),
+        ));
+    }
+    lines
 }
 
 #[cfg(not(windows))]
