@@ -352,7 +352,7 @@ mod tests {
             if sm.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0 {
                 return Err(format!("SM {:#x} only", sm.HighestShaderModel.0));
             }
-            Ok(Host::with_creator(device, super::super::host::create_pipeline))
+            Ok(Host::with_creator(device, super::super::super::host::create_pipeline))
         }
     }
 
