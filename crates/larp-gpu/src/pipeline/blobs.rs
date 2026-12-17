@@ -105,6 +105,8 @@ pub(crate) fn save_created() {
 /// Host pipelines made, and created from their blobs, since the start.
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
+/// The blob loads that came from disk (the startup banner's split).
+pub(super) static DISK_LOADED: AtomicU64 = AtomicU64::new(0);
 
 /// The pipeline creations running now: thread, what (load, make), the
 /// pipeline, and since when (`crate::host::now_us`).
@@ -533,11 +535,36 @@ impl CachedBlob {
     }
 }
 
+/// Where an accepted blob came from (the startup banner's split): on disk, or
+/// still in the writer's queue. Derivable from [`CachedBlob`]'s variant.
+#[derive(Clone, Copy)]
+enum BlobSource {
+    Queued,
+    Disk,
+}
+
+impl CachedBlob {
+    fn source(&self) -> BlobSource {
+        match self {
+            Self::Disk(_) => BlobSource::Disk,
+            Self::Pending(_) => BlobSource::Queued,
+        }
+    }
+}
+
+impl BlobSource {
+    fn accepted(self, loaded: &AtomicU64, disk_loaded: &AtomicU64) {
+        loaded.fetch_add(1, Relaxed);
+        if matches!(self, Self::Disk) {
+            disk_loaded.fetch_add(1, Relaxed);
+        }
+    }
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(CachedBlob),
-    /// No entry.
+    Blob(CachedBlob),    /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
     Damaged,
@@ -546,8 +573,7 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(CachedBlob::Pending(blob.clone()));
-    }
+        return Found::Blob(CachedBlob::Pending(blob.clone()));    }
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
@@ -555,8 +581,7 @@ fn read(name: &str) -> Found {
     let found = match bytes {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
-        Ok(bytes) => CachedBlob::from_disk(bytes).map_or(Found::Damaged, Found::Blob),
-    };
+        Ok(bytes) => CachedBlob::from_disk(bytes).map_or(Found::Damaged, Found::Blob),    };
     COUNTS.read.add(began.elapsed());
     found
 }
@@ -747,7 +772,7 @@ pub(super) fn pipeline(
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
                     COUNTS.blob_bytes[kind].fetch_add(payload.len() as u64, Relaxed);
-                    LOADED.fetch_add(1, Relaxed);
+                    blob.source().accepted(&LOADED, &DISK_LOADED);
                     crate::host::trail(|| {
                         format!(
                             "pipeline blobs: created {} from its blob in {:.1} ms",
@@ -1332,6 +1357,49 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_blob_sources_derive_from_their_variant() {
+        let loaded = AtomicU64::new(0);
+        let disk = AtomicU64::new(0);
+        CachedBlob::Pending(Arc::from([7u8])).source().accepted(&loaded, &disk);
+        assert_eq!((loaded.load(Relaxed), disk.load(Relaxed)), (1, 0));
+        assert!(CachedBlob::from_disk(vec![0u8; HEADER + 4]).is_none(), "unvalidated entry is not a source");
+        // A disk entry validated by the cache's own protocol (tag, length,
+        // blake3 prefix) carries the disk source.
+        let payload = [7u8];
+        let mut entry = Vec::new();
+        entry.extend_from_slice(TAG);
+        entry.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        entry.extend_from_slice(&blake3::hash(&payload).as_bytes()[..HEADER - 16]);
+        entry.extend_from_slice(&payload);
+        match CachedBlob::from_disk(entry) {
+            Some(blob) => blob.source().accepted(&loaded, &disk),
+            None => panic!("validated entry"),
+        }
+        assert_eq!((loaded.load(Relaxed), disk.load(Relaxed)), (2, 1));
+    }
+
+    #[test]
+    fn rejected_queued_blob_retries_without_counting_a_load() {
+        let name = "test-refused-queued-blob";
+        let code = windows::core::HRESULT(0x8004_7a01u32 as i32);
+        let before = (LOADED.load(Relaxed), DISK_LOADED.load(Relaxed));
+        let attempts = RefCell::new(Vec::new());
+        QUEUED.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.into(), Arc::from([7u8]));
+        let source = read(name);
+        let result = pipeline(name, "compute", |attempt| {
+            attempts.borrow_mut().push(attempt.cached.map(|bytes| bytes.to_vec()));
+            Err(windows::core::Error::from(code))
+        });
+        QUEUED.lock().unwrap().as_mut().unwrap().remove(name);
+        let refused = REFUSED.lock().unwrap().remove(&code.0);
+        assert!(matches!(source, Found::Blob(CachedBlob::Pending(_))));
+        assert!(result.is_err());
+        assert_eq!(refused, Some(1));
+        assert_eq!(attempts.into_inner(), [Some(vec![7]), None]);
+        assert_eq!((LOADED.load(Relaxed), DISK_LOADED.load(Relaxed)), before);
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
