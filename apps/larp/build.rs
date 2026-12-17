@@ -296,6 +296,19 @@ fn replacements() {
         let uses_layout = source.lines().any(|line| {
             line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
         });
+        // The marker the loader reads (`File::needs_wide`): only a source
+        // that includes the layout needs a wide-heap build; the others are
+        // heap-size-agnostic and one build serves both hosts. Written beside
+        // the output and removed when a source stops taking the layout, so
+        // a stale marker cannot make the loader refuse a good replacement.
+        let heapwide = out.join(format!("{name}.heapwide"));
+        if uses_layout {
+            std::fs::write(&heapwide, b"").unwrap_or_else(|e| panic!("{}: {e}", heapwide.display()));
+            built.push(heapwide);
+        } else if heapwide.is_file() {
+            std::fs::remove_file(&heapwide)
+                .unwrap_or_else(|e| panic!("{}: {e}", heapwide.display()));
+        }
         // A source with inline ray queries gets an `.rtq` sidecar beside its
         // DXIL, in every variant folder: the runtime refuses the replacement
         // on devices below ray-tracing tier 1.1 (`LARP_RT_STUB`), where its

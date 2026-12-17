@@ -201,6 +201,11 @@ struct File {
     views: Vec<View>,
     /// Its `.views` file has a `heap` line: it picks structures from the view heap.
     heap: bool,
+    /// Its `.heapwide` sidecar is present: the source includes
+    /// `view_heap_layout.hlsli` and reads the heap's fixed slots, so a
+    /// wide host needs its `heap-2097152/` build; without the marker the
+    /// source is heap-size-agnostic and the one build serves both.
+    needs_wide: bool,
     /// The `heap-2097152/` build of the same source, for the host whose
     /// view heap holds 2M views (`LARP_UNCAPPED_VIEWS=1`): `None` when the
     /// folder has none, and the program's shader is used instead.
@@ -440,20 +445,23 @@ fn wide_heap() -> bool {
 /// The build to use for `base` on a heap known to be wide or not: a
 /// source that takes the view heap layout has a `heap-2097152/` build
 /// beside it for the wide heap, and without one the program's own shader is
-/// used rather than a replacement reading the wrong slots. A source whose
-/// declarations do not read the view heap (`base.heap` false) needs no
-/// variant: its one build is correct on either host.
+/// used rather than a replacement reading the wrong slots.
 fn pick_for_heap<'a>(wide: bool, hash: &str, stage: &str, base: &'a File) -> Option<&'a File> {
-    if wide && base.heap {
-        if base.wide.is_none() {
-            tracing::debug!(
-                hash, stage,
-                "shader replacement: no wide-heap build of it, the translation is used"
-            );
-            return None;
-        }
-        return base.wide.as_deref();
+    if !wide {
+        return Some(base);
     }
+    if let Some(w) = base.wide.as_deref() {
+        return Some(w);
+    }
+    if base.needs_wide {
+        tracing::debug!(
+            hash, stage,
+            "shader replacement: no wide-heap build of it, the translation is used"
+        );
+        return None;
+    }
+    // The source does not take the view heap layout: its bytes read the
+    // same slots at either heap size, so the one build serves both.
     Some(base)
 }
 
@@ -559,7 +567,7 @@ impl Replacements {
         for &key in self.files.keys() {
             let file = self.active_for_heap(wide, key, use_od);
             let guarded = self.needs_sidecar(key, use_od)
-                || (wide && self.files[&key].heap && self.files[&key].wide.is_none());
+                || (wide && self.files[&key].needs_wide && self.files[&key].wide.is_none());
             if file.is_some() || guarded {
                 selected.push((key, file, guarded));
             }
@@ -688,6 +696,8 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
     let (rtq, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "rtq"));
+    let (heapwide, paths): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "heapwide"));
     for path in paths {
         match load_file(&path, bundled) {
             Ok((key, file)) => {
@@ -709,6 +719,22 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
                 return Err(format!("an .rtq marker with no usable {}.{}.dxil beside it", key.0, key.1));
             };
             file.ray_queries = true;
+            Ok(())
+        }) {
+            refused += 1;
+            tracing::warn!(file = %path.display(), "shader replacement refused: {why}; the translation is used");
+        }
+    }
+    for path in heapwide {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if let Err(why) = key(name, ".heapwide").ok_or_else(|| {
+            "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.heapwide".to_owned()
+        }).and_then(|(hash, stage, _)| {
+            let key = (hash, stage);
+            let Some(file) = files.get_mut(&key) else {
+                return Err(format!("a .heapwide marker with no usable {}.{}.dxil beside it", key.0, key.1));
+            };
+            file.needs_wide = true;
             Ok(())
         }) {
             refused += 1;
@@ -916,6 +942,7 @@ fn load_variant(path: &Path, base: &File, label: &str, refused: &mut u64) -> Opt
             variant.views.clone_from(&base.views);
             variant.interface.clone_from(&base.interface);
             variant.heap = base.heap;
+            variant.needs_wide = base.needs_wide;
             variant.ray_queries = base.ray_queries;
             Some(variant)
         }
@@ -1308,6 +1335,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
         bindings,
         views: Vec::new(),
         heap: false,
+        needs_wide: false,
         wide: None,
         cbvs: Vec::new(),
         srvs: Vec::new(),
@@ -1915,6 +1943,7 @@ mod tests {
             bindings: vec![],
             views: vec![],
             heap: false,
+            needs_wide: false,
             wide: None,
             cbvs: Vec::new(),
             srvs: Vec::new(),
@@ -2162,6 +2191,7 @@ mod tests {
             views: Vec::new(),
             interface: None,
             heap: false,
+            needs_wide: false,
             wide: None,
             cbvs,
             srvs: Vec::new(),
