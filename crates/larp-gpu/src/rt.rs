@@ -910,7 +910,11 @@ const C_COMPACT_WHOLE: usize = 53;
 /// Updates given no compacted size: their structure is not compacted again
 /// and the title asks none ([`takes_size`]; larpcity/larp #6364, adapted).
 const C_UPDATE_UNSIZED: usize = 54;
-const C_REFUSED: usize = 55;
+const C_REFUSED: usize = 57;
+/// Full builds whose decoded indices were kept for their updates (`Kept`).
+const C_DECODES_KEPT: usize = 55;
+/// Updates that took a full build's kept decoded indices instead of decoding.
+const C_UPDATES_TAKEN: usize = 56;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -3647,6 +3651,62 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
 }
 
 /// One structure of a call, as the host builds it.
+/// A bottom level's packed index buffers decoded at its full build, kept for
+/// its updates: an update's indices are its build's (D3D12 lets an update
+/// change positions, transforms and instances only; Vulkan, which the D3D12
+/// layer builds through, requires the same index values), so an update reads
+/// these instead of decoding the same indices again every time (larpcity
+/// 245c7f9d2, ported; their structure state holds it — ours keeps the newest
+/// per structure address, bounded).
+struct Kept {
+    resource: ID3D12Resource,
+    /// Each decoded geometry: (geometry, card address of its indices, triangles, corner swap).
+    at: Vec<(usize, u64, u32, bool)>,
+}
+
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Kept {}
+// SAFETY: as above.
+unsafe impl Sync for Kept {}
+
+/// Whether kept indices `at` are what `decodes` would make: the same
+/// geometries, triangle counts and corner swaps (the indices themselves are
+/// the title's promise for an update).
+fn same_decodes(at: &[(usize, u64, u32, bool)], decodes: &[(usize, (u64, u64), u32, bool, u32)]) -> bool {
+    at.len() == decodes.len() && at.iter().zip(decodes).all(|(k, d)| k.0 == d.0 && k.2 == d.2 && k.3 == d.3)
+}
+
+/// Full builds' kept decoded indices by their structure's card address, the
+/// newest for each: updates in place take them. Bounded, for a title that
+/// builds structures forever would grow it without end.
+static KEPT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Arc<Kept>>>> =
+    std::sync::OnceLock::new();
+
+fn kept_map() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Arc<Kept>>> {
+    KEPT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+/// The most structures [`KEPT`] holds.
+const KEPT_MAX: usize = 512;
+
+/// A full build's decoded indices, kept for its updates (the structure was
+/// built with `ALLOW_UPDATE` and asked to decode): each geometry's place in
+/// `out`, as the decode pass wrote it.
+fn keep_decoded(dest: u64, out: &ID3D12Resource, at: Vec<(usize, u64, u32, bool)>) {
+    if at.is_empty() {
+        return;
+    }
+    let mut kept = kept_map().lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() >= KEPT_MAX && !kept.contains_key(&dest) {
+        // Drop the oldest: the first a HashMap yields, in practice the
+        // earliest inserted.
+        if let Some(old) = kept.keys().next().copied() {
+            kept.remove(&old);
+        }
+    }
+    kept.insert(dest, Arc::new(Kept { resource: out.clone(), at }));
+    C[C_DECODES_KEPT].fetch_add(1, Ordering::Relaxed);
+}
+
 struct Job {
     dest: u64,
     top: bool,
@@ -3743,6 +3803,27 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                 None if job.flags & PERFORM_UPDATE != 0 => (job.info.ResultDataMaxSizeInBytes, "a rebuilt structure"),
                 None => (job.info.ResultDataMaxSizeInBytes, "a build"),
             };
+            // An update in place of a bottom level whose full build kept its
+            // decoded indices (`Kept`) takes them and decodes none: an
+            // update's indices are its build's, so the same geometries,
+            // triangle counts and corner swaps mean the same packed buffers.
+            if standing.is_some() && !job.decodes.is_empty() {
+                let kept = kept_map()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&job.dest)
+                    .cloned()
+                    .filter(|k| same_decodes(&k.at, &job.decodes));
+                if let Some(k) = kept {
+                    for (entry, decode) in k.at.iter().zip(&job.decodes) {
+                        let _ = decode;
+                        // SAFETY: geometry() produces only triangle descriptions.
+                        unsafe { job.geometries[entry.0].Anonymous.Triangles.IndexBuffer = entry.1 };
+                    }
+                    job.decodes.clear();
+                    C[C_UPDATES_TAKEN].fetch_add(1, Ordering::Relaxed);
+                }
+            }
             let scratch_need = job.scratch_size(standing.is_some());
             let Some(scratch) = title_scratch(scratches[i as usize], &ordered_scratches, scratch_need) else { continue };
             let Some(placement) = placed(dest, need, job.top, what) else { continue };
@@ -5262,6 +5343,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             ready.decode.bind(l);
         }
         for job in &mut jobs {
+            // A full build made to be updated keeps its decoded indices for
+            // its updates (`Kept`): each geometry's place in this buffer.
+            let mut decoded_at: Vec<(usize, u64, u32, bool)> = Vec::new();
             for &(g, (source, bias), triangles, swap, ib_bytes) in &job.decodes {
                 // SAFETY: geometry() produces only triangle descriptions.
                 let vertex_count = unsafe { job.geometries[g].Anonymous.Triangles.VertexCount };
@@ -5277,7 +5361,11 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     C[C_DECODED].fetch_add(1, Ordering::Relaxed);
                 });
                 job.geometries[g].Anonymous.Triangles.IndexBuffer = gpu;
+                decoded_at.push((g, gpu, triangles, swap));
                 at += decoded_indices(triangles);
+            }
+            if job.flags & ALLOW_UPDATE != 0 && !decoded_at.is_empty() {
+                keep_decoded(job.dest, &out, decoded_at);
             }
         }
         if jobs.iter().any(|j| !j.positions.is_empty()) {
