@@ -662,6 +662,8 @@ mod sampler {
             Pool::FrameGen => [0xf4, 0x72, 0xb6],   // Rose
             Pool::Sharpen => [0x86, 0xef, 0xac],    // Mint
             Pool::RayReconstruction => [0x81, 0x8c, 0xf8], // Periwinkle
+            Pool::NeuralRendering => [0xff, 0xd1, 0x66],    // Banana
+            Pool::FrameWarp => [0x7f, 0xdb, 0xd6],          // Aqua
             Pool::Upload => [0xa3, 0xe6, 0x35],     // Lime
             Pool::ReadBack => [0xd6, 0xb2, 0x8a],   // Sand
             Pool::Diagnostics => [0xa8, 0x9f, 0x96],// Warm stone

@@ -390,7 +390,7 @@ impl Targets {
                     )
                     .ok()?;
             }
-            made.inspect(|t| crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, t))
+            made.inspect(|t| crate::hostmem::committed(crate::hostmem::Pool::FrameWarp, &heap, t))
         };
         Some(Self {
             layout,

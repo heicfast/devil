@@ -261,7 +261,7 @@ impl Pass {
         };
         match (result, made) {
             (Ok(()), Some(texture)) => {
-                crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, &texture);
+                crate::hostmem::committed(crate::hostmem::Pool::FrameWarp, &heap, &texture);
                 grown.push((width, height, texture.clone()));
                 Some(texture)
             }
