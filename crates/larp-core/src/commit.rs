@@ -236,15 +236,6 @@ impl SystemCommitMib {
     /// From counts of pages of `page_size` bytes, as the system reports them;
     /// `None` when a product does not fit 64 bits or the page size is 0.
     #[cfg(any(windows, test))]
-    fn from_pages(committed_pages: usize, limit_pages: usize, page_size: usize) -> Option<SystemCommitMib> {
-        const MIB: u64 = 1 << 20;
-        if page_size == 0 {
-            return None;
-        }
-        let bytes = |pages: usize| (pages as u64).checked_mul(page_size as u64);
-        Some(SystemCommitMib { committed_mib: bytes(committed_pages)? / MIB, limit_mib: bytes(limit_pages)? / MIB })
-    }
-
     /// Whether the commit in use is within reach of the limit
     /// ([`NEAR_LIMIT_PERCENT`]).
     fn near_limit(self) -> bool {
@@ -459,18 +450,6 @@ mod tests {
         assert_eq!(last.len, last.at * 2, "{last:?}");
         assert_eq!(last.os_error as usize, last.at, "{last:?}");
         assert_eq!(last.subsystem as usize, last.at / 1000, "{last:?}");
-    }
-
-    #[test]
-    fn commit_figures_come_from_page_counts_and_refuse_overflow() {
-        // 4 KiB pages: 256 to a MiB.
-        assert_eq!(
-            SystemCommitMib::from_pages(256 * 30_000, 256 * 32_000, 4096),
-            Some(SystemCommitMib { committed_mib: 30_000, limit_mib: 32_000 })
-        );
-        assert_eq!(SystemCommitMib::from_pages(1, 1, 0), None);
-        assert_eq!(SystemCommitMib::from_pages(usize::MAX, 1, 4096), None);
-        assert_eq!(SystemCommitMib::from_pages(1, usize::MAX, 4096), None);
     }
 
     #[test]

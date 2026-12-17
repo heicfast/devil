@@ -3639,8 +3639,7 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
 struct Kept {
     /// Holds the decoded buffer alive: its card addresses are the `at`
     /// entries' seconds. Read only through that liveness.
-    #[allow(dead_code)]
-    resource: ID3D12Resource,
+    #[allow(dead_code)]    resource: ID3D12Resource,
     /// Each decoded geometry: (geometry, card address of its indices, triangles, corner swap).
     at: Vec<(usize, u64, u32, bool)>,
 }
@@ -3796,8 +3795,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                     .cloned()
                     .filter(|k| same_decodes(&k.at, &job.decodes));
                 if let Some(k) = kept {
-                    for entry in &k.at {
-                        job.geometries[entry.0].Anonymous.Triangles.IndexBuffer = entry.1;
+                    for entry in &k.at {                        job.geometries[entry.0].Anonymous.Triangles.IndexBuffer = entry.1;
                     }
                     job.decodes.clear();
                     C[C_UPDATES_TAKEN].fetch_add(1, Ordering::Relaxed);
