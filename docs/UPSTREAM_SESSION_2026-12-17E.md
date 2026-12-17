@@ -91,5 +91,56 @@ counted once in the ledger.
 - Legend 2188da1 remains un-borrowed from the original fidelity list
   (d382253/1d9684a formally deferred by the borrow lanes with reasons).
 
+## Second batch (same session, continued)
+
+- `f6b171f` — **#3541's Geometry-class unwind**: the pieces' whole-buffer
+  retirement answers card tightness (5 s → 1.5 s while figures' used +
+  reserve reach the target — the same tightness the kept-mip trim uses).
+  With the budget-floor-4 pressure + sticky hold + near-thin + kept trim
+  + idle sweeps, every unwind path the #3541/#3519 analysis found silent
+  now answers; the attribution datum has been on the summary line since
+  #3630. Both issues leave in-diagnosis pending a reporter's retest with
+  the new build; the threshold's branch is pinned by unit test.
+- `03cc02b` — **16B's lost a7da2b4 recovered**: 25 runtime-only knobs
+  registered on the warm manifest, every one re-verified by its read site
+  (the manifest otherwise hashes every unregistered LARP_* var, so one
+  LARP_FG_PACE_MADE A/B cost a full pipeline recompile plus a second
+  cache copy). 16B's denormal flush (6086998) was verified already
+  in-tree (placement.rs FTZ_DAZ, LARP_DENORMALS=keep) — no commit needed.
+- `cea8cad` — **16B's lost frame_report.py recovered**: the frametimes
+  analysis side with fgcadence's own hitch definition, ten-frame-bucket
+  1%/0.1% lows (n/a below, never a guess), nearest-rank percentiles and
+  the --compare A/B table; 12 unittest cases.
+
+### Dispositions this batch (two-read rule, evidence cached)
+
+- **#3416** (VRAM out of control since 0.7.6, RTX 3080): already-fixed by
+  design, upstream-only. The reporter's own resolution — deleting a cache
+  freshly built on 0.7.5 — pins the root cause to the upstream 0.7.6
+  migration window that did not invalidate pre-0.7.6 dstorage stores.
+  This fork never inherited the window: the store identity embeds the
+  decoder's source bytes (include_bytes of bcpack.rs), so any decoder
+  change empties every earlier store by construction (session 23's
+  addendum audited the chain; verified again here).
+- **Legend 2188da1 (G09 sun-leaf alpha)**: deferred with a sharpened
+  reason. The commit modifies Legend's own twenty RTShadowTrace32*
+  replacement sources; this fork's shader-replace pack carries none of
+  them — its RT shadow tile took the Gimzzy 32-lane-halves lineage
+  (4e816e1, 39dd3c0). Porting G09 would first require adopting Legend's
+  twenty-shader base pack wholesale: a cross-lineage swap that needs
+  on-title A/B before it can land. Recorded beside the borrow lanes'
+  deferrals of d382253/1d9684a.
+- **16B recovery status**: denormal flush — already in-tree; runtime-knob
+  registration — landed (03cc02b); frame_report.py — landed (cea8cad);
+  still open with their recovery descriptions: the warm-start preload
+  card ceiling (164cbb0), the launcher safe start after device removal
+  (db849fe), and the launcher crash-dump activation (b33a54d). The
+  launcher clippy baseline (1214a30) is superseded by this session's
+  src-tauri compile repair.
+- **Hygiene (22-lane's candidates)**: the card-only dead gate and the
+  write-only refused_level are both already resolved in-tree by the 22B
+  margin-only fix — refused_level is read in step()'s unwind rule; the
+  old dead gate form no longer exists. Verified, no commit.
+
 Token handling per protocol: env-only, rotated by the operator after the
 session.
