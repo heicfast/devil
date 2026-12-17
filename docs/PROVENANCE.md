@@ -998,3 +998,17 @@ agents.
 | 5132754→a40307b | fork-authored (16B's lost b33a54d recovered) | — | The crash-dump activation: LARP_LOG_FILE + LARP_CRASH_DUMP_DIR set per run (separate play/shaders logs the runtime truncates per start), the dump folder pruned to the newest five, a failed run that wrote one names it, both variables join the managed keys; the note in all 13 locales. |
 
 New third-party files: none. hardware.rs/architecture() and vram_bytes/logical_cores field exposure repair the never-compiled src-tauri state (the launcher crate sits outside the cargo workspace, so no CI lane had compiled it since b90fa72).
+
+## Session 28 (2026-12-17F, issue lane continuation)
+
+| Commit | Source | License | Taken / dropped | Validation |
+|---|---|---|---|---|
+| a12774a fix(rt): the title-made structure blocks answer the empty structure | fork-authored (root cause from vodka #3262/#2845/#3669's logs; the parachute_guard/language_guard patterns referenced for shape only) | GPL-3.0 (ours) | zero_unbuilt() zeroes the two title-made fallbacks of block(); LARP_RT_ZERO_UNBUILT=0 opt-out; three regression tests. Nothing taken from upstream; the 747eec1 empty-TLAS drop distinction documented in walks_unbuilt | win-target --tests + clippy -p larp-gpu --lib clean; on-hardware A/B on tier-0/1.0 GPUs is the residual |
+| 279d01b fix(gpu): the D3D12 background pool stands down on its own under frame generation | fork-authored on top of fork c05c9ce (vodka #3641's crashes.log + #3464's measured A/B) | GPL-3.0 (ours) | stand_down_background() factored out of the env branch; the DLSS-G and MVFG on-transitions call it once per process; LARP_D3D12_BACKGROUND=on opt-out, =off as before. Nothing taken from upstream | win-target --tests + clippy clean; the env rule's test in the Windows CI lane |
+| 116e15b fix(gpu): the DiffusionInScattering and TrailMapBlit indirect passes split past the group limit | fork list-extension (root cause + hashes from vodka #2652's refreshed thread: mirjomi's 65,536x1x1 measurement, CoverRat's resolution math) | GPL-3.0 (ours) | three hashes join OVER (0f303afc7d91c03a, 1a90e86251be0059, 731a39171b568298); safe by construction (bound_split only runs when the pipeline declares USER_GROUP_BASE); split never clamp | win-target --tests + clippy clean; OVER's sorted invariant verified; the #2652 4K DLSS-Q A/B is the residual |
+| (dropped at rebase) fix(launcher): repair the pushed-red surface | this lane's duplicate of session 27/K's 9b1a3a6 + 362d2fc + the fit-host.ts mount | — | their launcher repair is the superset (same orphan cut, same linux strip, Hardware's arch field fixed, plus the native vram-fit mount this lane had queued); substance verified line-by-line before dropping | their tree green (tsc 0, 123/123, src-tauri compiled); combined tree re-validated here |
+
+Ledger provenance: master_ledger23.json = master_ledger22.json + the eight
+23B waves (review23/W23*.json) reconciled with platform-evidence precedence;
+209 new dispositions, 7 upgrades, 39 re-verifications. Evidence quotes
+per-record; the wave JSONs carry the full cluster root causes.
