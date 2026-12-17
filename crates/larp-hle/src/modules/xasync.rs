@@ -1068,12 +1068,6 @@ fn zeroed(block: *mut AsyncBlock) -> bool {
     }
 }
 
-fn retiring(calls: &HashMap<usize, Arc<Call>>, block: *mut AsyncBlock) -> bool {
-    calls
-        .get(&(block as usize))
-        .is_some_and(|c| lock(&c.state).retiring)
-}
-
 fn register(
     block: *mut AsyncBlock,
     context: *mut c_void,
