@@ -12,7 +12,13 @@ The single coordination file for parallel lanes. Rules: read this before taking 
 
 ## IN FLIGHT / CLAIMED (this session)
 
-None — session L ends here. The queue below is unclaimed.
+Lane M (engine/memory lane, 2026-12-17 05:45Z) — landed on main at 77ff6e7 (pushed; CI running):
+- **7132b81 → a424131**: Geometry tile heaps (Kind::CardGeometryTiles, 16/32 MiB), SMALL_CARD_HEAP 64→32, elastic over-budget sparse unmap adapted onto our two-lane idle (normal lane elastic via idle_timeout_for, hot-geometry lane kept; pop_due exact per-entry deadlines replace upstream's batch cutoff), texheap 2-blocks-past-budget compaction, pager ceiling-hold (our 84aacf9 elastic fix already carried the #3521 root cause).
+- **d0ac26f → 7c4d8df**: PENDING lock split (STATE→PENDING nesting; drains take PENDING alone; our fence-tracked arenas marked under STATE after), holds: Arc<Span> pins through first drain, PreparingGuard publish/cancel, landable()'s u64::MAX removal guard (relay worker names the removal), CardBudget owns its placed range (Bind-charge leak), pieces_send warm vectors.
+- **9ae1b88 → 5de9299**: #2886 generation-published shader-heap registry (boxed AtomicPtr snapshots gone); startup banner (ProgressText/ProgressCounts/Activity; source derived from our CachedBlob variant); mip footprint queries gated to diagnostics. #2855 verified already-carried (our larpcity-#6885 Weak sweep; upstream's sweep_mines variant not taken).
+- **5a6bac6**: CI-red repair — the e6ab125 xasync port's dead `retiring` helper (was going to fail -D warnings on both jobs).
+
+Lane M claims NEXT (do not take): **d494eb0** (dstorage grouped scans #2826 + OOM retry), then **976bcc1** (defer heap-pass wait, bound entry lock, placed SRVs), then the copy-slab family **f5377c8 → f6426ea → 41441a0** (B2 AMD tiled alias stays out), then **f226c2b**. Launcher-side items (a635166, c00f5ed, 84a687d, e3882f8, d024011) free for any launcher lane.
 
 ## THE QUEUE (upstream order, split notes) — full detail in UPSTREAM_TRIAGE_2026-12-18.md
 
