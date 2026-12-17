@@ -256,7 +256,7 @@ const PACKAGES: &[Package] = &[
             ),
         ],
     },
-            Package {
+    Package {
         id: "streamline",
         title: "NVIDIA Streamline 2.14.16",
         detail: "DLSS frame generation and NVIDIA Reflex.",
@@ -446,13 +446,21 @@ fn transfer_problem(error: &(dyn std::error::Error + 'static)) -> String {
             if text.contains("dns") || text.contains("failed to lookup address") {
                 return "DNS lookup failed.".into();
             }
-            if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut) {
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+            {
                 return "Connection timed out.".into();
             }
         }
         cause = err.source();
     }
-    if connection { "Connection failed." } else { "Network request failed." }.into()
+    if connection {
+        "Connection failed."
+    } else {
+        "Network request failed."
+    }
+    .into()
 }
 
 fn download(
@@ -464,7 +472,11 @@ fn download(
     name: &str,
 ) -> Result<NamedTempFile> {
     let problem = |error: &(dyn std::error::Error + 'static)| {
-        anyhow::anyhow!("Could not download {}. {}", package.title, transfer_problem(error))
+        anyhow::anyhow!(
+            "Could not download {}. {}",
+            package.title,
+            transfer_problem(error)
+        )
     };
     let mut response = client
         .get(url)
@@ -483,7 +495,9 @@ fn download(
     let mut last = Instant::now();
     progress(app, package, name, 0, total);
     loop {
-        let read = response.read(&mut buffer).map_err(|error| problem(&error))?;
+        let read = response
+            .read(&mut buffer)
+            .map_err(|error| problem(&error))?;
         if read == 0 {
             break;
         }
@@ -566,7 +580,9 @@ fn lookup(id: &str) -> Result<&'static Package> {
 // IPC accepts package IDs only. Resolve the existing directory again here,
 // including junctions, instead of trusting a path assembled by the webview.
 fn component_dir(root: &Path, id: Option<&str>) -> Result<PathBuf> {
-    let Some(id) = id else { return Ok(root.to_owned()) };
+    let Some(id) = id else {
+        return Ok(root.to_owned());
+    };
     let target = root.join(lookup(id)?.folder);
     if !target.try_exists()? {
         return Ok(root.to_owned());
@@ -777,9 +793,18 @@ mod tests {
         use std::io::{Error, ErrorKind};
         let tls = Error::other(Error::other("invalid peer certificate: UnknownIssuer"));
         assert_eq!(transfer_problem(&tls), "Certificate verification failed.");
-        assert_eq!(transfer_problem(&Error::other("DNS error for private-host")), "DNS lookup failed.");
-        assert_eq!(transfer_problem(&Error::from(ErrorKind::TimedOut)), "Connection timed out.");
-        assert_eq!(transfer_problem(&Error::other("transport details")), "Network request failed.");
+        assert_eq!(
+            transfer_problem(&Error::other("DNS error for private-host")),
+            "DNS lookup failed."
+        );
+        assert_eq!(
+            transfer_problem(&Error::from(ErrorKind::TimedOut)),
+            "Connection timed out."
+        );
+        assert_eq!(
+            transfer_problem(&Error::other("transport details")),
+            "Network request failed."
+        );
     }
 
     #[test]

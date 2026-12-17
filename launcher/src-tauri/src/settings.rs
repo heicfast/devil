@@ -110,7 +110,13 @@ pub(crate) fn persist_staged(
     path: &Path,
     check: impl FnMut() -> Result<()>,
 ) -> Result<()> {
-    retry_persist(file, path, check, |file| file.persist(path), std::thread::sleep)
+    retry_persist(
+        file,
+        path,
+        check,
+        |file| file.persist(path),
+        std::thread::sleep,
+    )
 }
 
 fn retry_persist(
@@ -163,7 +169,11 @@ fn comment_only(line: &str) -> Option<String> {
 }
 
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
-    let defs: HashMap<_, _> = SETTINGS.iter().filter(|def| !def.ini_only()).map(|def| (def.key, def)).collect();
+    let defs: HashMap<_, _> = SETTINGS
+        .iter()
+        .filter(|def| !def.ini_only())
+        .map(|def| (def.key, def))
+        .collect();
     for (key, value) in changes {
         let def = defs
             .get(key.as_str())
@@ -321,7 +331,10 @@ mod tests {
                 |file| {
                     attempts += 1;
                     if attempts <= failures {
-                        Err(tempfile::PersistError { file, error: kind.into() })
+                        Err(tempfile::PersistError {
+                            file,
+                            error: kind.into(),
+                        })
                     } else {
                         file.persist(&path)
                     }
@@ -331,12 +344,22 @@ mod tests {
                     waits += 1;
                 },
             );
-            assert_eq!((checks, attempts, waits), (retries + 1, retries + 1, retries));
+            assert_eq!(
+                (checks, attempts, waits),
+                (retries + 1, retries + 1, retries)
+            );
             if failures == retries {
                 result.unwrap();
                 assert_eq!(fs::read(&path).unwrap(), b"saved");
             } else {
-                assert_eq!(result.unwrap_err().downcast::<std::io::Error>().unwrap().kind(), kind);
+                assert_eq!(
+                    result
+                        .unwrap_err()
+                        .downcast::<std::io::Error>()
+                        .unwrap()
+                        .kind(),
+                    kind
+                );
             }
         }
     }
@@ -353,7 +376,12 @@ mod tests {
                 ensure!(fs::read(&path)? == b"original", "bindings-changed");
                 Ok(())
             },
-            |file| Err(tempfile::PersistError { file, error: std::io::ErrorKind::PermissionDenied.into() }),
+            |file| {
+                Err(tempfile::PersistError {
+                    file,
+                    error: std::io::ErrorKind::PermissionDenied.into(),
+                })
+            },
             |_| fs::write(&path, b"edited").unwrap(),
         );
         assert_eq!(result.unwrap_err().to_string(), "bindings-changed");
@@ -364,7 +392,10 @@ mod tests {
     fn first_person_fov_has_a_distinct_default_and_preserves_camera_mode() {
         let key = "first_person_fov";
         let def = definitions().into_iter().find(|d| d.key == key).unwrap();
-        assert_eq!(def.choices, (70..=120).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            def.choices,
+            (70..=120).map(|v| v.to_string()).collect::<Vec<_>>()
+        );
         let change = |value: &str| Values::from([(key.into(), value.into())]);
         let text = "[picture]\nfirst_person = off\n";
         for value in ["70", "91", "120"] {
@@ -384,7 +415,11 @@ mod tests {
         assert!(definitions().iter().all(|d| d.key != "frame_warp"));
         assert!(!parse(text).contains_key("frame_warp"));
         let changes = Values::from([("reflex".into(), "on".into())]);
-        assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
+        assert!(
+            rewrite(text, &changes)
+                .unwrap()
+                .contains("frame_warp = on ; local experiment")
+        );
         assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
     }
 
@@ -394,7 +429,11 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let text = format!("[picture]\r\n{line}");
             atomic_write(&path(temp.path()), text.as_bytes()).unwrap();
-            assert_eq!(load(temp.path()).unwrap()["upscaler_mode"], "native", "{line}");
+            assert_eq!(
+                load(temp.path()).unwrap()["upscaler_mode"],
+                "native",
+                "{line}"
+            );
         }
     }
 
@@ -452,9 +491,21 @@ mod tests {
             ("heat_haze".into(), "off".into()),
         ]);
         let loaded = save(temp.path(), &edits).unwrap();
-        for key in ["depth_of_field", "vignette", "aim_vignette", "dark_edges", "heat_haze"] {
+        for key in [
+            "depth_of_field",
+            "vignette",
+            "aim_vignette",
+            "dark_edges",
+            "heat_haze",
+        ] {
             assert_eq!(loaded.get(key).map(String::as_str), Some("off"), "{key}");
         }
-        assert!(rewrite("", &Values::from([("resolution".into(), "1920x1080".into())])).is_err());
+        assert!(
+            rewrite(
+                "",
+                &Values::from([("resolution".into(), "1920x1080".into())])
+            )
+            .is_err()
+        );
     }
 }

@@ -39,7 +39,9 @@ fn emit_shipped_shaders() {
     code.push_str("];\n");
     code.push_str("pub(crate) const RELEASE_SHADERS: &[&str] = &[\n");
     for name in &names {
-        if let Some((stem, _)) = name.rsplit_once('.') && !RETIRED.contains(&stem) {
+        if let Some((stem, _)) = name.rsplit_once('.')
+            && !RETIRED.contains(&stem)
+        {
             code.push_str(&format!("    {name:?},\n"));
         }
     }
@@ -92,7 +94,9 @@ fn emit_shipped_shaders() {
         if complete {
             format!("{:x}", pack.finalize())
         } else {
-            println!("cargo:warning=shader-pack digest from the pin (target/shader-replace not built yet)");
+            println!(
+                "cargo:warning=shader-pack digest from the pin (target/shader-replace not built yet)"
+            );
             fs::read_to_string(manifest_dir.join("shader-pack-pin"))
                 .expect("shader-pack-pin beside Cargo.toml")
                 .trim()
@@ -110,7 +114,10 @@ fn main() {
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
     let id = env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
-    println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    println!(
+        "cargo:rustc-env=VODKA_BUILD_ID={}",
+        id.as_deref().unwrap_or("dev")
+    );
     emit_shipped_shaders();
     tauri_build::build();
 }

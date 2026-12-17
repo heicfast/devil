@@ -54,7 +54,9 @@ mod ds_input {
     use super::PlayStationInput;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PlayStationInput, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<PlayStationInput, D::Error> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct SavedInput {
@@ -70,7 +72,10 @@ mod ds_input {
         }))
     }
 
-    pub fn serialize<S: Serializer>(mode: &PlayStationInput, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(
+        mode: &PlayStationInput,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_map([("dsInput", mode)])
     }
 }
@@ -215,7 +220,8 @@ pub fn system_language() -> Option<String> {
         use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
         let mut name = [0u16; 85];
         // SAFETY: the default sort ID is zero. The binding supplies the buffer length.
-        let n = unsafe { LCIDToLocaleName(u32::from(GetUserDefaultUILanguage()), Some(&mut name), 0) };
+        let n =
+            unsafe { LCIDToLocaleName(u32::from(GetUserDefaultUILanguage()), Some(&mut name), 0) };
         if n > 1 {
             return String::from_utf16(&name[..n as usize - 1]).ok();
         }
@@ -426,7 +432,10 @@ impl Config {
             "Choose a ray tracing mode"
         );
         ensure!(
-            matches!(options.gpu_crash_diagnostics.as_str(), "off" | "basic" | "detailed"),
+            matches!(
+                options.gpu_crash_diagnostics.as_str(),
+                "off" | "basic" | "detailed"
+            ),
             "Choose a GPU crash diagnostics mode"
         );
         ensure!(
@@ -454,7 +463,9 @@ impl Config {
             ("Card budget", options.card_budget),
         ] {
             ensure!(
-                value.is_none_or(|amount| (MIN_MEMORY_BUDGET_MB..=(u64::MAX >> 20)).contains(&amount)),
+                value.is_none_or(
+                    |amount| (MIN_MEMORY_BUDGET_MB..=(u64::MAX >> 20)).contains(&amount)
+                ),
                 "{label} must be at least {MIN_MEMORY_BUDGET_MB} MB (in megabytes, e.g. 6144 for 6 GB)"
             );
         }
@@ -616,9 +627,7 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe"));
-    if is_legacy_name
-        && let Some(parent) = paths.larp_exe.parent()
-    {
+    if is_legacy_name && let Some(parent) = paths.larp_exe.parent() {
         let sibling = parent.join("vodka.exe");
         if sibling.is_file() {
             paths.larp_exe = sibling;
@@ -649,7 +658,10 @@ mod tests {
             (r#"{"launch":{"gpuCrashDiagnostics":false}}"#, "off"),
             (r#"{"launch":{"gpuCrashDiagnostics":true}}"#, "detailed"),
             (r#"{"launch":{"gpuCrashDiagnostics":"basic"}}"#, "basic"),
-            (r#"{"launch":{"gpuCrashDiagnostics":"detailed"}}"#, "detailed"),
+            (
+                r#"{"launch":{"gpuCrashDiagnostics":"detailed"}}"#,
+                "detailed",
+            ),
         ] {
             let config: Config = serde_json::from_str(json).unwrap();
             assert_eq!(config.launch.gpu_crash_diagnostics, expected, "{json}");
@@ -658,7 +670,10 @@ mod tests {
         let mut config = Config::default();
         config.launch.gpu_crash_diagnostics = "basic".into();
         let saved = serde_json::to_string(&config).unwrap();
-        assert!(saved.contains("\"gpuCrashDiagnostics\":\"basic\""), "{saved}");
+        assert!(
+            saved.contains("\"gpuCrashDiagnostics\":\"basic\""),
+            "{saved}"
+        );
         let reloaded: Config = serde_json::from_str(&saved).unwrap();
         assert_eq!(reloaded.launch.gpu_crash_diagnostics, "basic");
     }
@@ -684,7 +699,10 @@ mod tests {
             (r#"{"launch":{"dsPreferNative":false}}"#, Auto),
             (r#"{"launch":{"dsPreferNative":true}}"#, Native),
             (r#"{"launch":{"dsPreferNative":true,"dsInput":"sdl"}}"#, Sdl),
-            (r#"{"launch":{"dsInput":"auto","dsPreferNative":true}}"#, Auto),
+            (
+                r#"{"launch":{"dsInput":"auto","dsPreferNative":true}}"#,
+                Auto,
+            ),
         ] {
             let config: Config = serde_json::from_str(json).unwrap();
             assert_eq!(config.launch.ds_input, expected);
@@ -706,7 +724,8 @@ mod tests {
 
     #[test]
     fn old_configs_keep_full_preparation_and_modes_round_trip() {
-        let mut config: Config = serde_json::from_str(r#"{"launch": {"lazyPipelines": true}}"#).unwrap();
+        let mut config: Config =
+            serde_json::from_str(r#"{"launch": {"lazyPipelines": true}}"#).unwrap();
         assert_eq!(config.launch.prepare_mode, "full");
         for mode in ["fast", "balanced", "full"] {
             config.launch.prepare_mode = mode.into();
@@ -871,7 +890,7 @@ mod tests {
         // resets to None (Default) on load so the user auto-recovers.
         std::fs::write(
             dir.path().join("launcher-config.json"),
-            r#"{"launch": {"cardBudget": 8, "streamBudget": 16}}"#
+            r#"{"launch": {"cardBudget": 8, "streamBudget": 16}}"#,
         )
         .unwrap();
         let loaded = Config::load(dir.path()).unwrap();

@@ -237,7 +237,11 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
                     .with_context(|| format!("Creating {}", target.display()))?;
                 let bytes = io::copy(&mut input, &mut output)
                     .with_context(|| format!("Copying {}", source.display()))?;
-                ensure!(bytes == metadata.len(), "Save changed while copying {}", source.display());
+                ensure!(
+                    bytes == metadata.len(),
+                    "Save changed while copying {}",
+                    source.display()
+                );
                 copied += 1;
             }
         }
@@ -682,9 +686,15 @@ mod tests {
         fs::write(&installed, b"progress").unwrap();
         assert_eq!(fs::read(&original).unwrap(), b"archive");
         assert!(fs::metadata(&original).unwrap().permissions().readonly());
-        let previous = fs::read_dir(&title).unwrap()
-            .map(|e| e.unwrap().path()).find(|p| p != &title.join("saves")).unwrap();
-        assert_eq!(fs::read(previous.join("profile/game/SARC0001/save")).unwrap(), b"existing");
+        let previous = fs::read_dir(&title)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p != &title.join("saves"))
+            .unwrap();
+        assert_eq!(
+            fs::read(previous.join("profile/game/SARC0001/save")).unwrap(),
+            b"existing"
+        );
     }
 
     #[test]

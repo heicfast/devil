@@ -117,8 +117,7 @@ fn hardware_info() -> hardware::Hardware {
 fn config_fit(state: State<'_, Launcher>) -> Reply<Option<budget::ConfigFit>> {
     let state = state.inner().clone();
     reply((|| -> anyhow::Result<Option<budget::ConfigFit>> {
-        let config =
-            Config::load(&state.base).unwrap_or_else(|_| Config::initial(&state.base));
+        let config = Config::load(&state.base).unwrap_or_else(|_| Config::initial(&state.base));
         let dir = config::data_dir(&config.paths.data_dir)?;
         let settings = settings::load(&dir)?;
         Ok(Some(budget::evaluate_config_fit(
@@ -158,13 +157,20 @@ fn begin_operation<'a>(
 }
 
 fn freeze_for_update<T>(state: &Launcher, update: impl FnOnce() -> Result<T>) -> Result<T> {
-    let (_operation, mut frozen) =
-        begin_operation(state, "Another installation or update is already in progress")
-            .map_err(anyhow::Error::msg)?;
-    ensure!(!state.runner.busy(), "Stop VODKA before installing an update");
+    let (_operation, mut frozen) = begin_operation(
+        state,
+        "Another installation or update is already in progress",
+    )
+    .map_err(anyhow::Error::msg)?;
+    ensure!(
+        !state.runner.busy(),
+        "Stop VODKA before installing an update"
+    );
     // A PC probe may be waiting on the NVIDIA driver. Never freeze editing
     // behind it. New probes must pass the settings gate after taking this lock.
-    let checks = state.pc_checks.try_lock()
+    let checks = state
+        .pc_checks
+        .try_lock()
         .map_err(|_| anyhow::anyhow!("Checking your PC…"))?;
     *frozen = true;
     drop(checks);
@@ -184,7 +190,8 @@ fn updater_rejects_a_busy_pc_probe_without_freezing_settings() {
         let update = freeze_for_update(&state, || -> Result<()> { panic!("overlapped probe") });
         assert_eq!(update.unwrap_err().to_string(), "Checking your PC…");
         assert!(settings_write(&state.settings_io).is_ok());
-    }).unwrap();
+    })
+    .unwrap();
     freeze_for_update(&state, || Ok(())).unwrap();
 }
 
@@ -199,7 +206,9 @@ fn updater_webview_reload_can_bootstrap_after_a_failed_install() {
         reloaded = Some(std::thread::spawn(move || {
             load_when_available(&replacement, || notify.send(()).unwrap())
         }));
-        pending.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        pending
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         anyhow::bail!("failed to restart")
     });
     assert_eq!(failure.unwrap_err().to_string(), "failed to restart");
@@ -255,7 +264,9 @@ fn updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry() {
     let change = change_mod(&state, || -> Result<()> { panic!("changed mods") });
     assert_eq!(change.unwrap_err(), frozen);
     assert_eq!(guarded_pc_checks(&state, || ()).unwrap_err(), frozen);
-    let install = runtime_operation(&state, &state.base.join("vodka.exe"), |_| panic!("installed"));
+    let install = runtime_operation(&state, &state.base.join("vodka.exe"), |_| {
+        panic!("installed")
+    });
     assert_eq!(install.err().unwrap().to_string(), frozen);
     assert!(*state.settings_io.try_lock().unwrap());
     assert!(state.operations.try_lock().is_ok());
@@ -322,7 +333,11 @@ fn save_bindings(
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = settings_write(&state.settings_io)?;
     reply(bindings::write_resolved(
-        &bindings_path, &game_dir, &data_dir, &state.base, Some(&expected),
+        &bindings_path,
+        &game_dir,
+        &data_dir,
+        &state.base,
+        Some(&expected),
         |path| bindings::edit(path, &expected, Some(bindings.clone())),
     ))
 }
@@ -337,7 +352,11 @@ fn reset_bindings(
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = settings_write(&state.settings_io)?;
     reply(bindings::write_resolved(
-        &bindings_path, &game_dir, &data_dir, &state.base, Some(&expected),
+        &bindings_path,
+        &game_dir,
+        &data_dir,
+        &state.base,
+        Some(&expected),
         |path| bindings::edit(path, &expected, None),
     ))
 }
@@ -464,8 +483,14 @@ async fn install_update(
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
     ("kofi", "https://ko-fi.com/skuza"),
-    ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
-    ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
+    (
+        "larpcity-releases",
+        "https://github.com/larpcity/larp/releases",
+    ),
+    (
+        "nvidia-driver",
+        "https://www.nvidia.com/en-us/geforce/drivers/",
+    ),
 ];
 
 /// The folder `vodka.exe` runs from (its runtimes, the MFG ini), or the
@@ -483,7 +508,12 @@ fn guarded_pc_checks<T>(state: &Launcher, check: impl FnOnce() -> T) -> Reply<T>
 }
 
 #[tauri::command]
-async fn pc_checks(state: State<'_, Launcher>, config: Config, console: String, texture: String) -> Reply<Vec<pcsetup::Check>> {
+async fn pc_checks(
+    state: State<'_, Launcher>,
+    config: Config,
+    console: String,
+    texture: String,
+) -> Reply<Vec<pcsetup::Check>> {
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
         guarded_pc_checks(&state, || {
@@ -565,7 +595,12 @@ fn check_mods_dir(config: Config, path: PathBuf) -> Reply<PathBuf> {
 }
 
 #[tauri::command]
-fn toggle_mod(state: State<'_, Launcher>, config: Config, path: PathBuf, enabled: bool) -> Reply<PathBuf> {
+fn toggle_mod(
+    state: State<'_, Launcher>,
+    config: Config,
+    path: PathBuf,
+    enabled: bool,
+) -> Reply<PathBuf> {
     change_mod(&state, || mods::set_enabled(&config, &path, enabled))
 }
 
@@ -575,8 +610,16 @@ fn toggle_vise(state: State<'_, Launcher>, config: Config, enabled: bool) -> Rep
 }
 
 #[tauri::command]
-fn toggle_vise_item(state: State<'_, Launcher>, config: Config, kind: String, name: String, enabled: bool) -> Reply<()> {
-    change_mod(&state, || mods::set_vise_item_enabled(&config, &kind, &name, enabled))
+fn toggle_vise_item(
+    state: State<'_, Launcher>,
+    config: Config,
+    kind: String,
+    name: String,
+    enabled: bool,
+) -> Reply<()> {
+    change_mod(&state, || {
+        mods::set_vise_item_enabled(&config, &kind, &name, enabled)
+    })
 }
 
 #[tauri::command]
@@ -614,7 +657,10 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
 fn open_cache(path: PathBuf) -> Reply<()> {
     reply((|| {
         validate_path("cacheDir", &path)?;
-        ensure!(path.is_dir(), "The cache folder does not exist yet. Prepare shaders first.");
+        ensure!(
+            path.is_dir(),
+            "The cache folder does not exist yet. Prepare shaders first."
+        );
         open_directory(&path)
     })())
 }
@@ -654,7 +700,12 @@ fn show_window_error(error: &tauri::Error) {
     let message = window_error_message(&error.to_string(), tauri::webview_version().is_ok());
     // The webview failed to open, so there is no parent window or web UI to show this error.
     unsafe {
-        let _ = MessageBoxW(None, &HSTRING::from(message), w!("VODKA Launcher"), MB_OK | MB_ICONERROR);
+        let _ = MessageBoxW(
+            None,
+            &HSTRING::from(message),
+            w!("VODKA Launcher"),
+            MB_OK | MB_ICONERROR,
+        );
     }
 }
 

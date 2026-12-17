@@ -32,7 +32,7 @@ fn main() {
     names.push(SHADOW_OD);
     names.sort_unstable();
     assert!(
-        names.iter().all(|n| SHIPPED_SHADERS.binary_search(&n).is_ok() || *n == SHADOW_OD),
+        names.iter().all(|n| SHIPPED_SHADERS.binary_search(n).is_ok() || *n == SHADOW_OD),
         "the release list has a name the shipped list lacks"
     );
     let mut pack = sha2::Sha256::new();
@@ -43,8 +43,12 @@ fn main() {
                 .expect("usage: bundled_shader_fingerprint <pack-dir>"),
         )
         .join(name);
-        let bytes = fs::read(&path)
-            .unwrap_or_else(|e| panic!("reading {}: {e} (build the pack's DXIL first, or name the release folder)", path.display()));
+        let bytes = fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "reading {}: {e} (build the pack's DXIL first, or name the release folder)",
+                path.display()
+            )
+        });
         use sha2::Digest;
         let digest = {
             let mut d = sha2::Sha256::new();
@@ -62,6 +66,8 @@ fn main() {
     println!("{computed}");
     println!("build-time constant: {SHADER_PACK_SHA256}");
     if computed != SHADER_PACK_SHA256 {
-        println!("note: differs from the build-time constant — paste this output into launcher/src-tauri/shader-pack-pin if the pack on disk is the one shipping");
+        println!(
+            "note: differs from the build-time constant — paste this output into launcher/src-tauri/shader-pack-pin if the pack on disk is the one shipping"
+        );
     }
 }
