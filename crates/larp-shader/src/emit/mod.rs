@@ -284,6 +284,7 @@ pub(crate) fn with_shader_opt<R>(mask: u32, f: impl FnOnce() -> R) -> R {
 }
 
 
+#[cfg(test)]
 pub(crate) fn parse_shader_opt(value: Option<&str>) -> u32 {
     shader_passes(value)
 }

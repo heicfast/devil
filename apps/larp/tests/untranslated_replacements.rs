@@ -110,7 +110,14 @@ fn a_program_that_does_not_translate_takes_its_replacement_only_with_an_interfac
         assert_eq!(host.samplers, vec![[0x92, 0x00c0_0000, 0x1450_0000, 0]]);
         let path = shader_replace::apply(DECAL_RESOLVE, "compute", &mut host)
             .unwrap_or_else(|| panic!("{DECAL_RESOLVE}: replacement refused, heap limit {limit}"));
-        let expected = dir.join(format!("{DECAL_RESOLVE}.compute.dxil"));
+        // The wide heap reads the wide build beside the portable one
+        // (heap-2097152/): its slot math is that heap's. The interface is
+        // the same for both; the bytes are not.
+        let expected = if limit == 2_097_151 {
+            dir.join("heap-2097152").join(format!("{DECAL_RESOLVE}.compute.dxil"))
+        } else {
+            dir.join(format!("{DECAL_RESOLVE}.compute.dxil"))
+        };
         assert_eq!(path, expected);
         assert_eq!(host.user_data_dwords(), 12);
         let mut bytes = std::fs::read(&expected).unwrap();

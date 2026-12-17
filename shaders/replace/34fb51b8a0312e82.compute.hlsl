@@ -19,6 +19,8 @@
 //   prevExp 3x->1x, cbTonemap+672 3x->1x, expLut/cbTonemap+144 2x->1x).
 // - Unifies early-clear path and lazily skips view-ray alignment math unless specular/translucent blends.
 
+#include "view_heap_layout.hlsli"
+static const uint NULL_VIEW_SLOT = NULL_SLOT;
 cbuffer UserData : register(b0, space0)
 {
     uint4 ud[2];
@@ -89,7 +91,6 @@ ByteAddressBuffer t_tables : register(t252, space1);
 SamplerState s0 : register(s0, space0);
 SamplerState s1 : register(s1, space0);
 
-static const uint NULL_VIEW_SLOT = 999999u;
 
 static const float3 LUMA_WEIGHTS = float3(0.212500006f, 0.715399981f, 0.0720999986f);
 

@@ -90,7 +90,20 @@ fn err(e: windows::core::Error) -> String {
     e.message().to_string()
 }
 
+/// Serializes the GPU tests: the one device serves them all, and the debug
+/// layer's message queue is shared (see [`Host`]'s doc) - a pipeline refused
+/// while another test reads the queue can carry its messages.
+#[cfg(test)]
+pub static GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Host {
+    /// The WARP (software) adapter, for the GPU tests' software device.
+    #[cfg(test)]
+    pub fn warp_adapter(factory: &IDXGIFactory4) -> Result<IDXGIAdapter, String> {
+        // SAFETY: a plain enumeration with a live out pointer.
+        unsafe { factory.EnumWarpAdapter() }.map_err(err)
+    }
+
     /// # Safety
     /// `create` must accept any valid descriptor for the supplied device
     /// and must finish using its borrowed data before returning.

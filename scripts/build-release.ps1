@@ -298,6 +298,26 @@ function Get-ShaderOutput([IO.FileInfo]$source, [string]$name) {
 # Only this compute shader has an unoptimized Blackwell variant. Keep the
 # relative paths explicit so an old or unrelated output cannot enter the ZIP.
 $shadowName = '191ecaed66eea3b1.compute.dxil'
+
+# Whether a source's bytes move with the view heap's size: it takes
+# view_heap_layout.hlsli, itself or through the headers it includes — the
+# same walk apps/larp's build script makes before writing the .heapwide
+# marker and the heap-2097152/ build. The packager must agree with it: a
+# marker or a wide build missing from the ZIP undoes the loader's guard
+# on a wide host.
+function Test-TakesLayout([string]$Path, [System.Collections.Generic.HashSet[string]]$Seen) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    if (-not $Seen.Add((Resolve-Path -LiteralPath $Path).Path)) { return $false }
+    $source = Get-Content -LiteralPath $Path -Raw
+    foreach ($match in [regex]::Matches($source, '(?m)^\s*#include\s+"([^"]+)"')) {
+        $name = $match.Groups[1].Value
+        if ($name.EndsWith('view_heap_layout.hlsli')) { return $true }
+        $header = Join-Path (Split-Path -Parent $Path) $name
+        if (Test-TakesLayout $header $Seen) { return $true }
+    }
+    $false
+}
+
 $shaderFiles = [ordered]@{}
 foreach ($source in $sources) {
     $name = if ($source.Extension -eq '.hlsl') {
@@ -306,6 +326,45 @@ foreach ($source in $sources) {
         $source.Name
     }
     $shaderFiles[$name] = Get-ShaderOutput $source $name
+    if ($source.Extension -eq '.hlsl') {
+        $takesLayout = Test-TakesLayout $source.FullName ([System.Collections.Generic.HashSet[string]]::new())
+        if ($takesLayout) {
+            # The wide build in heap-2097152/ stands in for the portable one
+            # on a 2M-view host (LARP_UNCAPPED_VIEWS=1), whose fixed slots
+            # differ, and the .heapwide marker tells the loader this
+            # replacement's bytes must be that heap's, never the other's.
+            $shaderFiles["heap-2097152/$name"] = Get-ShaderOutput $source "heap-2097152/$name"
+            $heapwideName = "$($source.BaseName).heapwide"
+            $heapwidePath = Join-Path $shaderOutput $heapwideName
+            if (-not (Test-Path -LiteralPath $heapwidePath -PathType Leaf)) {
+                throw "Missing shader marker '$heapwidePath'. Rebuild before packaging."
+            }
+            $shaderFiles[$heapwideName] = Get-Item -LiteralPath $heapwidePath
+        }
+        # The build writes an empty .rtq marker beside the DXIL of every
+        # source with inline ray queries, in each variant folder. The runtime
+        # refuses such a replacement on a device below ray-tracing tier 1.1
+        # only while the marker is beside it; a package without the marker
+        # would drop its dispatches there (the blown lighting of #3623).
+        if ((Get-Content -LiteralPath $source.FullName -Raw) -match 'RayQuery') {
+            $rtqName = "$($source.BaseName).rtq"
+            foreach ($variant in '', 'heap-2097152/') {
+                $markerName = "$variant$rtqName"
+                $markerPath = Join-Path $shaderOutput $markerName
+                if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+                    throw "Missing shader marker '$markerPath'. Rebuild before packaging."
+                }
+                $marker = Get-Item -LiteralPath $markerPath
+                if ($marker.Length -ne 0) {
+                    throw "Marker '$markerName' is not empty. Rebuild before packaging."
+                }
+                if ($marker.LastWriteTimeUtc -lt $source.LastWriteTimeUtc) {
+                    throw "Marker '$markerName' is stale. Rebuild before packaging."
+                }
+                $shaderFiles[$markerName] = $marker
+            }
+        }
+    }
     if ($name -eq $shadowName) {
         $odName = "nvidia-od/$shadowName"
         $od = Get-ShaderOutput $source $odName
@@ -313,6 +372,27 @@ foreach ($source in $sources) {
             throw "Blackwell shader '$odName' is identical to the optimized shader. Rebuild before packaging."
         }
         $shaderFiles[$odName] = $od
+        if ($takesLayout) {
+            $odWideName = "nvidia-od/heap-2097152/$shadowName"
+            $odWide = Get-ShaderOutput $source $odWideName
+            $odWideHash = (Get-FileHash -LiteralPath $odWide.FullName).Hash
+            if ($odWideHash -eq (Get-FileHash -LiteralPath $shaderFiles[$name].FullName).Hash) {
+                throw "Blackwell shader '$odWideName' is identical to the optimized shader. Rebuild before packaging."
+            }
+            if ($odWideHash -eq (Get-FileHash -LiteralPath $shaderFiles["heap-2097152/$shadowName"].FullName).Hash) {
+                throw "Blackwell shader '$odWideName' is identical to the wide optimized shader. Rebuild before packaging."
+            }
+            $shaderFiles[$odWideName] = $odWide
+        }
+        if ($shaderFiles.Contains("$($source.BaseName).rtq")) {
+            foreach ($markerName in "nvidia-od/$($source.BaseName).rtq", "nvidia-od/heap-2097152/$($source.BaseName).rtq") {
+                $markerPath = Join-Path $shaderOutput $markerName
+                if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+                    throw "Missing shader marker '$markerPath'. Rebuild before packaging."
+                }
+                $shaderFiles[$markerName] = Get-Item -LiteralPath $markerPath
+            }
+        }
     }
 }
 
@@ -329,7 +409,7 @@ $rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANG
 $subfolders = @{
     'scripts' = '^get-runtimes\.ps1$'
     'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS)\.txt$'
-    'shader-replace' = '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface|cbvs|srvs|tsrvs|tuavs)$'
+    'shader-replace' = '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface|cbvs|srvs|tsrvs|tuavs|rtq|heapwide)$'
 }
 $copies = [ordered]@{
     'LICENSE' = 'LICENSE'
@@ -354,12 +434,48 @@ if (Test-Path -LiteralPath $release) {
         }
         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
             foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
-                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'nvidia-od' -and
+                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and
+                    $file.Name -in 'nvidia-od', 'heap-2097152' -and
                     -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    foreach ($od in Get-ChildItem -LiteralPath $file.FullName -Force) {
-                        if ($od.PSIsContainer -or ($od.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                            $od.Name -ne $shadowName) {
-                            throw "Move '$($od.FullName)' out of the release folder before rebuilding."
+                    if ($file.Name -eq 'nvidia-od') {
+                        # The Blackwell -Od shadow and its own wide build, with
+                        # their ray-query markers; anything else is the user's.
+                        $odExpected = @($shadowName)
+                        $shadowRtq = "$($shadowName -replace '\\.dxil$', '').rtq"
+                        if ($shaderFiles.Contains($shadowRtq)) { $odExpected += $shadowRtq }
+                        if ($shaderFiles.Contains("nvidia-od/heap-2097152/$shadowName")) {
+                            $odExpected += 'heap-2097152'
+                        }
+                        foreach ($od in Get-ChildItem -LiteralPath $file.FullName -Force) {
+                            if ($od.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                                throw "Move '$($od.FullName)' out of the release folder before rebuilding."
+                            }
+                            if ($od.PSIsContainer) {
+                                if ($od.Name -ne 'heap-2097152' -or
+                                    -not $shaderFiles.Contains("nvidia-od/heap-2097152/$shadowName")) {
+                                    throw "Move '$($od.FullName)' out of the release folder before rebuilding."
+                                }
+                                $odWideExpected = @("$shadowName")
+                                if ($shaderFiles.Contains("nvidia-od/heap-2097152/$shadowRtq")) {
+                                    $odWideExpected += $shadowRtq
+                                }
+                                foreach ($wide in Get-ChildItem -LiteralPath $od.FullName -Force) {
+                                    if ($wide.PSIsContainer -or ($wide.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                                        $wide.Name -notin $odWideExpected) {
+                                        throw "Move '$($wide.FullName)' out of the release folder before rebuilding."
+                                    }
+                                }
+                            } elseif ($od.Name -notin $odExpected) {
+                                throw "Move '$($od.FullName)' out of the release folder before rebuilding."
+                            }
+                        }
+                        continue
+                    }
+                    # The wide-heap build of every replacement.
+                    foreach ($wide in Get-ChildItem -LiteralPath $file.FullName -Force) {
+                        if ($wide.PSIsContainer -or ($wide.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                            $wide.Name -notmatch $subfolders['shader-replace']) {
+                            throw "Move '$($wide.FullName)' out of the release folder before rebuilding."
                         }
                     }
                     continue
@@ -387,9 +503,16 @@ try {
     }
     if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
         New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od') | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od\heap-2097152') | Out-Null
     }
+    New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\heap-2097152') | Out-Null
     foreach ($name in $shaderFiles.Keys) {
-        Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
+        $destination = Join-Path $payload "shader-replace/$name"
+        $destinationDirectory = Split-Path -Parent $destination
+        if (-not (Test-Path -LiteralPath $destinationDirectory)) {
+            throw "No payload directory for '$name'."
+        }
+        Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination $destination
     }
 
     Add-Type -AssemblyName System.IO.Compression
@@ -443,7 +566,11 @@ try {
             'Delete "$INSTDIR\' + $entryName.Replace('/', '\') + '"'
         }
         if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
+            $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od\heap-2097152"'
             $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od"'
+        }
+        if ($shaderFiles.Contains("heap-2097152/$shadowName")) {
+            $deletes += 'RMDir "$INSTDIR\shader-replace\heap-2097152"'
         }
         Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
         Invoke-Build $repo @{} {
