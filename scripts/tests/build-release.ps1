@@ -58,9 +58,23 @@ try {
     Set-FixtureFile $rust ($list + " // ignored`n" + '"aaaaaaaaaaaaaaaa.pixel",];')
     $shadow = '191ecaed66eea3b1.compute'
     $odName = "shader-replace/nvidia-od/$shadow.dxil"
-    foreach ($shader in 'aaaaaaaaaaaaaaaa.pixel', 'bbbbbbbbbbbbbbbb.compute', $shadow) {
-        Set-FixtureFile "shaders/replace/$shader.hlsl" 'fixture'
-        Set-FixtureFile "target/shader-replace/$shader.dxil" ('0' * 32)
+    # Two sources take the view heap layout (one with inline ray queries, so
+    # its tier markers ship beside its wide build); the third is agnostic.
+    $fixtureShaders = @(
+        @{ Stem = 'aaaaaaaaaaaaaaaa.pixel'; Content = 'fixture' },
+        @{ Stem = 'bbbbbbbbbbbbbbbb.compute'; Content = "#include `"view_heap_layout.hlsli`"`nRayQuery" },
+        @{ Stem = $shadow; Content = "#include `"view_heap_layout.hlsli`"" }
+    )
+    foreach ($shader in $fixtureShaders) {
+        Set-FixtureFile "shaders/replace/$($shader.Stem).hlsl" $shader.Content
+        Set-FixtureFile "target/shader-replace/$($shader.Stem).dxil" ('0' * 32)
+        if ($shader.Stem -ne 'aaaaaaaaaaaaaaaa.pixel') {
+            Set-FixtureFile "target/shader-replace/heap-2097152/$($shader.Stem).dxil" ('3' * 32)
+            Set-FixtureFile "target/shader-replace/$($shader.Stem).heapwide" ''
+        }
+    }
+    foreach ($marker in 'bbbbbbbbbbbbbbbb.compute.rtq', 'heap-2097152/bbbbbbbbbbbbbbbb.compute.rtq') {
+        Set-FixtureFile "target/shader-replace/$marker" ''
     }
     $sidecars = foreach ($suffix in 'cbvs', 'srvs', 'tsrvs', 'tuavs') {
         $name = "bbbbbbbbbbbbbbbb.compute.$suffix"
@@ -69,6 +83,7 @@ try {
         "shader-replace/$name"
     }
     Set-FixtureFile "target/$odName" ('2' * 32)
+    Set-FixtureFile "target/shader-replace/nvidia-od/heap-2097152/$shadow.dxil" ('5' * 32)
     Set-FixtureFile 'target/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil' 'unrelated'
     $id = 'VODKA-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
     Set-FixtureFile 'target/x86_64-pc-windows-msvc/release/vodka.exe' $id
@@ -139,7 +154,15 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
-        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName) + $sidecars
+        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName) + $sidecars + @(
+            'shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil',
+            'shader-replace/heap-2097152/191ecaed66eea3b1.compute.dxil',
+            'shader-replace/nvidia-od/heap-2097152/191ecaed66eea3b1.compute.dxil',
+            'shader-replace/bbbbbbbbbbbbbbbb.compute.rtq',
+            'shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.rtq',
+            'shader-replace/bbbbbbbbbbbbbbbb.compute.heapwide',
+            'shader-replace/191ecaed66eea3b1.compute.heapwide'
+        )
         if (Compare-Object $expected $shaders) {
             throw "Unexpected packaged shaders: $shaders"
         }
@@ -147,6 +170,10 @@ try {
         try {
             if ($reader.ReadToEnd() -ne ('2' * 32)) { throw 'Wrong Blackwell shader in ZIP.' }
         } finally { $reader.Dispose() }
+        $wide = [IO.StreamReader]::new($archive.GetEntry('shader-replace/heap-2097152/191ecaed66eea3b1.compute.dxil').Open())
+        try {
+            if ($wide.ReadToEnd() -ne ('3' * 32)) { throw 'Wrong wide shader in ZIP.' }
+        } finally { $wide.Dispose() }
     } finally { $archive.Dispose() }
 
     $assets = @(& $mirror @mirrorArgs)
@@ -163,6 +190,25 @@ try {
     [IO.File]::SetLastWriteTimeUtc($odPath, [DateTime]::UtcNow.AddDays(-1))
     Assert-PackageFailure 'nvidia-od.*incomplete or stale'
     Set-FixtureFile "target/$odName" ('2' * 32)
+    # The wide Blackwell shadow must be its own build too.
+    $odWidePath = "target/shader-replace/nvidia-od/heap-2097152/$shadow.dxil"
+    Remove-Item -LiteralPath (Join-Path $fixture $odWidePath)
+    Assert-PackageFailure 'Missing shader output .*heap-2097152'
+    Set-FixtureFile "target/shader-replace/nvidia-od/heap-2097152/$shadow.dxil" ('3' * 32)
+    Assert-PackageFailure 'identical to the wide optimized shader'
+    Set-FixtureFile "target/shader-replace/nvidia-od/heap-2097152/$shadow.dxil" ('5' * 32)
+    # A missing ray-query marker is a missing tier guard, not a rebuild nicety.
+    Remove-Item -LiteralPath (Join-Path $fixture 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.rtq')
+    Assert-PackageFailure 'Missing shader marker .*rtq'
+    Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.rtq' ''
+    # A missing heap-wide marker serves the wrong bytes on a wide host.
+    Remove-Item -LiteralPath (Join-Path $fixture 'target/shader-replace/191ecaed66eea3b1.compute.heapwide')
+    Assert-PackageFailure 'Missing shader marker .*heapwide'
+    Set-FixtureFile 'target/shader-replace/191ecaed66eea3b1.compute.heapwide' ''
+    # A wide build that is not its own bytes is the portable slot math misread.
+    Remove-Item -LiteralPath (Join-Path $fixture 'target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil')
+    Assert-PackageFailure 'Missing shader output .*heap-2097152'
+    Set-FixtureFile 'target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil' ('3' * 32)
     $extra = 'dist/vodka-win64/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil'
     Set-FixtureFile $extra 'user file'
     Assert-PackageFailure 'Move .*nvidia-od.*bbbbbbbbbbbbbbbb'
@@ -190,6 +236,15 @@ try {
     Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.dxil' ('1' * 32)
     Set-FixtureFile "target/shader-replace/$shadow.dxil" ('0' * 32)
     Set-FixtureFile "target/$odName" ('2' * 32)
+    # The whole build tree must be as fresh as its sources: the wide-heap
+    # builds, the ray-query markers and the heap-wide markers count too.
+    Set-FixtureFile 'target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.dxil' ('3' * 32)
+    Set-FixtureFile "target/shader-replace/heap-2097152/$shadow.dxil" ('3' * 32)
+    Set-FixtureFile "target/shader-replace/nvidia-od/heap-2097152/$shadow.dxil" ('5' * 32)
+    Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.rtq' ''
+    Set-FixtureFile 'target/shader-replace/heap-2097152/bbbbbbbbbbbbbbbb.compute.rtq' ''
+    Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.heapwide' ''
+    Set-FixtureFile "target/shader-replace/$shadow.heapwide" ''
     & $packager -TargetDir $target -SkipBuild -SkipInstaller -AllowDirty
     Write-Host 'Release packaging checks passed.'
 } finally {

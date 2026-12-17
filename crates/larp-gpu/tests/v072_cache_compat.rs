@@ -297,7 +297,10 @@ fn shipped_replacements() {
             .to_str()
             .unwrap()
             .replace('\\', "/");
-        let Some((stem, ext)) = name.rsplit_once('.') else {
+        // The stem is the file's own name, without a variant subfolder's
+        // path: `heap-2097152/<stem>.<ext>` retires with `<stem>.<ext>`.
+        let own = name.rsplit('/').next().unwrap_or(&name);
+        let Some((stem, ext)) = own.rsplit_once('.') else {
             continue;
         };
         if !matches!(
@@ -310,25 +313,43 @@ fn shipped_replacements() {
         if package.is_none() && RETIRED.contains(&stem) {
             continue;
         }
-        assert!(
-            expected.contains_key(name.as_str()),
-            "unexpected replacement: {name}"
-        );
         names.push(name);
     }
     names.sort();
-    for name in expected.keys() {
-        assert!(
-            names.binary_search_by(|s| s.as_str().cmp(name)).is_ok(),
-            "missing replacement: {name}"
-        );
-    }
-    for (name, digest) in names.iter().zip(sha256(&dir, &names)) {
-        assert_eq!(
-            digest,
-            expected[name.as_str()],
-            "v0.7.2 SHA-256 mismatch: {name}"
-        );
+    // Collect every disagreement before failing, each with the digest line as
+    // it belongs in SHA256SUMS, so a deliberate rotation is a paste, not a
+    // per-file re-hash. An accidental drift still names every file it moved.
+    let digests: BTreeMap<_, _> = names
+        .iter()
+        .cloned()
+        .zip(sha256(&dir, &names))
+        .collect();
+    let unexpected: Vec<_> = digests
+        .iter()
+        .filter(|(name, _)| !expected.contains_key(name.as_str()))
+        .collect();
+    let missing: Vec<_> = expected
+        .keys()
+        .filter(|name| !digests.contains_key(*name))
+        .collect();
+    let mismatched: Vec<_> = digests
+        .iter()
+        .filter(|(name, digest)| {
+            expected.get(name.as_str()).is_some_and(|pinned| *pinned != digest.as_str())
+        })
+        .collect();
+    if !unexpected.is_empty() || !missing.is_empty() || !mismatched.is_empty() {
+        let mut report = String::from("the shipped replacement set moved; paste-ready lines below, \"digest  name\" (update SHA256SUMS and its len assert):\n");
+        for (name, digest) in &unexpected {
+            report.push_str(&format!("  + {digest}  {name}\n"));
+        }
+        for name in &missing {
+            report.push_str(&format!("  - {name}\n"));
+        }
+        for (name, digest) in &mismatched {
+            report.push_str(&format!("  ! {digest}  {name}\n"));
+        }
+        panic!("{report}");
     }
 }
 

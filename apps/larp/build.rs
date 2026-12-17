@@ -64,6 +64,34 @@ fn profile(name: &str) -> Option<&'static str> {
     STAGES.iter().find(|(s, _)| *s == stage).map(|(_, p)| *p)
 }
 
+/// Whether `path`'s bytes move with the view heap's size: it takes
+/// `view_heap_layout.hlsli`, itself or through the headers it includes. A
+/// direct line scan misses a source that reaches the layout only through a
+/// shared header, and such a source bakes the same fixed slots into its
+/// bytes as one that includes the layout itself — serving its one build on
+/// a wide host reads the wrong slots (the class the 95 hard-coding sources
+/// and the 5 shared headers carried before they all took the include).
+fn takes_layout(path: &Path, seen: &mut Vec<PathBuf>) -> bool {
+    let Ok(source) = std::fs::read_to_string(path) else { return false };
+    for line in source.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("#include") else { continue };
+        let Some(name) = rest.trim_start().strip_prefix('"').and_then(|r| r.strip_suffix('"')) else {
+            continue;
+        };
+        if name.ends_with("view_heap_layout.hlsli") {
+            return true;
+        }
+        let header = path.with_file_name(name);
+        if header.is_file() && !seen.contains(&header) {
+            seen.push(header.clone());
+            if takes_layout(&header, seen) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -286,21 +314,22 @@ fn replacements() {
             continue;
         }
         let fresh = |to: &Path| reuse && modified(to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
-        // A source that includes view_heap_layout.hlsli reads the heap's
-        // fixed slots, and the host heap can be the wide one
-        // (`LARP_UNCAPPED_VIEWS=1`, 2M views): every such source is built
-        // twice, once with the portable size (1M, the default in the
-        // include) and once with -DLARP_VIEW_HEAP_SIZE=2097152u into
-        // heap-2097152/, which `shader_replace` picks on a wide host.
+        // A source whose bytes move with the view heap's size takes
+        // view_heap_layout.hlsli — itself or through the shared headers it
+        // includes — because the heap's fixed slots (NULL_SLOT,
+        // TITLE_LIMIT, HEAP_VIEW_SLOT) bake into the DXIL: on a wide host
+        // (`LARP_UNCAPPED_VIEWS=1`, 2M views) those slots differ, so every
+        // such source is built twice, once with the portable size (1M, the
+        // include's default) and once with -DLARP_VIEW_HEAP_SIZE=2097152u
+        // into heap-2097152/, which `shader_replace` picks on a wide host.
         let source = std::fs::read_to_string(path).unwrap_or_default();
-        let uses_layout = source.lines().any(|line| {
-            line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
-        });
+        let uses_layout = takes_layout(path, &mut Vec::new());
         // The marker the loader reads (`File::needs_wide`): only a source
-        // that includes the layout needs a wide-heap build; the others are
-        // heap-size-agnostic and one build serves both hosts. Written beside
-        // the output and removed when a source stops taking the layout, so
-        // a stale marker cannot make the loader refuse a good replacement.
+        // whose bytes move with the heap's size needs a wide-heap build; a
+        // heap-size-agnostic source's one build serves both hosts. Written
+        // beside the output and removed when a source stops taking the
+        // layout, so a stale marker cannot make the loader refuse a good
+        // replacement.
         let heapwide = out.join(format!("{name}.heapwide"));
         if uses_layout {
             std::fs::write(&heapwide, b"").unwrap_or_else(|e| panic!("{}: {e}", heapwide.display()));
@@ -308,8 +337,7 @@ fn replacements() {
         } else if heapwide.is_file() {
             std::fs::remove_file(&heapwide)
                 .unwrap_or_else(|e| panic!("{}: {e}", heapwide.display()));
-        }
-        // A source with inline ray queries gets an `.rtq` sidecar beside its
+        }        // A source with inline ray queries gets an `.rtq` sidecar beside its
         // DXIL, in every variant folder: the runtime refuses the replacement
         // on devices below ray-tracing tier 1.1 (`LARP_RT_STUB`), where its
         // pipeline would be refused and its dispatches dropped, and uses the

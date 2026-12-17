@@ -4,12 +4,13 @@
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
 preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
-shader rebuild from any of the 574 commits in this range. The warm manifest
+shader rebuild from any of the 575 commits in this range. The warm manifest
 carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
 wave 1 re-verified the pins for this fork's replacement set).
 
-This is the fork's first stable release: 574 commits since v0.7.1, 464 files
+This is the fork's first stable release: 575 commits since v0.7.1, 464 files
 changed (+141.0k / -31.9k lines), one pinned toolchain (rustc 1.98.1, MSVC +
+er)
 windows-gnu), and a CI that now validates every pushed commit end to end —
 release build, tests, clippy `-D warnings`, packaging, signer, and the
 game-copy harness — with no run ever cancelled by the next push.
@@ -206,7 +207,20 @@ game-copy harness — with no run ever cancelled by the next push.
 - Format fixes an XISO can actually hit: XMA quant_step's 5-bit extension
   loop bounds and a linear 3D texture's depth slices spaced by their byte
   span (#3640). The replacement shaders themselves compile under real
-  Linux DXC in the gate — all 15 fork-added ones, every push.
+  Linux DXC in the gate — all 110 of them, every push, for both view-heap
+  sizes.
+- **Every replacement now builds for both heap sizes** (the wide-heap
+  class): 95 sources and 5 shared headers baked the portable heap's
+  NULL_SLOT/TITLE_LIMIT/HEAP_VIEW_SLOT as inline literals or local
+  constants, so on a wide host (`LARP_UNCAPPED_VIEWS=1`, 2M views) every
+  one of them was dropped by the wide-build guard — including programs
+  whose translation is also refused (CS_ProjDecalResolve's decals simply
+  stopped happening). All of them now take `view_heap_layout.hlsli`
+  directly or through their headers, the build compiles every source for
+  both sizes (the portable bytes fold identically — no shipped digest, no
+  warm-manifest pin moved), and the packager ships the `heap-2097152/`
+  builds, the `.rtq` tier markers both levels, and the Blackwell -Od wide
+  shadow with its own identity guard.
 
 ### Launcher, diagnostics and the update path
 - The launcher names each adapter's own GPU driver version in startup and
