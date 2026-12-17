@@ -111,3 +111,64 @@ set) — their waves verdicted from bodies + logs and the gap is recorded.
   versions, no repro steps; not actionable beyond the standing P1 queue's
   CPU-submission-bound item (#488 family). Requested logs; not counted as
   dispositions.
+
+## Session 30 addendum — the P1 queue's second wave
+
+- **#2445 FIXED** (1c15e63): `LARP_UNPROMOTED_HASHES` per-shader promotion
+  opt-out — RenoDX's three swapped shaders (7c649c422f6208e4,
+  6c948c6e56430fb7, 886e627be0526323) translate through the stock-ABI path by
+  16-hex BLAKE3 prefix, everything else keeps promoted bindings. Test row
+  pins the matcher.
+- **#3662 FIXED** (02836f1): rotation minigames (fishing right-axis,
+  rotate-right-stick) follow the mouse's direction — any size of circle turns
+  the stick one full revolution; hold-type minigames keep the accumulated
+  positional stick. native_actions publishes the matched hash; mnk picks the
+  variant in mode 3. Root cause per the maintainer's analysis: ~370 counts
+  for full deflection made circles hug the edge.
+- **#764 FIXED** (1528ce8): PR #1123 port — GI low/medium/high get ultra's
+  lighting grid (title+0x6B4D760 rows' first two words), stopping the
+  indirect-shadow flicker; 840466e already carried the LARP_FILLED_LEVELS half.
+- **#2711 FIXED** (fbbf1fe): PR #2808 port — the 4K UI overlay plane stays on
+  at 4K (settings + budget pair), and single-plane presents drain inputs and
+  skip the warp with the new WarpState::NoUiPlane.
+- **#2782 FIXED** (653b227): the first_person toggle going off between
+  selector runs restores the title's mode at once through the retained mode
+  address. PR #2365's 700-line view_state::Update rework remains the
+  upstream fix direction; its RVAs need on-hardware validation against this
+  fork before grafting.
+- **#794 FIXED** (4353cc2): the fast path no longer routes persistent binds
+  away from their constcheck in diagnostics builds (the reporter's validated
+  gate removal); our diagnostics build compiles clean, the E0308s do not
+  reproduce here.
+- **#3111/#3666 FIXED** (c3a1184): PR #3666's signal/wait half — A1 signals
+  at its 0x15b5120 handoff, A2 waits before recording, the exec_task safety
+  net gains a task-exit backup; LARP_LIGHTING_A1_SYNC=0 restores the old
+  behaviour. The PR's LightingOrder scheduler hunks build on machinery this
+  fork does not carry.
+- **#3255 FIXED** (ed485ff + 5559d7f): the signed unattributed card-memory
+  gap in the summary (PR #3308's half), plus Pool::NeuralRendering and
+  Pool::FrameWarp rows with the four attribution sites re-pointed — NR's and
+  Frame Warp's card bytes are named at last.
+
+### Dispositions (no code; recorded for the owning lanes)
+
+- **#1339 (binocular/safe zoom frame drops)** — the maintainer's own
+  LARP_CARD_TIMES trace attributes the extra time to the game's LOD
+  selection drawing more geometry at narrow FOV (mesh+pixel 5.3→17.1 ms,
+  draws 10.7k→14.5k), no VRAM pressure, no pipeline creation; the open
+  vodka-side question is the command-list gap, for which the three-knob A/B
+  (LARP_VIEW_STRIPES=0 / LARP_ASYNC_COMPUTE=0 / LARP_SEND_AS_PREPARED=0)
+  still has no data. Needs that on-hardware A/B before any code; routed to
+  the perf lane.
+- **#2580 (Meet the Heders reverse softlock)** — reproduces across 0.7.2→
+  0.7.5 and input devices (keyboard, wired DualSense); the bugreport zip
+  (36361762) is downloaded in the triage cache. Needs the title-side
+  sequence diagnosis from the dump; queued with the zip named.
+- **#2762 (road detail pop-in, Vice City)** — the reporter's own fix is
+  LARP_DEFER_LISTS=0 + LARP_IN_WORLD_PIPELINE_WORKERS=16, i.e. the deferred-
+  lists latency the perf work trades; the family (#1869/#3236/#3320/#3408)
+  wants a defaults decision with on-hardware A/B, not a blind change.
+- **#2254 (no sound without Windows Spatial sound)** — read; the audio path
+  requires the spatial component. A code-side fallback is a feature port
+  (the audio stack's own rendering path), deferred to the audio lane with
+  the issue named.
