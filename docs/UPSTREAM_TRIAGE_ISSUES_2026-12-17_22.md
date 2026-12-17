@@ -90,3 +90,33 @@ iGPUs, "fsr/xess: missing" DLL inventory) was corrected by W7's per-issue
 verification; 56 mis-flagged NVIDIA+Windows reporters were retained for the
 crash families (#1731/#2348 wrongly-EXCLUDED rows in
 UPSTREAM_TRIAGE_2026-12-15.md are corrected here).
+
+
+## Session 26 addendum: #3250 log forensics (vodka-logs.zip, 17 MB launcher.log)
+
+The failing run's timeline: 60 fps loading-screen frames through 02:31:53
+(101541 pipelines being made); 02:32:08 hitch dt=492 ms draws=2 making=0
+(the frame that never completes); load-side setup continues (audio APU
+workers at priority 2, native actions, LPT dep_sem wave 1: count=62
+dep_total=36 ready=36 — the LPT semaphores are all ready); 02:32:28
+"DLSS: first frame evaluated" — the run's first DLSS evaluation — then
+20 s of nothing, the stall report, and the title's own hang check
+writes 0x0 at +0x23cf683 (its deliberate crash on a failed hang check).
+
+Stack chain: title-main waits INSIDE the ingame_tick body (its internal
+wait at +0x23cf735, called from +0x8126a7 inside the tick at rva
+0x812620) for the render thread; a render worker waits at a phase
+dependency +0x43c3d6e (from +0x23cf4f2) that never completes; every
+host thread idle. The placement line says nothing was bound ("all
+alike"), so the v0.7.4 priority/placement work is NOT the trigger on
+this run. The reporter already bisected every split/LPT/boost/audio
+knob off — still hangs — and it reproduces with FG and MFG off.
+
+What the logs point at: the first DLSS evaluation's present path (the
+present hook + the tick's internal wait interplay). The definitive
+next step for the owning lane: the upstream v0.7.3→v0.7.4 delta
+(sendprep / framewarp / residency changes landed in that window) and a
+live A/B of the present path with LARP_SEND_AS_PREPARED=0 first — the
+log shows sendprep active every 5 s on this run. Not fixed here: a
+blind knob-flip is not a root cause; the forensics above are the
+deliverable.

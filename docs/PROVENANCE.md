@@ -948,6 +948,7 @@ GPL-3.0-or-later, same lineage). Landed on main as the fast-forward
 
 New third-party files: none. (The sixth commit of this lane, the thin-yield opt-in restoration, was dropped at the race rebase as a true duplicate of the parallel lane's 07e281e — same opt_in_flag, same VIrage A/B comment, same test assertions; substance verified before dropping.)
 
+<<<<<<< HEAD
 ## Session 23 (2026-12-17, reference-borrow lane II — new repos)
 
 Reference repos: GimzzyLarp (git.gtahub.st/gimzzy/GimzzyLarp,
@@ -971,3 +972,14 @@ agents.
   driver workaround — excluded path), #3691 (FG pacing, 387 lines),
   Legend 2913e33 (q3_guard.rs absent here), d382253 (2.6k-line
   replacement shader, needs on-title validation).
+=======
+## Session 26 (2026-12-17): issue+PR lane
+
+- `crates/larp-gpu/src/mip_bias.rs` — vodka PR #3698 (fe2e96ea): NaN MipLODBias normalised at the verdict (the 0-offset NaN reached CreateSampler as-is).
+- `apps/larp/src/mods.rs` — vodka PR #3692: host_done dedup + failed-host retry across folders; two tests.
+- `crates/larp-hle/src/modules/gameinput/mnk.rs`, `native_actions.rs` — vodka PR #3702: the wheel notch's free time is at least the late poll's ms+1 (both generators).
+- `crates/larp-gpu/src/rt.rs` — vodka PR #3687 base half: live_slab_capacity(total, pressure) — 2 MiB / 1 MiB / 512 KiB by streaming level; the PR's own cursor-sweep half rides on unmerged upstream machinery (deferred, noted).
+- `crates/larp-gpu/src/rt.rs` — issue #3623 (+#3262/#2845 class): EMPTY_TLAS OnceLock + structure()'s None path binds the empty top level below tier 1.1 instead of dropping dispatches.
+- `crates/larp-game/src/settings.rs` — one-line clippy repair of peer lane's 154becc.
+- #3573/#3250: forensic dispositions in docs/UPSTREAM_TRIAGE_ISSUES_2026-12-17_22.md (no code — no safe fix without image bytes / upstream delta; documented for the owning lanes).
+>>>>>>> a32b703 (docs: session 26 record — 4 PRs, the #3623 fix, #3573/#3250 forensics; totals 90/1046)
