@@ -119,6 +119,24 @@ const PRELOAD_DRAWN_FLOOR_BYTES: u64 = 2 << 30;
 const PRELOAD_ALL_FLOOR_BYTES: u64 = 1536 << 20;
 const PRELOAD_RECOVERY_MARGIN: u64 = 512 << 20;
 
+/// The drawn keep-list's card ceiling: six tenths of the budget. The
+/// copies place under four fifths (#6865's may_place band), so the kept
+/// pipelines must stop below it — without this a 2.5 h session's kept
+/// drawn pipelines (3,804 of them) took the copies' room, the copies fell
+/// to the PC's memory, and the FG context on top removed the card
+/// (0x887A0006 on the warm start alone; vodka-rdna f48ed06's preload
+/// ceiling, adapted onto this tree's admission gate).
+const PRELOAD_CARD_SHARE_TENTHS: u64 = 6;
+
+/// Whether the card's memory still leaves the drawn keep-list room below
+/// the copies' band. No usable figures (`None`, zero budget) is not a
+/// ceiling: admission then rests on the RAM floors alone.
+fn card_allows_drawn_preloads(card: Option<crate::cardmem::Figures>) -> bool {
+    card.is_none_or(|f| {
+        f.budget == 0 || f.used.saturating_add(f.reserve()) * 10 < f.budget * PRELOAD_CARD_SHARE_TENTHS
+    })
+}
+
 fn preload_floor_for(mode: PreloadNoDepthMode, tier: u8) -> Option<u64> {
     match (mode, tier) {
         (PreloadNoDepthMode::Off, _) | (_, TIER_NONE) => None,
@@ -255,23 +273,36 @@ impl PreloadChecks {
             let paused = state & paused_bit != 0;
             let mut next = (state & paused_bit) | (state.wrapping_add(1) & !paused_bit);
             let mut headroom = None;
+            let mut card_ceiling = false;
             if state.is_multiple_of(Self::SAMPLE_STRIDE) {
                 headroom = sample();
+                // The drawn keep-list's card ceiling (vodka-rdna f48ed06,
+                // adapted): the copies place under four fifths of the budget,
+                // so the kept pipelines stop at six tenths — past it they eat
+                // the copies' room and the FG context on top removes the card.
+                let card_allows =
+                    tier != TIER_DRAWN || card_allows_drawn_preloads(crate::cardmem::figures());
                 if paused {
                     let resume = floor.saturating_add(PRELOAD_RECOVERY_MARGIN);
-                    if headroom.is_some_and(|(commit, ram)| commit.min(ram) >= resume) {
+                    if headroom.is_some_and(|(commit, ram)| commit.min(ram) >= resume) && card_allows {
                         next &= !paused_bit;
                     }
                 } else if !headroom_allows_preload(headroom, floor) {
                     next |= paused_bit;
+                } else if !card_allows {
+                    next |= paused_bit;
+                    card_ceiling = true;
                 }
             }
             match group.compare_exchange(state, next, Ordering::Relaxed, Ordering::Relaxed) {
                 Ok(_) => {
                     let now_paused = next & paused_bit != 0;
                     if paused != now_paused {
+                        if tier == TIER_DRAWN {
+                            PRELOAD_CARD_PAUSED.store(card_ceiling, Ordering::Relaxed);
+                        }
                         tracing::info!(
-                            tier, paused = now_paused, floor_mb = floor >> 20,
+                            tier, paused = now_paused, card_ceiling = card_ceiling, floor_mb = floor >> 20,
                             headroom_mb = ?headroom.map(|(c, p)| (c >> 20, p >> 20)),
                             "pipelines: graphics preload admission changed"
                         );
@@ -285,6 +316,12 @@ impl PreloadChecks {
 }
 
 static PRELOAD_RAM_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// Drawn preloads refused while the card ceiling was the active cause —
+/// the card-memory counterpart of [`PRELOAD_RAM_SKIPPED`].
+static PRELOAD_CARD_STOPPED: AtomicU64 = AtomicU64::new(0);
+/// Whether the drawn group's current pause is the card ceiling's (named
+/// for the admission-change log; cleared when admission resumes).
+static PRELOAD_CARD_PAUSED: AtomicBool = AtomicBool::new(false);
 static PRELOAD_CHECKS: PreloadChecks = PreloadChecks::new();
 
 pub(crate) fn resample_drawn_preloads() {
@@ -302,6 +339,9 @@ fn preload_allowed_for(tier: u8) -> bool {
     let allowed = PRELOAD_CHECKS.allows(tier, floor, avail_memory_headroom);
     if !allowed {
         PRELOAD_RAM_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        if tier == TIER_DRAWN && PRELOAD_CARD_PAUSED.load(Ordering::Relaxed) {
+            PRELOAD_CARD_STOPPED.fetch_add(1, Ordering::Relaxed);
+        }
     }
     allowed
 }
@@ -2461,6 +2501,7 @@ pub fn wait_until_all_made() {
         manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
+        preload_card_stopped = PRELOAD_CARD_STOPPED.load(Ordering::Relaxed),
         kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
         cut_preloads = CUTS.load(Ordering::Relaxed),
         predictions_skipped = PREDICTIONS_SKIPPED.load(Ordering::Relaxed),
@@ -2637,6 +2678,7 @@ fn progress() {
                         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
                         kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
                         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
+                        preload_card_stopped = PRELOAD_CARD_STOPPED.load(Ordering::Relaxed),
                         "pipelines: startup queue drained, switching to steady workers"
                     );
                     super::shed_dxil();
@@ -4377,6 +4419,7 @@ fn say_drained() {
             kept_for_draws = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
             kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
             preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
+            preload_card_stopped = PRELOAD_CARD_STOPPED.load(Ordering::Relaxed),
             kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
             released_unasked = RELEASED.load(Ordering::Relaxed),
             not_made_blob_on_disk = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
@@ -5608,6 +5651,33 @@ mod tests {
         });
         assert_eq!(result, 42);
         assert!(!scope.enabled(false));
+    }
+
+    #[test]
+    fn drawn_preloads_stop_below_the_copies_band() {
+        // (vodka-rdna f48ed06's ceiling, adapted: the keep-list stops at six
+        // tenths of the budget — strictly below, since the copies' may_place
+        // band is four fifths — with the reserve counted against the keep-
+        // list; no usable figures is not a ceiling.)
+        let gib = 1 << 30;
+        let card = |used: u64| {
+            crate::cardmem::Figures { budget: 10 * gib, system: 10 * gib, used }
+        };
+        assert!(card_allows_drawn_preloads(None));
+        assert!(card_allows_drawn_preloads(Some(card(0))));
+        assert!(card_allows_drawn_preloads(Some(card(5 * gib))));
+        // A 10 GiB budget's reserve is 640 MiB, so the ceiling is reached at
+        // 5.375 GiB used: one byte below keeps, exactly there stops.
+        let ceiling_used = 6 * gib - (640 << 20);
+        assert!(card_allows_drawn_preloads(Some(card(ceiling_used - 1))));
+        assert!(!card_allows_drawn_preloads(Some(card(ceiling_used))));
+        assert!(!card_allows_drawn_preloads(Some(card(10 * gib))));
+        // A zero budget carries no usable ceiling: the RAM floors stand alone.
+        assert!(card_allows_drawn_preloads(Some(crate::cardmem::Figures {
+            budget: 0,
+            system: 0,
+            used: 1 << 20,
+        })));
     }
 
     #[test]
