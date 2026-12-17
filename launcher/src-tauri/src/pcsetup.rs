@@ -414,10 +414,10 @@ fn facts() -> Facts {
                 facts.vendor = desc.VendorId;
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
                 facts.raytracing_tier = raytracing_tier(adapter);
-                if desc.VendorId == 0x10de {
-                    if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
-                        facts.nvidia_driver = Some(nvidia_version(umd as u64));
-                    }
+                if desc.VendorId == 0x10de
+                    && let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID)
+                {
+                    facts.nvidia_driver = Some(nvidia_version(umd as u64));
                 }
             }
         }
@@ -1622,7 +1622,7 @@ fn collect_sources(
             });
         }
     }
-    found.sort_by(|a, b| b.newest.cmp(&a.newest));
+    found.sort_by_key(|f| std::cmp::Reverse(f.newest));
     found
 }
 
@@ -2139,7 +2139,7 @@ mod tests {
             assert!(!release_shader_name(&format!("{name}.bak")));
             let foreign = dir.join(format!("0123456789abcdef.compute.{ext}"));
             fs::write(&foreign, b"foreign").unwrap();
-            assert_eq!(audit_shader_replace(&dir).foreign_files, [foreign.clone()]);
+            assert_eq!(audit_shader_replace(&dir).foreign_files, vec![foreign.clone()]);
             fs::remove_file(&foreign).unwrap();
             assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
             fs::remove_file(dir.join(&name)).unwrap();

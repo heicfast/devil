@@ -300,10 +300,10 @@ mod tests {
         for case in cases {
             let name = case["name"].as_str().unwrap();
             let hw = adapter(case["gpu"].as_str().unwrap(), case["gb"].as_f64().unwrap());
-            let mut config = Config::default();
-            config.launch = serde_json::from_value(case["launch"].clone()).unwrap();
-            #[cfg(target_os = "linux")]
-            config.linux.pins.clear();
+            let config = Config {
+                launch: serde_json::from_value(case["launch"].clone()).unwrap(),
+                ..Config::default()
+            };
             let settings = serde_json::from_value(case["settings"].clone()).unwrap();
             let fit = evaluate_config_fit(&hw, &config, &settings);
             assert_eq!(fit, evaluate_config_fit(&hw, &config, &settings));

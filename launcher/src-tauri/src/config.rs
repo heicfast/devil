@@ -95,7 +95,7 @@ mod gpu_diagnostics {
         }
     }
 
-    pub fn serialize<S: Serializer>(value: &String, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(value)
     }
 }

@@ -224,7 +224,7 @@ fn hybrid_topology(max_basic: u32) -> Option<Hybrid> {
     restore_affinity(original);
     let p_cores = cores.values().filter(|p| **p).count() as u32;
     let e_cores = cores.len() as u32 - p_cores;
-    (p_cores > 0 || e_cores > 0).then(|| Hybrid {
+    (p_cores > 0 || e_cores > 0).then_some(Hybrid {
         p_cores,
         p_threads: p_threads.len() as u32,
         e_cores,

@@ -186,7 +186,7 @@ fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
     } else {
         ""
     };
-    output.note(&format!(
+    output.note(format!(
         "Warning: found {} foreign file(s) in shader-replace{marker} — foreign shader packs can cause missing pipelines or a black 3D world. Open PC Setup -> Remove foreign shaders to clean it.",
         audit.foreign_files.len(),
     ));
@@ -410,10 +410,10 @@ fn mark_mfg_menu_seen(root: &Path) {
             None
         }
     };
-    if let Some(seen) = text.as_deref().and_then(mfg_menu_marked_seen) {
-        if let Err(error) = fs::write(&ini, seen) {
-            eprintln!("could not write {}: {error}", ini.display());
-        }
+    if let Some(seen) = text.as_deref().and_then(mfg_menu_marked_seen)
+        && let Err(error) = fs::write(&ini, seen)
+    {
+        eprintln!("could not write {}: {error}", ini.display());
     }
 }
 
@@ -1403,11 +1403,12 @@ impl Runner {
             // count is taken before the child starts.
             let dumps_before = crash_dump_count(&config.paths.data_dir);
             let result = runner.run(first, &config, &root, nvidia, &mut output);
-            if kind == Kind::Play && config.launch.auto_minimize {
-                if let Some(window) = output.app.get_webview_window("main") {
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+            if kind == Kind::Play
+                && config.launch.auto_minimize
+                && let Some(window) = output.app.get_webview_window("main")
+            {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
             }
             let mut active = runner.active.lock().unwrap();
             output.status.active = false;
@@ -1618,10 +1619,10 @@ impl Runner {
 
         if output.status.kind == Kind::Play {
             output.message("Game running");
-            if minimize_window {
-                if let Some(window) = output.app.get_webview_window("main") {
-                    let _ = window.minimize();
-                }
+            if minimize_window
+                && let Some(window) = output.app.get_webview_window("main")
+            {
+                let _ = window.minimize();
             }
         } else if output.status.kind == Kind::Profile {
             output.message("Applying NVIDIA shader profile");

@@ -149,7 +149,7 @@ mod tests {
             Verdict::NotConfigured
         );
         assert_eq!(verify_with("  ", SUMS, "").unwrap(), Verdict::NotConfigured);
-        assert!(!configured() || RELEASE_PUBLIC_KEY.trim().len() > 0);
+        assert!(!configured() || !RELEASE_PUBLIC_KEY.trim().is_empty());
     }
 
     #[test]

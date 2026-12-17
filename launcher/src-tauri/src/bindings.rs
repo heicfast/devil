@@ -1367,17 +1367,17 @@ mod tests {
         // The default file is not there: the game folder, then the data folder.
         assert_eq!(
             attempts(none, &game, &data),
-            [in_game.clone(), in_data.clone()]
+            vec![in_game.clone(), in_data.clone()]
         );
         // It is there but cannot be written: its error is reported, as Play keeps reading it.
         fs::write(&in_game, "A = Enter\n").unwrap();
-        assert_eq!(attempts(none, &game, &data), [in_game.clone()]);
+        assert_eq!(attempts(none, &game, &data), vec![in_game.clone()]);
         // A file chosen in Settings, and a launcher without a data or game folder: no other file.
         let chosen = dir.path().join("custom.ini");
         fs::write(&chosen, "B = X").unwrap();
-        assert_eq!(attempts(&chosen, &game, &data), [chosen.clone()]);
+        assert_eq!(attempts(&chosen, &game, &data), vec![chosen.clone()]);
         fs::remove_file(&in_game).unwrap();
-        assert_eq!(attempts(none, &game, none), [in_game.clone()]);
+        assert_eq!(attempts(none, &game, none), vec![in_game.clone()]);
         assert_eq!(attempts(none, none, &data), [base.join("bindings.ini")]);
     }
 
