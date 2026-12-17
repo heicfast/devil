@@ -219,6 +219,38 @@ export interface BindingsPayload {
   error: string | null
 }
 
+/** One step of the backend's ordered trim ladder (key + the value it suggests). */
+export interface TrimAction {
+  key: string
+  value: string
+}
+
+/** Why a segment is flagged: a locale template plus its `{0}`… parameters. */
+export interface FitReason {
+  key: string
+  params: string[]
+}
+
+export interface FitSegment {
+  id: string
+  labelKey: string
+  gb: number
+  kind: string
+}
+
+/** The backend's estimate of the current configuration's VRAM use. */
+export interface ConfigFit {
+  verdict: 'fits' | 'tight' | 'over'
+  estimatedGb: number
+  budgetGb: number
+  totalVramGb: number
+  arch: string
+  segments: FitSegment[]
+  flaggedControls: string[]
+  reasons: FitReason[]
+  trimActions: TrimAction[]
+}
+
 export interface SetupCheck {
   id: string
   title: string

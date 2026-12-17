@@ -42,7 +42,7 @@ function outputCost(output: string): number {
     : 50 + Math.round((pixels - 3_686_400) * 60 / 4_608_000)
 }
 
-function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean): ConfigFit {
+function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values): ConfigFit {
   const arch = hw?.arch ?? 'unknown'
   const x = launch.console === 'series-x'
   const output = outputSize(launch.console, launch.resolution)
@@ -64,7 +64,9 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   add('console', x ? 'Series X' : 'Series S', x ? 570 : 540, 'base')
   add('resolution', 'Resolution', outputCost(output), 'base')
   if (rr) add('ray_reconstruction', 'Ray Reconstruction', 90, 'experimental')
-  if (nvidia && up !== 'off' && values.neural_rendering === 'on' && !linux) {
+  // The NVIDIA-only fork never runs the Linux offload path where NR is
+  // unavailable, so the segment is estimated whenever NR itself is on.
+  if (nvidia && up !== 'off' && values.neural_rendering === 'on') {
     add('neural_rendering', 'Neural Rendering (DLSS 5)', 80, 'experimental')
   }
   add('frame_generation', 'Frame generation', fg, 'feature')
@@ -106,18 +108,18 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
 
 export function evaluateConfigFit(hw: Hardware | undefined, config: Config, settings: Values): ConfigFit {
   const launch = { ...config.launch }
-  const values: Values = { ...settings, ...config.linux?.pins }
-  const fit = measure(hw, launch, values, !!config.linux)
+  const values: Values = { ...settings }
+  const fit = measure(hw, launch, values)
   let current = fit
   for (const [key, value] of trims) {
     if (current.verdict === 'fits') break
     // Below budget, only clear a remaining compute advisory, including one exposed by disabling RR.
     if (current.verdict !== 'over' && key !== 'dlssInt8' && key !== 'dlssPreset') continue
-    if (!current.flagged_controls.includes(key) || Object.hasOwn(config.linux?.pins ?? {}, key)) continue
+    if (!current.flagged_controls.includes(key)) continue
     if (isLaunchTrim(key)) launch[key] = value
     else values[key] = value
     fit.trim_actions.push({ key, value })
-    current = measure(hw, launch, values, !!config.linux)
+    current = measure(hw, launch, values)
   }
   return fit
 }
@@ -141,7 +143,7 @@ export function trimEdits(config: Config, settings: Values, actions: TrimAction[
 export function fitSignature(hw: Hardware | undefined, config: Config, values: Values): string {
   const { console, resolution, dlssPreset, dlssInt8 } = config.launch
   const keys = ['upscaler', 'upscaler_mode', 'frame_generator', 'frame_generation', 'ray_reconstruction', 'neural_rendering', 'frame_warp']
-  const effective: Values = { ...values, ...config.linux?.pins }
+  const effective: Values = { ...values }
   return JSON.stringify([hw?.arch, hw?.vendorId, hw?.vramBytes, console, resolution, dlssPreset, dlssInt8,
     ...keys.map(key => effective[key] ?? 'default')])
 }

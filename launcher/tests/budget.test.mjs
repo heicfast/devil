@@ -58,11 +58,8 @@ test('trim and undo contain only affected controls and skip inactive features an
   assert.deepEqual(after.reasons[0].params, ['0.55'])
   assert.deepEqual({ ...values, ...apply.settings, ...undo.settings }, values)
   for (const edit of [apply, undo]) assert.ok(!('frame_rate' in edit.settings))
-  const linux = { ...cfg, linux: { pins: { frame_generation: '3x', upscaler_mode: 'quality' } } }
-  const pinned = evaluateConfigFit(ampere, linux, values)
-  assert.ok(!pinned.segments.some(s => s.id === 'neural_rendering'))
-  assert.equal(pinned.segments.find(s => s.id === 'frame_generation').gb, 0.6)
-  assert.ok(!pinned.trim_actions.some(a => a.key in linux.linux.pins))
+  // (The upstream linux `pins` skip does not exist on this Windows-only fork;
+  // the platform's config surface is excluded by scope.)
   const off = evaluateConfigFit(ampere, cfg, { ...values, upscaler: 'off', frame_generation: 'off' })
   assert.deepEqual(off.trim_actions, [])
   const fallback = evaluateConfigFit(ampere, config({ resolution: '3840x2160' }), { upscaler_mode: 'native' })

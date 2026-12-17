@@ -109,6 +109,26 @@ fn hardware_info() -> hardware::Hardware {
     hardware::detect()
 }
 
+/// The backend's VRAM estimate for the current configuration — the same
+/// `evaluate_config_fit` the CLI pre-flight and the budget advisor use,
+/// surfaced for the launcher's `Approx. VRAM fit` line. `None` only when the
+/// data directory has no settings yet to evaluate.
+#[tauri::command]
+fn config_fit(state: State<'_, Launcher>) -> Reply<Option<budget::ConfigFit>> {
+    let state = state.inner().clone();
+    reply((|| -> anyhow::Result<Option<budget::ConfigFit>> {
+        let config =
+            Config::load(&state.base).unwrap_or_else(|_| Config::initial(&state.base));
+        let dir = config::data_dir(&config.paths.data_dir)?;
+        let settings = settings::load(&dir)?;
+        Ok(Some(budget::evaluate_config_fit(
+            &hardware::detect(),
+            &config,
+            &settings,
+        )))
+    })())
+}
+
 #[tauri::command]
 fn check_path(key: String, path: PathBuf) -> Reply<()> {
     reply(validate_path(&key, &path))
@@ -693,6 +713,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             hardware_info,
+            config_fit,
             check_path,
             save_config,
             load_settings,

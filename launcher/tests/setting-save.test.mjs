@@ -57,7 +57,13 @@ function detecting(tab, saved) {
   const probe = Promise.withResolvers()
   Object.assign(app, {
     tab, probe, config: { paths: { dataDir: 'A' }, launch: {} }, savingCount: 0,
-    invoke(command) { assert.equal(command, 'hardware_info'); return probe.promise },
+    // detectHardware asks for the fit estimate after the GPU probe; null keeps
+    // the facts bar's fit line in its pending state without touching saves.
+    invoke(command) {
+      if (command === 'config_fit') return Promise.resolve(null)
+      assert.equal(command, 'hardware_info')
+      return probe.promise
+    },
     updateChrome() {}, updateFactsBar() {}, el() {},
     updateQuickGraphics() { app.html = app.renderQuickGraphicsInner() },
     drawSettingsTabContent() { app.html = app.renderTitleSettingRow(app.definitions.get('frame_generator')) },
@@ -132,7 +138,11 @@ test('probe completion cannot edit an Auto profile loaded during startup or undo
 test('a debounced edit invalidates an older read and keeps its timer when detection settles', async () => {
   const app = detecting('Play', { frame_generation: '3x' })
   const read = Promise.withResolvers()
-  app.invoke = command => { assert.equal(command, 'load_settings'); return read.promise }
+  app.invoke = command => {
+    if (command === 'config_fit') return Promise.resolve(null)
+    assert.equal(command, 'load_settings')
+    return read.promise
+  }
   const loading = app.refreshSettings()
   app.saveTitleSetting('gamma', '15', undefined, 180)
   read.resolve({ gamma: '1', frame_generation: '4x' })

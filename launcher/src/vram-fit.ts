@@ -1,10 +1,9 @@
 import { evaluateConfigFit, fitSignature, trimEdits, type ConfigFit } from './budget'
 import { icons } from './controls'
-import { applyPreset } from './graphics-presets'
 import { getLanguage } from './i18n'
-import { tx } from './render'
-import { state } from './state'
-import { views } from './views'
+// The fork keeps its state in main.ts; fit-host wires it in at startup, and
+// the VM tests provide the same names on their global object.
+import { state, views, applyPreset, tx } from './fit-host'
 import './vram-fit.css'
 
 const storageKey = 'vodka.dismissedVramFit'

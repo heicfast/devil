@@ -29,6 +29,7 @@ pub(crate) struct TrimAction {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ConfigFit {
     pub verdict: &'static str,
     pub estimated_gb: f32,
@@ -227,8 +228,6 @@ fn measure(hw: &Hardware, config: &Config, values: &Values) -> ConfigFit {
 
 pub(crate) fn evaluate_config_fit(hw: &Hardware, config: &Config, settings: &Values) -> ConfigFit {
     let mut values = settings.clone();
-    #[cfg(target_os = "linux")]
-    values.extend(config.linux.pins.clone());
     let fit = measure(hw, config, &values);
     if fit.verdict == "fits" {
         return fit;
@@ -249,10 +248,6 @@ pub(crate) fn evaluate_config_fit(hw: &Hardware, config: &Config, settings: &Val
         let current = updated.as_ref().unwrap_or(&fit);
         if current.verdict == "fits" {
             break;
-        }
-        #[cfg(target_os = "linux")]
-        if config.linux.pins.contains_key(key) {
-            continue;
         }
         // Stop reducing memory as soon as we're below budget. Only a remaining
         // compute advisory can still require clearing a preset (including after RR).

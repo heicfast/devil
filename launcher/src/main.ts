@@ -20,13 +20,12 @@ import {
   autoCenterOptions,
   autoPadLayoutControl,
   automaticSwitchOptions,
-  titleSwitchOff,
   friendlyDescriptions,
   gameTabLaunchFields,
   dualsenseFields,
   gameTabPathKeys,
   graphicsTabFields,
-  fovSlider, fovSetting,
+  fovSlider,
   icons,
   isBinarySwitchDef,
   keybindGroups,
@@ -80,6 +79,8 @@ import type {
   ProcessStatus,
   PromptStyle,
   RuntimeProgress,
+  ConfigFit,
+  TrimAction,
   SaveSource,
   SetupCheck,
   SettingsTab,
@@ -92,6 +93,8 @@ import type {
 } from './types'
 import { backendText } from './backend-text'
 import { esc, navigationIndex, renderChoices, renderSwitch } from './ui'
+import { wireFitHost } from './fit-host'
+import { currentFit, handleFitAction, renderFitBar, renderFitHint } from './vram-fit'
 import './theme.css'
 import './style.css'
 import './shell.css'
@@ -141,6 +144,13 @@ let config: Config
 let tab: Tab = 'Play'
 let hardware: Hardware | undefined
 let hardwarePending = true
+// True once the first settings read finished: the fit view must not judge a
+// budget from temporary defaults (fit-host exposes this to vram-fit).
+let settingsLoaded = false
+// The backend's VRAM estimate for the current configuration (the `config_fit`
+// command, fed by the same `evaluate_config_fit` the CLI pre-flight uses).
+// Null until hardware detection has answered.
+let configFit: ConfigFit | null = null
 let values: Values = {}
 let definitions = new Map<string, Definition>()
 let process: ProcessStatus | undefined
@@ -474,6 +484,39 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   }
   return { disabled: false }
 }
+
+/* ============================================================================
+ * VRAM fit: preset application and the fit view's host wiring
+ * ============================================================================ */
+
+// Applies a preset's launch-option fields and settings values together — the
+// single editor the fit view's Trim/Undo and the graphics presets share.
+function applyPreset({ launch, settings }: { launch: Partial<LaunchOptions>; settings: Values }, label?: string): void {
+  if (Object.keys(launch).length) {
+    Object.assign(config.launch, launch)
+    void saveConfig(label).catch(() => undefined) // saveConfig reports the error.
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    pendingSettingWrites[key] = value
+    if (value === 'default') delete values[key]
+    else values[key] = value
+  }
+  void flushSettingWrites(label)
+}
+
+// The fit view reads main.ts's live state through these getters; its trim and
+// undo apply through the same preset editor and redraw path as everything else.
+wireFitHost({
+  get hardware() { return hardware },
+  get hardwarePending() { return hardwarePending },
+  get settingsLoaded() { return settingsLoaded },
+  get values() { return values },
+  get pendingSettingWrites() { return pendingSettingWrites },
+  get config() { return config },
+  updateQuickGraphics,
+  applyPreset,
+  tx,
+})
 
 /* ============================================================================
  * Notices & Instant Auto-Save Persistence
@@ -1383,6 +1426,7 @@ function renderQuickGraphicsInner(): string {
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
     </div>
+    ${renderFitHint()}
     ${renderMfgBannerOnPlay()}`
 }
 
@@ -1419,11 +1463,22 @@ function renderFactsBarInner(): string {
       : rtOk
         ? t('{0}/{1} runtimes verified', verifiedCount, totalCount)
         : pending.some(p => p.mismatched.length) ? t('Repair required') : t('Missing runtimes: {0}', totalCount - verifiedCount)
+  const fit = configFit
+  const fitNumbers = fit ? `${fit.estimatedGb.toFixed(1)} / ${fit.budgetGb.toFixed(1)} GB` : '…'
+  const fitLine = `${t('Approx. VRAM fit')}: ${fitNumbers}`
+  // The estimate is a guide, not a gate: show what drives it and why it flags.
+  const fitTitle = fit
+    ? [fitLine, ...fit.reasons.map(reason => t(reason.key, ...reason.params))].join('\n')
+    : t('Approx. VRAM fit')
 
   return `
     <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
       <span class="dot ${hardware && !hardware.avx2 ? 'warn' : 'ok'}"></span>
       <span>${esc(gpuLine)}${cpu ? ` · ${esc(cpu)}` : ''}</span>
+    </span>
+    <span class="fact-item" id="fact-vram-fit" title="${esc(fitTitle)}">
+      <span class="dot ${!fit ? 'hollow' : fit.verdict === 'fits' ? 'ok' : fit.verdict === 'tight' ? 'hollow' : 'warn'}"></span>
+      <span>${esc(fitLine)}</span>
     </span>
     <button type="button" class="fact-item clickable" id="fact-game" data-jump-settings="game" data-focus-path="gameDir" title="${esc(config.paths.gameDir)}">
       ${icons.folder}
@@ -2403,6 +2458,7 @@ function drawSettingsTabContent(): void {
 
   if (settingsTab === 'graphics') {
     replaceContent(host, `
+      ${renderFitBar(currentFit())}
       <div class="flat-rows">${graphicsTabFields.map(renderFieldByKey).join('')}</div>
       <div class="adv-section">
         <h3 class="adv-section-title">${esc(t('Post-Processing & Screen Effects'))}</h3>
@@ -3200,6 +3256,7 @@ async function refreshSettings(report = false): Promise<void> {
     if (request !== settingsRequest) return
     const changed = JSON.stringify(snapshot) !== JSON.stringify(values)
     values = snapshot
+    settingsLoaded = true
     if (changed) {
       if (tab === 'Play') updateQuickGraphics()
       else if (tab === 'Settings' && settingsTab !== 'keybinds' && settingsTab !== 'game') refreshSettingsViewPreservingFocus()
@@ -3926,6 +3983,15 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement, clickCoun
     case 'dismiss-notice':
       setNotice()
       break
+    case 'trim-fit':
+    case 'undo-fit':
+    case 'dismiss-fit':
+      handleFitAction(name as 'trim-fit' | 'undo-fit' | 'dismiss-fit')
+      // The facts line keeps its own backend estimate; refresh it after the
+      // trim ladder lands so the two views cannot disagree for a whole tab.
+      configFit = await invoke<ConfigFit | null>('config_fit').catch(() => null)
+      updateFactsBar()
+      break
     case 'notice-open-setup':
       capturingBind = null
       selectTab('Setup', true)
@@ -4597,10 +4663,10 @@ function wireEvents(): void {
         saveTitleSetting(key, steps[idx] ?? 'default', undefined, 180)
         syncSliderInPlace(key)
       } else if (key === 'first_person_fov' || hdrSliderFields.includes(key)) {
-        saveTitleSetting(key, fovSetting(state.definitions.get(key)?.choices ?? [], idx), undefined, 180)
+        saveTitleSetting(key, fovSetting(definitions.get(key)?.choices ?? [], idx), undefined, 180)
         syncSliderInPlace(key)
       } else if (percentageKeys.has(key)) {
-        const choice = state.definitions.get(key)?.choices[idx]
+        const choice = definitions.get(key)?.choices[idx]
         if (choice) saveTitleSetting(key, choice, undefined, 180)
         syncSliderInPlace(key)
       } else if (key === 'gamma') {
@@ -5075,6 +5141,9 @@ async function main(): Promise<void> {
 async function detectHardware(): Promise<void> {
   try {
     hardware = await invoke<Hardware>('hardware_info')
+    // The fit shares the backend's own estimate with the CLI's pre-flight
+    // check; a failure leaves the earlier verdict in place, never blocks Play.
+    configFit = await invoke<ConfigFit | null>('config_fit').catch(() => null)
   } finally {
     hardwarePending = false
     if (tab === 'Play') {
