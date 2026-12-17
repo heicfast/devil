@@ -315,7 +315,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RECORD_COPIES", "LARP_RECORD_CONSTANTS", "LARP_RECORD_RING_MB",
     "LARP_RECORD_DEPTH", "LARP_RECORD_POOL_MB", "LARP_RECORD_CHUNK_MB",
     "LARP_RECORD_BACKLOG_MB", "LARP_RECORD_TOGGLE_GB",
-    "LARP_WATCH_PICKS", "LARP_WRITERS", "LARP_LOOP_REPORT",
+    "LARP_WATCH_PICKS", "LARP_WRITERS",
+    // (LARP_LOOP_REPORT is deliberately NOT runtime-only: the diagnostics
+    // build's loop-report store changes the translation, so the emitter
+    // keeps it in the shader cache key — it belongs to the identity.)
     // D3D12 diagnostics layers.
     "LARP_D3D12_DEBUG", "LARP_D3D12_GBV", "LARP_D3D12_DRED", "LARP_D3D12_BACKGROUND",
     // The present chain's runtime state.

@@ -20422,13 +20422,13 @@ mod removal_report_tests {
 mod whole_fetch_split_tests {
     #[test]
     fn chunks_cover_the_pieces_exactly() {
-        const PIECE: u32 = 65_536; // the card's piece, in bytes (shadow::PIECE)
-        let pieces_for = |bytes: u32| bytes.div_ceil(PIECE);
-        // A whole-buffer fetch over the limit: 4.5 GiB of pieces. The
-        // literals are u64 first: in u32 the 4 GiB term would overflow
-        // (denied in tests) before pieces_for's u32 truncation is meant.
-        let whole: u32 = (4u64 * 1024 * 1024 * 1024 + 512 * 1024 * 1024) as u32;
-        let pieces = pieces_for(whole);
+        const PIECE: u64 = 65_536; // the card's piece, in bytes (shadow::PIECE)
+        // A whole-buffer fetch over the limit: 4.5 GiB of pieces. The byte
+        // count is u64 — 4.5 GiB does not fit a u32, and the old `as u32`
+        // truncated it to 512 MiB (8192 pieces, the premise gone); the
+        // piece count itself fits a u32 easily.
+        let whole: u64 = 4 * 1024 * 1024 * 1024 + 512 * 1024 * 1024;
+        let pieces = whole.div_ceil(PIECE) as u32;
         assert!(pieces > 65_535, "the family's premise: {pieces} pieces");
         // The split as host.rs dispatches it (PART = the group limit).
         let part = 65_535u32;

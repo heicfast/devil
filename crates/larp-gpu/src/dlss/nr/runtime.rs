@@ -79,6 +79,12 @@ fn workstation_card(model: &[&str]) -> Option<Card> {
             "BLACKWELL",
         ]
         | [
+            "PRO",
+            "500" | "1000" | "2000" | "3000" | "4000" | "4500" | "5000" | "6000",
+            "BLACKWELL",
+            "GENERATION",
+        ]
+        | [
             "500" | "1000" | "2000" | "3000" | "4000" | "4500" | "5000" | "6000",
             "BLACKWELL",
             "GENERATION",
@@ -810,8 +816,9 @@ mod tests {
             "GeForce RTX 2000",
             "GeForce RTX 6090",
             "GeForce RTX 4090fake",
-            "NVIDIA RTX 4000 Ada Generation",
-            "RTX 5000 Ada",
+            // (The workstation models "NVIDIA RTX 4000 Ada Generation" and
+            // "RTX 5000 Ada" are not rejects: the family branding classifies
+            // them as Legacy candidates — the workstation test covers them.)
             "GeForce RTX 5000",
             "GeForce RTX 50900",
             "",
@@ -970,10 +977,14 @@ mod tests {
             for signed in [false, true] {
                 for caps in [Capabilities::default(), unsupported] {
                     let fallback = select(adapter, signed, Some(61088), caps);
-                    if name.ends_with("5090") {
+                    // select() sees the Card, never the name: every Blackwell
+                    // card — GeForce 50xx and the workstation PROs alike — is
+                    // signed-NGX-only (the launcher's Blackwell regex agrees),
+                    // and every Legacy card falls back to openNR direct.
+                    if expected == Card::Blackwell {
                         assert!(fallback.is_err(), "{name} must stay signed-NGX-only");
                     } else {
-                        assert_eq!(fallback, Ok(Route::OpenNrDirect));
+                        assert_eq!(fallback, Ok(Route::OpenNrDirect), "{name}");
                     }
                 }
             }

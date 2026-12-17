@@ -1224,8 +1224,11 @@ fn drain_into<R, S>(
         )
     };
     // The fence-tracked arenas: mark each one's usage under the table's
-    // lock alone, after PENDING is back (never nested the other way).
-    if !arenas.is_empty() {
+    // lock alone, after PENDING is back (never nested the other way). A
+    // batch whose arenas are all `None` tracks nothing: skipping the lock
+    // for it keeps a paused table owner from blocking the ready drain
+    // (a bare !is_empty would stand in line behind it for nothing).
+    if arenas.iter().any(|arena| arena.is_some()) {
         let number = crate::host::submissions().0;
         let mut g = table.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = g.as_mut() {
@@ -1308,7 +1311,9 @@ mod upload_tests {
         // for 1.5 s instead of 5 s. Figures cannot be injected into settle's
         // global read, so the threshold itself carries the branch.)
         let loose = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 4 << 30 };
-        let tight = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: 8 << 30 - 1 };
+        // (`-` binds tighter than `<<`: a bare `8 << 30 - 1` reads as
+        // 8 << 29 — a loose 512 MiB — and the tight branch never fired.)
+        let tight = crate::cardmem::Figures { budget: 8 << 30, system: 8 << 30, used: (8 << 30) - 1 };
         assert_eq!(empty_retires_after(None), EMPTY_US);
         assert_eq!(empty_retires_after(Some(loose)), EMPTY_US);
         assert_eq!(empty_retires_after(Some(tight)), EMPTY_TIGHT_US);
