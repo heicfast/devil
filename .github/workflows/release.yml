@@ -1,0 +1,178 @@
+name: Release
+
+# The tag-driven packaging + publish lane. The tag's commit has already been
+# validated by the Windows build workflow's main-branch run (the tag points
+# at a main commit); this lane re-runs the test gate, then packages the
+# build-ID-stamped portable release (and the NSIS installer when the runner
+# image carries makensis) with the same pinned release DXC the shader-hash
+# pins were computed with, and publishes the GitHub release with the zip,
+# the installer, and the checksums attached.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: tests + clippy gate (release re-run)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (test)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component clippy --no-self-update
+          rustup default 1.98.1
+          rustup target add x86_64-pc-windows-msvc
+          rustup set profile minimal
+
+      - name: Cache cargo test artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: cargo-win-dev-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-win-dev-
+
+      - name: Cargo test (all crates, lib tests)
+        run: cargo test --locked --workspace --lib
+
+      - name: Clippy gate
+        run: cargo clippy --locked --workspace --lib -- -D warnings
+
+  package:
+    name: package the portable release (build-ID stamped)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (package)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          rustup default 1.98.1
+          rustup target add x86_64-pc-windows-msvc
+          rustup set profile minimal
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+
+      # build-release.ps1 builds into target/x86_64-pc-windows-msvc (explicit
+      # triple) and target/launcher; the registry half of the cache is shared
+      # with the build lane's, the target halves are this lane's own.
+      - name: Cache cargo release package artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/x86_64-pc-windows-msvc
+            target/launcher
+          key: cargo-release-pkg-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-release-pkg-
+
+      - name: Provision the pinned release DXC
+        shell: pwsh
+        run: |
+          $dxc = & .\scripts\ci-dxc.ps1
+          if (-not (Test-Path $dxc)) { throw "ci-dxc.ps1 returned no DXC" }
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package (vodka-win64.zip, SHA256SUMS, installer when NSIS is present)
+        shell: pwsh
+        env:
+          LARP_RELEASE_SIGNING_KEY: ${{ secrets.LARP_RELEASE_SIGNING_KEY }}
+        run: |
+          $nsis = if (Get-Command makensis -ErrorAction SilentlyContinue) { @() } else { @('-SkipInstaller') }
+          & .\scripts\build-release.ps1 @nsis
+
+      - name: Upload dist artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: |
+            dist/vodka-win64.zip
+            dist/VODKA-Setup.exe
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: publish the GitHub release
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the packaged dist
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Extract this version's changelog section as the release notes
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v ver="$ver" '
+            BEGIN { p = 0 }
+            /^## / {
+              if (p) { exit }
+              if (index($0, "## " ver) == 1) { p = 1 }
+            }
+            p { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::no CHANGELOG.md section for version $ver"
+            exit 1
+          fi
+
+      - name: Publish (create if missing, else update notes and assets)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          assets=(dist/vodka-win64.zip dist/SHA256SUMS.txt)
+          [ -f dist/VODKA-Setup.exe ] && assets+=(dist/VODKA-Setup.exe)
+          [ -f dist/SHA256SUMS.txt.sig ] && assets+=(dist/SHA256SUMS.txt.sig)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release for $tag exists; updating notes and assets"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "VODKA $tag" --notes-file release-notes.md "${assets[@]}"
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json name,assets \
+            --jq '{name: .name, assets: [.assets[].name]}'
