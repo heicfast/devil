@@ -2330,29 +2330,19 @@ fn checked_device(
         // at Idle priority while the translators shared its physical cores
         // (vodka #3464: 99% PC CPU, and disabling it — the reporter's A/B —
         // 91.6% -> 68.7% CPU, 5.6 -> 1.0 hitches/min, worst frame 860 -> 154 ms
-        // with the GPU the limiter at the same FPS). Opt-in, because
-        // DISABLE_BACKGROUND_WORK needs Windows Developer Mode and leaves
-        // shaders at their first compile where the runtime re-optimizes them.
+        // with the GPU the limiter at the same FPS), and the first present of
+        // the FG chain after a cold boot is where the driver-resident
+        // near-null reads of vodka #3641 lived (sl.dlss_g -> NvPresent64 ->
+        // dxgi -> nvwgf2umx+0xb1722c; the warm second launch never crashes).
+        // `LARP_D3D12_BACKGROUND=off` stands the pool down here at creation;
+        // otherwise [`stand_down_background_for_frame_generation`] stands it
+        // down the first time a generator turns on, unless
+        // `LARP_D3D12_BACKGROUND=on` keeps it.
         if let Ok(asked) = std::env::var("LARP_D3D12_BACKGROUND")
             && asked.trim().eq_ignore_ascii_case("off")
             && let Ok(d6) = device.cast::<ID3D12Device6>()
         {
-            match d6.SetBackgroundProcessingMode(
-                D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
-                D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS,
-                None,
-                None,
-            ) {
-                Ok(()) => tracing::info!(
-                    "host device: D3D12 background processing disabled (LARP_D3D12_BACKGROUND=off); \
-                     the runtime's re-optimization pool stands down"
-                ),
-                Err(error) => tracing::warn!(
-                    %error,
-                    "host device: disabling D3D12 background processing failed \
-                     (LARP_D3D12_BACKGROUND=off; DISABLE_BACKGROUND_WORK needs Windows Developer Mode)"
-                ),
-            }
+            stand_down_background(&d6, "LARP_D3D12_BACKGROUND=off at the device's creation");
         }
         let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
         let integrated = device
@@ -2360,6 +2350,86 @@ fn checked_device(
             .is_ok() && arch.UMA.as_bool();
         Ok((device, integrated))
     }
+}
+
+/// The D3D12 background re-optimization pool, stood down: once it has, later
+/// asks (the frame generation's automatic stand-down) do nothing.
+static BACKGROUND_STOOD_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// `ID3D12Device6::SetBackgroundProcessingMode(DISABLE_BACKGROUND_WORK)`: the
+/// runtime's re-optimization pool stands down (vodka #3464's measured relief).
+/// Why the call is made is said; a failure (the mode needs Windows Developer
+/// Mode) is warned, not fatal.
+fn stand_down_background(d6: &ID3D12Device6, why: &str) {
+    // SAFETY: a live D3D12 device of this process (made by `checked_device`,
+    // or the host of the presenting side); the mode and action are constants.
+    let asked = unsafe {
+        d6.SetBackgroundProcessingMode(
+            D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
+            D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS,
+            None,
+            None,
+        )
+    };
+    match asked {
+        Ok(()) => {
+            BACKGROUND_STOOD_DOWN.store(true, Ordering::Relaxed);
+            tracing::info!(
+                "host device: D3D12 background processing disabled ({why}); \
+                 the runtime's re-optimization pool stands down"
+            );
+        }
+        Err(error) => tracing::warn!(
+            %error,
+            "host device: disabling D3D12 background processing failed ({why}; \
+             DISABLE_BACKGROUND_WORK needs Windows Developer Mode)"
+        ),
+    }
+}
+
+/// Whether [`stand_down_background_for_frame_generation`] stands the pool down
+/// under frame generation (`LARP_D3D12_BACKGROUND`, default on: `on` opts out
+/// for A/B — the ask answered by [`background_rule_for`]).
+fn background_rule_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| background_rule_for(std::env::var("LARP_D3D12_BACKGROUND").ok().as_deref()))
+}
+
+fn background_rule_for(asked: Option<&str>) -> bool {
+    !matches!(
+        asked.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("on")
+    )
+}
+
+#[test]
+fn the_background_pool_stands_down_under_frame_generation_by_default() {
+    // vodka #3641/#3464: the auto rule is the default; only an explicit
+    // LARP_D3D12_BACKGROUND=on keeps the pool under frame generation.
+    assert!(background_rule_for(None));
+    assert!(background_rule_for(Some("off"))); // already stood down at creation; the rule stays true
+    assert!(!background_rule_for(Some(" ON ")));
+    assert!(background_rule_for(Some("anything else keeps the default")));
+}
+
+/// The first time a frame generator turns on, the D3D12 background
+/// re-optimization pool stands down on its own: with frame generation every
+/// present submits the queues that many times more, and the pool's Idle
+/// threads take the cores the present chain needs (vodka #3464's A/B measured
+/// the relief; the cold-boot FG present crashes of vodka #3641 lived in that
+/// window). `LARP_D3D12_BACKGROUND=on` keeps the pool (A/B), and a pool
+/// already stood down (`LARP_D3D12_BACKGROUND=off`) is left as it is.
+pub(crate) fn stand_down_background_for_frame_generation() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if BACKGROUND_STOOD_DOWN.load(Ordering::Relaxed) || !background_rule_on() {
+            return;
+        }
+        let Some(d6) = host().and_then(|h| h.device.cast::<ID3D12Device6>().ok()) else {
+            return;
+        };
+        stand_down_background(&d6, "frame generation turned on");
+    });
 }
 
 

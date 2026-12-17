@@ -1587,6 +1587,7 @@ fn own_frame(
     if changed {
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Mvfg.index() as u32 + 1, Relaxed);
+        crate::host::stand_down_background_for_frame_generation();
         tracing::info!(
             generated_each = count,
             "MVFG frame generation: on, {count} generated to each frame of the title ({}x); we present and pace",
@@ -2059,6 +2060,7 @@ fn streamline_frame(
         SL_EACH.store(count, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
+        crate::host::stand_down_background_for_frame_generation();
         tracing::info!(
             generated_each = count,
             "DLSS frame generation: on, {count} generated to each frame of the title ({}x); Streamline presents \
