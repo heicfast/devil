@@ -286,6 +286,9 @@ mod tests {
             hybrid: None,
             avx2: true,
             os: String::new(),
+            driver: None,
+            driver_version: None,
+            additional_adapters: vec![],
         }
     }
 

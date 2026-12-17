@@ -1,4 +1,13 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AdditionalAdapter {
+    pub gpu: String,
+    pub vram_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_version: Option<String>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +30,12 @@ pub struct Hardware {
     /// needs); the requirement line says why not where it is false.
     pub avx2: bool,
     pub os: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) additional_adapters: Vec<AdditionalAdapter>,
 }
 
 /// A hybrid Intel part's cores, by the CPUID leaf 0x1F/0x1A walk
@@ -41,7 +56,8 @@ pub fn detect() -> Hardware {
         Win32::{
             Graphics::Dxgi::{
                 CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
-                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6,
+                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1,
+                IDXGIFactory6,
             },
             System::SystemInformation::OSVERSIONINFOW,
         },
@@ -52,11 +68,13 @@ pub fn detect() -> Hardware {
         dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
         ..Default::default()
     };
-    // DXGI fills the adapter descriptor and ntdll fills the sized version structure.
-    let adapter = unsafe {
+    // DXGI fills the adapter descriptors, the UMD versions and the sized
+    // version structure. The preference order is the one setup, launch and
+    // diagnostics keep to (vodka a635166).
+    let cards: Vec<(windows::Win32::Foundation::LUID, String, u32, usize, Option<u64>)> = unsafe {
         CreateDXGIFactory1::<IDXGIFactory1>()
             .ok()
-            .and_then(|factory| {
+            .map(|factory| {
                 let preferred = factory.cast::<IDXGIFactory6>().ok();
                 (0..)
                     .map_while(|index| {
@@ -73,10 +91,33 @@ pub fn detect() -> Hardware {
                             )
                             .ok()
                     })
-                    .filter_map(|adapter| adapter.GetDesc1().ok())
-                    .find(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
-                        && (desc.DedicatedVideoMemory > 0 || matches!(desc.VendorId, 0x10de | 0x1002 | 0x8086)))
+                    .filter_map(|adapter| {
+                        let desc = adapter.GetDesc1().ok()?;
+                        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
+                            || (desc.DedicatedVideoMemory == 0
+                                && !matches!(desc.VendorId, 0x10de | 0x1002 | 0x8086))
+                        {
+                            return None;
+                        }
+                        // Never borrow another card's version when this query fails.
+                        let umd = adapter
+                            .CheckInterfaceSupport(&IDXGIDevice::IID)
+                            .ok()
+                            .filter(|v| *v > 0)
+                            .map(|v| v as u64);
+                        Some((
+                            desc.AdapterLuid,
+                            String::from_utf16_lossy(&desc.Description)
+                                .trim_end_matches('\0')
+                                .to_owned(),
+                            desc.VendorId,
+                            desc.DedicatedVideoMemory,
+                            umd,
+                        ))
+                    })
+                    .collect()
             })
+            .unwrap_or_default()
     };
     let os = if unsafe { RtlGetVersion(&mut version) }.is_ok() {
         let name = if version.dwBuildNumber >= 22000 {
@@ -92,22 +133,55 @@ pub fn detect() -> Hardware {
         "Windows".into()
     };
     let cpu = cpu();
-    let gpu = adapter.as_ref().map(|desc| {
-        String::from_utf16_lossy(&desc.Description)
-            .trim_end_matches('\0')
-            .to_owned()
-    });
+    let mut cards = cards.into_iter();
+    let primary = cards.next();
+    let (driver, driver_version) = primary.as_ref().map(driver_versions).unwrap_or_default();
+    let additional_adapters = cards
+        .map(|(_, gpu, _, vram, umd)| {
+            let (_, version) = driver_versions_inner(&gpu, 0x10de, umd);
+            AdditionalAdapter { gpu, vram_bytes: vram, driver_version: version }
+        })
+        .collect();
     Hardware {
-        arch: architecture(gpu.as_deref()),
-        gpu,
-        vendor_id: adapter.as_ref().map(|desc| desc.VendorId),
-        vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
+        arch: architecture(primary.as_ref().map(|c| c.1.as_str())),
+        gpu: primary.as_ref().map(|c| c.1.clone()),
+        vendor_id: primary.as_ref().map(|c| c.2),
+        vram_bytes: primary.as_ref().map(|c| c.3),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         cpu_brand: cpu.as_ref().map(|c| c.brand.clone()),
         hybrid: cpu.as_ref().and_then(|c| c.hybrid.clone()),
         avx2: cpu.as_ref().is_some_and(|c| c.avx2),
         os,
+        driver,
+        driver_version,
+        additional_adapters,
     }
+}
+
+/// The legacy driver label alongside the full version, for triage
+/// (vodka a635166): the user-mode driver version `a.b.c.d` from
+/// `IDXGIAdapter1::CheckInterfaceSupport`, NVIDIA's `c.d` tail mapped
+/// as `pcsetup`'s `nvidia_version` does.
+#[cfg(windows)]
+fn driver_versions(card: &(windows::Win32::Foundation::LUID, String, u32, usize, Option<u64>)) -> (Option<String>, Option<String>) {
+    driver_versions_inner(&card.1, card.2, card.4)
+}
+
+#[cfg(windows)]
+fn driver_versions_inner(gpu: &str, vendor: u32, umd: Option<u64>) -> (Option<String>, Option<String>) {
+    let Some(version) = umd.filter(|v| *v != 0) else {
+        return (None, None);
+    };
+    let [a, b, c, d] = [48, 32, 16, 0].map(|shift| (version >> shift) & 0xffffu64);
+    let raw = format!("{a}.{b}.{c}.{d}");
+    if vendor == 0x10de {
+        // 32.0.15.7216 → 572.16 (the UMD version's tail as the label).
+        let tail = (c % 10) * 10000 + d;
+        let label = format!("{}.{:02}", tail / 100, tail % 100);
+        return (Some(label.clone()), Some(format!("{raw} (NVIDIA {label})")));
+    }
+    let _ = gpu;
+    (Some(format!("UMD {raw}")), Some(raw))
 }
 
 #[cfg(not(windows))]
@@ -123,6 +197,9 @@ pub fn detect() -> Hardware {
         hybrid: cpu.as_ref().and_then(|c| c.hybrid.clone()),
         avx2: cpu.as_ref().is_some_and(|c| c.avx2),
         os: std::env::consts::OS.to_owned(),
+        driver: None,
+        driver_version: None,
+        additional_adapters: vec![],
     }
 }
 
@@ -376,6 +453,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hardware_json_round_trips_with_and_without_driver_version() {
+        let mut json = serde_json::json!({
+            "gpu": "RTX 3070", "arch": "ampere", "vendorId": 0x10de,
+            "vramBytes": 8589934592u64, "logicalCores": 8, "os": "Windows",
+            "driver": "572.42",
+        });
+        let old: Hardware = serde_json::from_value(json.clone()).unwrap();
+        assert!(old.driver_version.is_none());
+        assert_eq!(serde_json::to_value(old).unwrap(), json);
+
+        json["driverVersion"] = "32.0.15.7242 (NVIDIA 572.42)".into();
+        json["additionalAdapters"] = serde_json::json!([
+            {"gpu": "Intel Arc", "vramBytes": 0, "driverVersion": "32.0.101.6559"},
+            {"gpu": "Other", "vramBytes": 1024},
+        ]);
+        let current: Hardware = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(current).unwrap(), json);
+    }
+
+    #[test]
     fn adapter_names_identify_only_known_families() {
         for (name, arch) in [
             ("GeForce RTX 2080 Ti", "turing"),
@@ -435,6 +532,9 @@ mod tests {
                 hybrid: None,
                 avx2: true,
                 os: "Windows".into(),
+                driver: None,
+                driver_version: None,
+                additional_adapters: vec![],
             };
             let json = serde_json::to_value(hardware).unwrap();
             assert_eq!(json["gpu"].as_str(), name);
