@@ -68,5 +68,5 @@
 ## 已合并（Session N，graphics/stutter lane，2026-12-18）
 - **719b8cd** vodka f95c0ab 全量移植：纹理读取器 SplitMix64 分片（对齐 64KiB 步进不再串行到单一读取器——RDNA #99 类卡顿的根治；RDNA 门控未取，机制供应商中立）+ WC/coherent 预留集换无锁分页 RangeSet（读取路径完全去 RwLock）。466+/68- 与上游字节等价；全套测试随行。门：win-target check+tests、clippy lib、排除 grep 全绿。
 - **Issue 处置 3 条**：#3763（39fps 出处=changelog 基准配置，3060/617/720p/no-FG 差异说明，非代码缺陷）、#3752（CPU 100% 主线程：v0.7.7 PGO 修复族方向 + larp.log 请求）、#3753（#3752 的重复提交，指路评论）。
-- **四项图形优先认领经深比对的分歧图已写入 UPSTREAM_RECORDBOOK_2026-12-18.md「DIVERGENCE MAPS」节**：a88725f（resolved_build_flags 4参 vs 5参等 4 处接口差）、0e53bc9（拆分规则：xess.rs 整块+xefg 的 XeSS 部分排除）、658fe2e（随 a88725f 之后）、f87f5a6（我方 nr.rs 已有自研 VRAM 重试；真缺=会话标记、DIRECT 暂停=#3756/#3766 修复族、300帧 Recovery 窗）。a635166 的结构性延期被确认。下个 lane 取图形项前必读该节。
+- **四项图形优先认领经深比对的分歧图已写入 UPSTREAM_RECORDBOOK_2026-12-18.md「DIVERGENCE MAPS」节**：a88725f（resolved_build_flags 4参 vs 5参等 4 处接口差）、0e53bc9（拆分规则：xess.rs 整块+xefg 的 XeSS 部分排除）、658fe2e（随 a88725f 之后）、f87f5a6（我方 nr.rs 已有自研 VRAM 重试；真缺=会话标记、DIRECT 暂停=#3756/#3766 修复族、300帧 Recovery 窗）。a635166 已被竞速 launcher lane 落地（2c5d686）。下个 lane 取图形项前必读该节。
 - 沙盒第 3 次硬重置恢复配方验证有效：mingw 头文件从 deb 重解压（wtypes.h 陷阱）、token 已轮换（新 token 存 .git-cred-store）、win-check.sh 路径重钉。

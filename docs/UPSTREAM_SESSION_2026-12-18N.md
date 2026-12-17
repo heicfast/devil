@@ -68,10 +68,9 @@ tree, then released back to the queue rather than force-adapted:
    MFG conflict — the #3756/#3766 fix family)**, the 300-frame Recovery
    window. `journal_startup_psos` (amd && wine) = EXCLUDED; `driver_labels()`
    is neutral and pairs with a635166.
-5. **a635166** launcher driver versions — Session L's structural deferral
-   confirmed: our Hardware struct diverged (cpu_brand/hybrid/avx2; no
-   driver/driver_version/additional_adapters). The linux/hardware.rs hunks
-   are test-literal completions, not excluded content.
+5. **a635166** launcher driver versions — landed whole by the racing
+   launcher lane (2c5d686) during this session, at the rebase; the
+   divergence observation is retained for provenance only.
 
 Docs-wave rule recorded: f9fbdc7 + af43e43 land WITH the completed wave.
 
