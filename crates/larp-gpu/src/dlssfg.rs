@@ -504,6 +504,13 @@ fn carry_reset<T>(
 static GENERATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Streamline refused DLSS-G for this many presents in a row (the frame's
+/// tag or the on-options call, after the count step-down had walked to 1):
+/// a refusal every present is the feature not being there at any count —
+/// after [`FAILURES_TO_GIVE_UP`] in a row the generator is given up for the
+/// run ([`refused_in_a_row`]), as a generator whose generations keep
+/// failing is ([`give_up`]); one generated frame starts the count over.
+static SL_REFUSALS_IN_A_ROW: AtomicU32 = AtomicU32::new(0);
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
@@ -1564,6 +1571,30 @@ fn give_up(generator: Generator, why: impl std::fmt::Display) {
     tracing::error!("{} frame generation: given up for the rest of the run: {why}", generator.name());
 }
 
+/// Streamline refused the feature for this present's generation (its tag,
+/// or its on-options call after the count step-down walked to 1): count the
+/// refusals in a row, and at [`FAILURES_TO_GIVE_UP`] give DLSS frame
+/// generation up for the run — a refusal at every count is the feature not
+/// being there on this system, whatever the size. The menu then says it is
+/// not there and why ([`status`]), the title's frames are presented as they
+/// are without asking Streamline again every present ([`can`]), and the log
+/// says the last reason. A soft condition (no inputs, no camera, an
+/// unsteady present) is never a refusal: those count on their own and stay
+/// per-present. One generated frame starts the count over (the success
+/// path of [`streamline_frame`]).
+fn refused_in_a_row(reason: &'static str) {
+    let in_a_row = SL_REFUSALS_IN_A_ROW.fetch_add(1, Relaxed) + 1;
+    if in_a_row == FAILURES_TO_GIVE_UP {
+        give_up(
+            Generator::Dlss,
+            format_args!(
+                "{FAILURES_TO_GIVE_UP} refusals in a row, the last: {reason}; the feature this driver and \
+                 Streamline make does not generate here"
+            ),
+        );
+    }
+}
+
 /// The title presents a frame with the layer's own generator chosen,
 /// `count` frames to be generated to each (0: off): the generated frames
 /// and this one are shown by the presenting side, each at its time, and
@@ -2363,6 +2394,7 @@ fn streamline_frame(
     let written = (p.fence.clone(), p.sent);
     if !ran || !tagged {
         *held(&SL_WARPED) = None;
+        refused_in_a_row("the frame's tag could not be made");
         return off(&mut earlier, &FAILED[Generator::Dlss.index()], "tag_failed");
     }
     *held(&SL_WARPED) = warped_for_present;
@@ -2397,6 +2429,7 @@ fn streamline_frame(
         rearmed
     } else {
         let Some(active) = crate::streamline::dlssg(true, count) else {
+            refused_in_a_row("its on-options call was refused");
             return off(&mut earlier, &FAILED[Generator::Dlss.index()], "dlssg_on_failed");
         };
         active
@@ -2427,6 +2460,7 @@ fn streamline_frame(
     }
     *earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
+    SL_REFUSALS_IN_A_ROW.store(0, Relaxed);
     GENERATED[Generator::Dlss.index()].fetch_add(u64::from(active_count), Relaxed);
     // How DLSS-G stands (as of the last present), each frame: a change of
     // status is said at once, the rest every ten seconds or so. As Darner
@@ -2636,6 +2670,25 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_present_counts, recent_presents};
+
+    #[test]
+    fn dlss_refusals_give_up_only_at_eight_in_a_row() {
+        use super::{FAILURES_TO_GIVE_UP, SL_REFUSALS_IN_A_ROW};
+        assert_eq!(FAILURES_TO_GIVE_UP, 8);
+        // The counting side of `refused_in_a_row`: the eighth consecutive
+        // refusal is the exact give-up point, and one generated frame
+        // (the success path's store) starts the count over. `GAVE_UP` is a
+        // OnceLock the whole test binary shares, so the give-up call itself
+        // is not fired here.
+        SL_REFUSALS_IN_A_ROW.store(0, Relaxed);
+        for i in 1..FAILURES_TO_GIVE_UP {
+            assert_eq!(SL_REFUSALS_IN_A_ROW.fetch_add(1, Relaxed) + 1, i);
+        }
+        assert_eq!(SL_REFUSALS_IN_A_ROW.fetch_add(1, Relaxed) + 1, FAILURES_TO_GIVE_UP);
+        SL_REFUSALS_IN_A_ROW.store(0, Relaxed);
+        assert!(SL_REFUSALS_IN_A_ROW.fetch_add(1, Relaxed) + 1 < FAILURES_TO_GIVE_UP);
+        SL_REFUSALS_IN_A_ROW.store(0, Relaxed);
+    }
 
     #[test]
     fn guide_copy_brackets_queue_specific_srvs_on_the_recording_list() {
