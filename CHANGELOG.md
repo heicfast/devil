@@ -1,5 +1,257 @@
 # Changelog
 
+## 1.0.0 - First major stable release: the Windows/NVIDIA/Intel rescope, six upstream port-merge waves, the crash families closed, DLSS fidelity complete
+
+**Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
+preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
+shader rebuild from any of the 539 commits in this range. The warm manifest
+carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
+wave 1 re-verified the pins for this fork's replacement set).
+
+This is the fork's first stable release: 539 commits since v0.7.1, 456 files
+changed (+137,083 / -31,809), one pinned toolchain (rustc 1.98.1, MSVC +
+windows-gnu), and a CI that now validates every pushed commit end to end —
+release build, tests, clippy `-D warnings`, packaging, signer, and the
+game-copy harness — with no run ever cancelled by the next push.
+
+### The platform rescope: Windows 11 + NVIDIA RTX + Intel CPU, and nothing else
+- The fork is now NVIDIA-only, deliberately: every AMD/Radeon wave64-retry,
+  FSR and XeSS runtime, Arc check, Wine/vkd3d-proton host path and Linux
+  launcher surface is removed (the `on_wine` machinery reduced to a
+  Windows-native no-op, blobs.rs included), the launcher's upscaler hints say
+  DLSS alone, and the whole removed surface is excluded under `-D warnings`.
+- Intel CPU detection landed with the rescope: a CPUID reader, hybrid P/E
+  topology and affinity pinning (tensorkernel `feat/intel-cpu-topology`),
+  later joined by the AVX-VNNI OS-state check and the hybrid-core audio and
+  translator placement of the v0.7.6 wave.
+- Series S and ultrawide hosts are first-class: the Series S heap grows with
+  the Ultrawide toggle, the Series X back-buffer pool grows at non-4K
+  outputs, and the ultrawide `alloc_near` walks a granule ladder on both
+  sides of the image (v0.7.6 wave).
+
+### Upstream port-merge waves 0.7.2 → 0.7.6 (+ the 0.7.7 wave 1 starter)
+- **v0.7.2** — the launcher redesign, promoted bindings with pooled Bind
+  VRAM, shader/barrier wins, RT/memory fixes, experimental DLSS 5 Neural
+  Rendering, and the release packaging (build-ID stamped binaries — a
+  v0.4.14-class stale-`vodka.exe` can never ship again), promoted-shader
+  sidecars preserved across releases with incomplete replacements rejected.
+- **v0.7.3** — zero-rebuild RTX 40 tile fix, all-RTX DLSS 5, streaming and
+  CPU pacing; the merge's latent Windows breaks fixed to the last crate
+  (the `Wait` enum's Copy variants, the duplicated closing brace, the
+  lost stall-snapshot test boundary).
+- **v0.7.4** — the zero-rebuild stack absorbed onto the fork's own shapes,
+  the drive-era priority inheritance and streaming fixes, and the
+  plain-`Dispatch` DRED stops.
+- **v0.7.5** — the 1-click Reflex 2 Frame Warp runtime installer wave.
+- **v0.7.6** — driving texture streaming, promoted-stage descriptor cache
+  hardening, 8 GB-card VRAM relief under Ray Reconstruction, NVIDIA DXCache
+  stall elimination, SMT/hybrid audio hardening, the sun-tile guard,
+  SemVer release gate.
+- **v0.7.7 wave 1** — VRAM release_back/owned borrows, `draw.rs` churn,
+  the #2612 ordered drain, the DXCache warm-map and 0xC0000374 crash
+  capture (vodka 7fc23cf runtime fixes; the vendor `HostPolicy` split
+  bf5d8e6 with the AMD feature fields dropped, #2571 verified
+  NVIDIA-identical).
+
+### Stability: the crash families closed, from reporters' own dumps and logs
+- **The SRL-prestream cutscene walk (#3573):** two reporters' dumps with an
+  identical register shape at the fault site the parachute guard pins — the
+  walk guard answers the null-child walk with the only value a cleared
+  child can give and resumes at the shared post-call dispatch, eleven
+  pinned registers verified before the one 8-byte write (default on,
+  `LARP_WALK_GUARD=0` opts out).
+- **The loading-screen watchdog deadlock (#3250):** root-caused from the
+  reporter's own 17.8 MB launcher.log — a trim pass never runs while a
+  pipeline compile is in flight (16 GB + large-DXCache machines), plus the
+  owned-window lost-wakeup valve closed after it; the deferred-worker wake
+  the same family needed, late, is delivered late.
+- **Frame-batch takes (#3402/#2700):** a take that finds the context pool
+  empty waits instead of breaking, and the instance list stops before its
+  end is overwritten (#3217) — the recovered-pool path is a tested shape
+  now.
+- **Tier-below-1.1 hosts (#3623/#3262/#2845):** ray-query replacements
+  refuse below tier 1.1 and run the stubbed-query translation instead, an
+  empty top level binds instead of dispatches into nothing, and the
+  title-made RT structure blocks answer an empty structure, not garbage
+  memory (never-built console structures zeroed; `LARP_RT_ZERO_UNBUILT=0`
+  opts out).
+- **The over-limit indirect dispatches (#2652, DRED-named):** the
+  DiffusionInScattering and TrailMapBlit passes — and the whole-buffer card
+  fetch — split past the group limit instead of overflowing it.
+- **Frame generation's cold-boot window (#3641/#3464):** the D3D12
+  background pool stands down on its own under FG, and the safe start runs
+  one start with FG off after a device removal (a recovered lost commit).
+  DLSS-G given up for the run when Streamline refuses at every present,
+  instead of retrying into the same wall.
+- **Loader and memory defects:** `move_data` rolls back its aimed fields and
+  protection when it hits `Protect` (#3593); a texture's own
+  `XMemVirtualAlloc` block is given back on release (#3533); Neural
+  Rendering retries after temporary VRAM pressure (#3569); an unfetched
+  completed call's zeroed AsyncBlock can begin again (GimzzyLarp e6ab125);
+  explicit memory budgets refuse GB-for-MB typos (#2557/#2550); the mods
+  loader retries a failed plugin host in a later folder (#3692).
+- **Captured and named for triage:** 0xC0000374 heap corruption now leaves
+  a crash capture; minidumps and the loaded-module list land in file
+  reports; every run can leave its minidump behind (launcher
+  crash-dump activation); device-removal headers carry the queried
+  HRESULT and PCI IDs first, and `DRIVER_INTERNAL_ERROR` and WHEA hardware
+  errors are named (#3492/#3512); preparation keeps its last checkpoint
+  (#3438); the card-wait abort discriminates a lost signal from a stuck
+  GPU (#2897's class).
+- **Smaller but reporter-visible:** two wheel notches stay apart after a
+  late poll (#3702), a NaN title MipLODBias is normalised before
+  `CreateSampler` (#3698), a corrupted BDD table fails its own program
+  instead of the worker (#2067), the update mirror's asset redirect passes
+  the release-host check (#2490), the mixer timer opt-out survives the
+  throttling fallback, the 30 Hz frame cap arrives (#3001/#2578), the
+  language guard answers the launcher-language crash class (#3042), and
+  the stack is aligned in the before-thunk so mid-body hooks survive
+  aligned SIMD (GimzzyLarp 48e884b).
+
+### DLSS, Reflex and ray tracing: the fidelity list closed
+- **The DLSS exposure root cause, both halves:** the exposure readback ring
+  (Legend G02) plus the strict exposure feature key and first-dispatch
+  reset — the lmb #9 "upscales but does not reconstruct" root-cause list is
+  fully landed: jitter phase count floored, negate-jitter trim,
+  `LARP_UPSCALER=0`, unified NGX/Streamline identity, preset Auto (0) with
+  a validated parse, and DLSS auto-K asking the transformer preset on
+  RTX 20/30.
+- **NGX teardown:** two-phase Shutdown1 with eval guards, live-feature
+  release and wait-graphics-idle — the pause-menu fallback leak class.
+- **Reflex and Frame Warp:** submission ends at the final display signal
+  (GimzzyLarp af0a142, larp #6864), the Frame Warp Off trim retries as the
+  presenting fence's lists drain (vodka PR #3741 both call sites), Frame
+  Warp and sharpening textures retire when disabled, the experimental
+  multi-frame generation (MVFG) and warp-every-picture modes are opt-in,
+  and the dynamic render scale (`LARP_DRS`, GPU-bound EMA) is opt-in.
+- **Present-path serialization:** GRAPHICS queue calls and every present
+  serialize across the pacer and the submission thread (Legend 278c845) —
+  the nvwgf2umx driver-crash class (#4785/#2568 family). The LARP_MESH_DRAIN
+  port (vodka PR #3683's vendor-neutral half) drains between listed mesh
+  programs as the BatchCullInitArgs DRED family's candidate mitigation.
+- **VRAM discipline around the upscaler:** large budgets keep the resident
+  SR fallback until the limit (#3544, ryaav's patch), freed alias-pool
+  reservations evict their heaps (Gimzzy 63dc7d6, ~500 MB after upscaler
+  or mode changes), the experimental 8 GB VRAM mode covers detiling and
+  pipeline predictions (#3679), and the advisor says "does not fit" before
+  the spill (a 28→17 FPS RTX 3070 case).
+- **Ray tracing:** updates take the full build's decoded indices instead of
+  decoding again, the RT counts buffer lives in card memory outside
+  diagnostics, live-table slab reserves scale with pressure and idle slab
+  cursors retire (#3687), sparse geometry retention shortens at maximum
+  streaming pressure (#3686), and the RT sun-shadow foliage alpha and
+  full-res reflections landed with the v0.7.2-era waves.
+
+### Performance: the hot paths measured, then ported
+- **The card-side wins:** the ready queue gets its own lock, queued copies
+  pin their sparse mappings, the indirect budget owns its placed range
+  (vodka d0ac26f); placed SRVs without extra round-trips and the heap-pass
+  wait deferred to list close (vodka 976bcc1); geometry tile heaps of
+  their own, 32 MiB small-card heaps, elastic over-budget sparse unmap and
+  the ceiling-hold (vodka 7132b81, #3521); a frame's other lists proceed
+  while the heap pass runs.
+- **Translation and streaming:** grouped DirectStorage scans, off-lock
+  inflate eviction with OOM retry, empty-XMem clear fast-path and grouped
+  cache writes (vodka d494eb0, #2826); a 32-entry thread-local
+  `GetCopyableFootprints` cache (GimzzyLarp 331359d, the eligible half);
+  the 1 Hz kept-mip trim even without a release; unused mip textures
+  trimmed after large streaming releases near the VRAM target (#3688); the
+  warm manifest stops re-hashing resolved translation settings and skips
+  a full payload copy on every pipeline disk-cache hit (vodka #1321);
+  the system commit line reads `GlobalMemoryStatusEx`, not the
+  per-process walk (larpcity 8f9c7e96); the startup banner counts disk vs
+  queued loads and mip footprint queries are gated to diagnostics (vodka
+  9ae1b88, #2886/#2855).
+- **Loader and audio:** XMA chunked reads carry decoder overlap between the
+  title's chained contexts, the rate-converted APU kinds
+  (DECODE_CONVERT_OPUS, CONVERT_PCM) came with the waves, and pipeline
+  workers wait out low commit before taking the next pipeline.
+
+### Shader translation correctness (the quiet miscompiles)
+- Wave32's two silent miscompile classes — implicit-dst accumulators and
+  DPP row-mask indexing (GimzzyLarp 00ab1fc, after larpcity #2096) — plus
+  the GFX10 decoder reading `_g16` derivative packing and `ds_wrap`'s two
+  data operands (GimzzyLarp 1fe93d3).
+- The RT shadow tile's two 32-lane halves merged (GimzzyLarp 39dd3c0),
+  indexed Wave64 register retries kept group-uniform on Wave32, signature
+  rows in declaration order, an unread linear pixel input following its
+  flat row sibling (Legend), scalar-load skips for the terrain family and
+  whole-tile volumetrics, the sun_leaf_alpha cutout validation (Legend
+  G09), the pure ±Inf class exempted from FAST_MUL_LEGACY gating
+  (vodka #1065), the fdiv range clamp (bitcode-level, zero shader output
+  change on bounded divisors), and the pixel-kill form keyed to what
+  `LARP_KILLS_GO_ON` picks.
+- Format fixes an XISO can actually hit: XMA quant_step's 5-bit extension
+  loop bounds and a linear 3D texture's depth slices spaced by their byte
+  span (#3640). The replacement shaders themselves compile under real
+  Linux DXC in the gate — all 15 fork-added ones, every push.
+
+### Launcher, diagnostics and the update path
+- The card's own minute line: NVML clock, temperature, power and throttle
+  reasons (GimzzyLarp c8ea0dc, after sh4rron/vcrr a2e38d6) — plus the
+  startup VRAM-fit bar, GPU-arch detection and badges, Trim-to-fit/Undo,
+  the triage stamp, and the F10 Picture split (core display on Picture,
+  HDR and FX grouped on HDR & FX, settings.ini compatible).
+- HDR: peak brightness, black level, brightness and HUD paper-white
+  sliders live in the launcher and F10, changes apply immediately, a
+  one-frame black-level adjustment after the world starts drawing, and
+  the whole surface is translated in all 13 locales.
+- Rain Fix is a real toggle now: the switch reaches the title (a contract
+  test pins it), the rain lane's VAD lock stall is gone (VirtualQuery
+  regions cached in `rain::tick`), and the dead Linux/Wine/FSR locale
+  keys are out of all 13 locales.
+- The update path is hardened: Ed25519 release signatures (verifier +
+  signer, vector-agreement tested, the release signer actually runs on
+  Windows — a CI-caught repair), the shader-pack digest derives from the
+  built pack with a regenerable pin (#3749/#3755 — the false-positive
+  repair class), the mirror's assets are checksum-gated, and the Windows
+  Defender exclusion check and DRED tri-state landed with the launcher
+  wave. The GPU-arch/VRAM-fit wave's tsc surface was repaired 128→0 with
+  the masked slider crash (the first FOV/HDR/percentage slider save)
+  fixed in the shipped bundle shape.
+- The launcher's lost wave is recovered: the crash-dump activation, the
+  safe start, the warm-start preload card ceiling, the 16B knob set on
+  the warm manifest, and the rain `query_mapped_region` release-code
+  repair (16B's lost commits re-landed and verified).
+
+### CI: every commit validated, no run ever cancelled
+- The Windows build workflow runs the fat-LTO release build and the full
+  lib-test + clippy `-D warnings` gate as parallel jobs on every push to
+  main; the Windows checks workflow validates the packaging path (the
+  build-ID and version-coherence guards), the release signer and the
+  issue attachment handling offline; the game-test harness runs the built
+  `vodka.exe` against the supplied game copy and proves the
+  error-management path (fail cleanly, fast, actionable logs — no crash,
+  no hang); the issue-logs and anti-malware guards keep the tracker
+  clean (homoglyph-obfuscated download lures included).
+- Concurrency groups are per-SHA with `cancel-in-progress: false`: with
+  parallel lanes landing commits every few minutes, a newer push can
+  never cancel a running validation — every pushed commit's green run is
+  evidence for that exact commit.
+- Local parity: the mingw-w64 + pinned-DXC sandbox gate reproduces the
+  CI's check, clippy and release-build commands before anything is
+  pushed, and `frame_report.py` delivers the frametimes analysis the
+  runtime promised.
+
+### The upstream protocol totals behind this release
+- 103 upstream PRs ported with per-hunk provenance (PROVENANCE.md), the
+  vendor-specific and out-of-scope hunks split out or excluded with
+  reasons; 1,342 issues dispositioned with quoted reporter evidence
+  (the 1,355-verdict master ledger), the remainder in-diagnosis or
+  needs-new-fix with named missing data and root causes; the
+  platform-exclusion rule enforced by the reporters' own hardware lines,
+  never a canned `OS: Windows 11` line.
+
+### Known residuals (named per fix, retriable on hardware)
+- On-hardware retests stand as the named residuals of this release: the
+  affected-save cutscene walk retest (#3573), a 16 GB + large-DXCache
+  loading run (#3250), the LARP_MESH_DRAIN A/B against a stopped DRED run
+  (vodka PR #3683), the DLSS partial-row corruption A/B matrix
+  (LARP_WAVE32_INTRINSICS / LARP_PAIRED_SHADOWS / LARP_PROMOTE_TABLE_*),
+  and the RTX PRO Blackwell NR name gate. Everything else in this
+  changelog is verified on this tree and by CI.
+
+
 ## 0.7.6 - Windows port merge of upstream v0.7.6, wave 1: driving streaming, descriptor hardening, DLSS-SR/RR fit, DXCache, hybrid audio (in progress)
 
 **Upgrading from v0.7.5?** Keep your shader cache. As upstream's v0.7.6, this
