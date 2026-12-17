@@ -2279,9 +2279,6 @@ mod tests {
         // reading the wrong slots, while a heap-agnostic one (no marker)
         // serves its one build at either size.
         let base = test_file(1);
-        let mut wide = test_file(2);
-        wide.views = base.views.clone();
-        let with_wide = super::File { wide: Some(Box::new(wide)), ..test_file(1) };
         let hash = "0aa7934094794dbf";
         assert!(super::pick_for_heap(false, hash, "compute", &base).is_some());
         // Agnostic: the base itself, either host.

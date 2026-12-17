@@ -4,11 +4,11 @@
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release
 preserves existing CPU VSH5 shader translations and cached PSO blobs — no full
-shader rebuild from any of the 568 commits in this range. The warm manifest
+shader rebuild from any of the 574 commits in this range. The warm manifest
 carries the full compatibility contract forward (v0.7.6 wave 1 and the v0.7.7
 wave 1 re-verified the pins for this fork's replacement set).
 
-This is the fork's first stable release: 568 commits since v0.7.1, 464 files
+This is the fork's first stable release: 574 commits since v0.7.1, 464 files
 changed (+141.0k / -31.9k lines), one pinned toolchain (rustc 1.98.1, MSVC +
 windows-gnu), and a CI that now validates every pushed commit end to end —
 release build, tests, clippy `-D warnings`, packaging, signer, and the
@@ -213,6 +213,11 @@ game-copy harness — with no run ever cancelled by the next push.
   triage (vodka a635166); the ten-second frame-generation line says why
   the 1x presents were off (GimzzyLarp 6a1c900, V5); the Ray
   Reconstruction fallback line is count-gated, not flip-gated (#3823).
+- The launcher's own queue: updater GET retries and live HAGS state
+  detection (#2283/#3192), shader-preparation progress wording across all
+  13 locales, the mip-bias default and stream-budget clarifications and
+  the 6 GB below-minimum VRAM guidance, and the per-adapter version card
+  completed.
 - The card's own minute line: NVML clock, temperature, power and throttle
   reasons (GimzzyLarp c8ea0dc, after sh4rron/vcrr a2e38d6) — plus the
   startup VRAM-fit bar, GPU-arch detection and badges, Trim-to-fit/Undo,
