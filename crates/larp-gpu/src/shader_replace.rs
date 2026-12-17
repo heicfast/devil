@@ -206,6 +206,10 @@ struct File {
     /// wide host needs its `heap-2097152/` build; without the marker the
     /// source is heap-size-agnostic and the one build serves both.
     needs_wide: bool,
+    /// Set when the folder's top-level bytes are its wide variant's (the
+    /// 0.7.7.0 staging fault): the replacement is refused outright, either
+    /// heap, rather than reading the wrong view slots.
+    refuse_staged_fault: bool,
     /// The `heap-2097152/` build of the same source, for the host whose
     /// view heap holds 2M views (`LARP_UNCAPPED_VIEWS=1`): `None` when the
     /// folder has none, and the program's shader is used instead.
@@ -961,8 +965,28 @@ fn load_variant(path: &Path, base: &File, label: &str, refused: &mut u64) -> Opt
 fn attach_wide_variants(dir: &Path, files: &mut HashMap<ReplacementKey, File>, refused: &mut u64) {
     for file in files.values_mut() {
         let Some(fname) = file.path.file_name().and_then(|n| n.to_str()) else { continue };
-        file.wide =
-            load_variant(&dir.join("heap-2097152").join(fname), file, "wide", refused).map(Box::new);
+        let wide = load_variant(&dir.join("heap-2097152").join(fname), file, "wide", refused);
+        // A wide build is never byte-identical to the portable one: the
+        // -DLARP_VIEW_HEAP_SIZE changes the layout the source reads. Identical
+        // bytes mean the folder was staged by the pre-repair build script
+        // (0.7.7.0), whose flat staging overwrote the portable top-level copy
+        // with the wide variant's bytes (vodka #3825's white-square particles:
+        // every host then reads the wrong view slots). Refuse the file: the
+        // translation runs, correct; the folder wants re-extracting from a
+        // fixed release.
+        if let Some(w) = &wide
+            && w.bytes == file.bytes
+        {
+            *refused += 1;
+            tracing::warn!(
+                file = %file.path.display(),
+                "shader replacement refused: its top-level bytes are its wide-heap variant's (a 0.7.7.0 staging fault); re-extract the shader-replace folder from a fixed release"
+            );
+            file.wide = None;
+            file.refuse_staged_fault = true;
+        } else {
+            file.wide = wide.map(Box::new);
+        }
     }
 }
 
@@ -1336,6 +1360,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
         views: Vec::new(),
         heap: false,
         needs_wide: false,
+        refuse_staged_fault: false,
         wide: None,
         cbvs: Vec::new(),
         srvs: Vec::new(),
@@ -1944,6 +1969,7 @@ mod tests {
             views: vec![],
             heap: false,
             needs_wide: false,
+            refuse_staged_fault: false,
             wide: None,
             cbvs: Vec::new(),
             srvs: Vec::new(),
@@ -2192,6 +2218,7 @@ mod tests {
             interface: None,
             heap: false,
             needs_wide: false,
+            refuse_staged_fault: false,
             wide: None,
             cbvs,
             srvs: Vec::new(),
