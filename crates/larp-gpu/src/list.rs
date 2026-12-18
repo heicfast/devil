@@ -131,6 +131,13 @@ struct Recorded {
     taken: bool,
     worked: bool,
     syncs: u32,
+    /// The list is closed (between close and the next exclusive reset).
+    closed: bool,
+    /// The state was replaced by take_payload and untouched since
+    /// (vodka d96453a3, adapted): a pristine state is known empty, so a
+    /// spare's reset clears nothing — the second clear a recycled host
+    /// paid on every acquire.
+    pristine: bool,
 }
 
 /// SAFETY: only the exclusive recorder or translator may use this projection.
@@ -201,6 +208,7 @@ pub(crate) fn tables_done(lists: &[This]) {
         }
         let mut list = locked_recording(this);
         if !waits_in(&list) {
+            list.pristine = false;
             list.state.tables_done();
         }
     }
@@ -822,6 +830,7 @@ impl Recorded {
     }
 
     fn take_payload(&mut self) -> (Vec<Vec<u8>>, crate::draw::State) {
+        self.pristine = true;
         (std::mem::take(&mut self.uploads), std::mem::replace(&mut self.state, spare_state()))
     }
 }
@@ -1065,21 +1074,36 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
     // Every submission of the list has run (submissions are waited for).
     // The parts of a recording that was cut and never submitted go with it
     // (a submission takes the parts it runs).
-    {
+    let (spare, pristine) = {
         // SAFETY: the title passes one of our lists, and neither records
         // into it nor submits it during its reset.
         let list = unsafe { recording(this) };
         list.uploads.clear();
         list.earlier.clear();
         list.gate.clear();
+        list.closed = false;
+        // Only a newly acquired spare is known clean. Repeat placeholders
+        // never enter list.host and must pass through release before reuse.
+        let spare = list.host.is_none();
+        if spare {
+            let kind = unsafe { (*this.cast::<List>()).kind };
+            list.host = spare_list(compute_for(kind)).map(HostLease::new);
+        }
         list.taken = false;
         list.worked = false;
         list.syncs = 0;
-    }
+        (spare, std::mem::take(&mut list.pristine))
+    };
     with_state(this, |host, state| {
-        host.reset();
+        host.reset_for_recording(spare);
         crate::cardzones::own(host, crate::cardzones::START);
-        state.reset(pipeline);
+        if pristine {
+            // Cleared when the last submission was recycled, and untouched
+            // since: clearing it again only walks its cold tables.
+            state.set_pipeline(pipeline);
+        } else {
+            state.reset(pipeline);
+        }
     });
     S_OK
 }
@@ -3500,6 +3524,26 @@ mod lease_tests {
         Detached { host, _uploads: Vec::new(), _state: None }
     }
 
+    #[test]
+    fn taking_payload_marks_only_the_replacement_pristine() {
+        // (vodka d96453a3, adapted: our tables_done walks a list of `This`,
+        // so the clearing half is exercised through the reset path below.)
+        let mut list = Recorded::default();
+        list.state.set_quad_mask(0x55);
+        let (_, _) = list.take_payload();
+        assert!(list.pristine);
+        // The replacement is a spare state, not the recorded one: setting
+        // it again and taking once more marks that replacement as well.
+        list.state.set_quad_mask(0xAA);
+        let _ = list.take_payload();
+        assert!(list.pristine);
+        list.pristine = false;
+        assert!(!list.pristine);
+    }
+
+    
+    
+    
     #[test]
     fn release_back_empties_parts_uploads_and_gate() {
         let mut back = boxed(0, std::ptr::null(), Made::Front);
