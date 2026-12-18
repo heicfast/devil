@@ -1041,13 +1041,11 @@ impl Lanes {
         // A full worker probe must never transfer one request's wait to a
         // different lane. Serve fronts at the bypass bound first, breaking
         // ties by the same weighted order as ordinary work.
-        let mut waiting = 0;
         let ((can_bypass, _), winner, bytes) = self
             .lanes
             .iter()
             .filter_map(|(&id, l)| {
                 let (seq, req, ..) = l.reads.front()?;
-                waiting += l.reads.len();
                 let order = (l.bypasses < MAX_HOL_BYPASS, key(l, *seq));
                 Some((order, id, staging_bytes(req)))
             })
@@ -1105,7 +1103,9 @@ impl Lanes {
         self.clock[class] += size * COST[class];
         self.lane_now[class] = lane.clock;
         lane.clock += size;
-        let (_, stream_yield) = self.publish_pressure();
+        // No other lane can change under the scheduler lock. The queue
+        // depth before this pop is exactly one above the published depth.
+        let (remaining, stream_yield) = self.publish_pressure();
         Some(Job {
             lane: id,
             seq,
@@ -1114,7 +1114,7 @@ impl Lanes {
             into,
             staging,
             queued: submitted.stamp,
-            boost: ReadBoost::for_read(burst, waiting, class, submitted.at.elapsed(), stream_yield),
+            boost: ReadBoost::for_read(burst, remaining + 1, class, submitted.at.elapsed(), stream_yield),
         })
     }
 
@@ -1138,10 +1138,12 @@ impl Lanes {
     }
 
     /// Moves a queue's enqueued commands to the workers (on the title's
-    /// Submit, or because the queue fills).
-    fn submit(&mut self, id: u64) {
+    /// Submit, or because the queue fills). Returns whether any lane has
+    /// reads waiting, including the ones just added. Status entries are
+    /// completed here or by a finishing read.
+    fn submit(&mut self, id: u64) -> bool {
         let Some(class) = self.lanes.get(&id).map(|l| l.class) else {
-            return;
+            return self.reads_waiting();
         };
         // A class that had nothing waiting starts from now, not from the
         // credit it left behind.
@@ -1153,7 +1155,7 @@ impl Lanes {
             self.clock[class] = self.clock[class].max(self.now);
         }
         let Some(lane) = self.lanes.get_mut(&id) else {
-            return;
+            return self.reads_waiting();
         };
         if lane.reads.is_empty() {
             lane.clock = lane.clock.max(self.lane_now[class]);
@@ -1183,7 +1185,15 @@ impl Lanes {
         batch.limit = lane.room();
         drop(batch);
         lane.flush();
-        stats::depth(self.publish_pressure().0);
+        let (waiting, _) = self.publish_pressure();
+        stats::depth(waiting);
+        waiting != 0
+    }
+
+    /// Whether any lane has a submitted read no worker has started: work a
+    /// woken worker could take (or, short of staging, record as starved).
+    fn reads_waiting(&self) -> bool {
+        self.lanes.values().any(|l| !l.reads.is_empty())
     }
 
     // The scheduler lock already serializes lane fronts. Publish only scalars,
@@ -1612,12 +1622,33 @@ extern "system" fn submit(this: QueueRef) {
     let Some(scheduler) = scheduler() else {
         return;
     };
-    let mut lanes = scheduler.lock();
-    lanes.submit(id);
-    // Workers recheck the lane predicate under this lock. Release it first
-    // so a woken worker can start a read without contending with Submit.
-    drop(lanes);
-    scheduler.work.notify_all();
+    scheduler.submit_explicit(id);
+}
+
+impl Scheduler {
+    /// The title's own Submit: the batch goes to the workers through
+    /// [`Lanes::submit`] (flush, clocks and pressure as for any submit),
+    /// and the workers are woken unless the batch added no read and no
+    /// read waits on any lane. Returns whether it woke them.
+    ///
+    /// Skipping that empty wake is adapted from recompdev/tequila v0.3.0
+    /// (49973e7, GPL-3.0), after larp-more-better (GPL-3.0-or-later),
+    /// narrowed to the explicit Submit: a full queue's automatic submit
+    /// ([`Scheduler::enqueue`]) always wakes. A status-only batch has
+    /// nothing for a worker to start: its entries are written by
+    /// [`Lane::flush`] here or by the finish of an earlier read, which has
+    /// its own wakes. A backlog keeps the broadcast.
+    fn submit_explicit(&self, id: u64) -> bool {
+        let mut lanes = self.lock();
+        let wake = lanes.submit(id);
+        // Workers recheck the lane predicate under this lock. Release it first
+        // so a woken worker can start a read without contending with Submit.
+        drop(lanes);
+        if wake {
+            self.work.notify_all();
+        }
+        wake
+    }
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -1770,6 +1801,17 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     let source = unpacked_source(request, bc)?;
     if let Some(miss) = miss {
         let entry = miss.serve(request, source)?;
+        if let inflate_cache::Entry::Decoded(bytes) = &entry {
+            // The RAM cache already owns the verified prefix. Give the
+            // disk writer a share only after the destination succeeded.
+            let result = write_decoded(request, into, None, |out| entry.fill(request, out))?;
+            if let Some(store) = wanted
+                && let Some(kept) = stats::timed(Phase::Store, || store.keep_shared(bytes))
+            {
+                store.put(kept);
+            }
+            return Ok(result);
+        }
         return write_decoded(request, into, wanted, |out| entry.fill(request, out));
     }
     write_decoded(request, into, wanted, |out| unpack(request, bc, tables, &source, out))
@@ -3624,5 +3666,185 @@ mod queue_tests {
         assert_eq!(&out, b"ello");
         release::<File>(file.cast());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn closed_queue_submit_still_wakes_for_another_lanes_backlog() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        let s = test_scheduler(lanes);
+        assert!(!s.submit_explicit(2));
+        s.lock().lanes[&1]
+            .unsubmitted
+            .lock()
+            .unwrap()
+            .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
+        assert!(s.submit_explicit(1));
+        assert!(s.submit_explicit(2));
+        let job = s.lock().start().unwrap();
+        assert!(!s.submit_explicit(2));
+        s.lock().finish(&job, Ok(()));
+    }
+
+    fn test_status_array() -> Array {
+        Instance::create(
+            Object::new("dstorage status array", &STATUS_VTABLE),
+            StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
+        )
+        .cast()
+    }
+
+    fn test_scheduler(lanes: Lanes) -> Scheduler {
+        Scheduler { lanes: Mutex::new(lanes), work: Condvar::new(), finished: Condvar::new() }
+    }
+
+    #[test]
+    fn an_empty_explicit_submit_skips_the_wake_but_still_submits() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        let s = test_scheduler(lanes);
+        // Nothing enqueued, nothing waiting anywhere: no wake.
+        assert!(!s.submit_explicit(1));
+        // The lane's batch was still taken through `Lanes::submit`: its room
+        // is republished as the batch limit.
+        {
+            let lanes = s.lock();
+            let lane = &lanes.lanes[&1];
+            assert_eq!(lane.unsubmitted.lock().unwrap().limit, lane.room());
+        }
+        // A batch with a read wakes, and the read is there for a worker.
+        s.lock().lanes[&1]
+            .unsubmitted
+            .lock()
+            .unwrap()
+            .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
+        assert!(s.submit_explicit(1));
+        assert!(s.lock().reads_waiting());
+        // While that read waits, even an empty Submit keeps the broadcast.
+        assert!(s.submit_explicit(1));
+        let job = s.lock().start().expect("the submitted read runs");
+        assert!(!s.lock().reads_waiting());
+        // Running is not waiting: an empty Submit now wakes nobody.
+        assert!(!s.submit_explicit(1));
+        s.lock().finish(&job, Ok(()));
+        assert!(!s.submit_explicit(1));
+        // A Submit for a queue already closed adds nothing and wakes nobody.
+        s.close_lane(1);
+        assert!(!s.submit_explicit(1));
+    }
+
+    #[test]
+    fn a_status_only_submit_completes_without_a_wake_and_a_backlog_keeps_it() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        lanes.lanes.insert(2, Lane::new(1, 8));
+        let s = test_scheduler(lanes);
+        let array = test_status_array();
+        let status = || Status { array, index: 0, submitted: Stamp::now() };
+        let observer = status();
+        // Status alone with nothing before it: written by the flush in Submit.
+        add_ref_instance(array);
+        s.lock().lanes[&1].unsubmitted.lock().unwrap().push(Command::Status(status()));
+        assert!(!s.submit_explicit(1));
+        assert_eq!(observer.entry().load(Ordering::Acquire), S_OK);
+
+        // A status behind a running read: no wake, and the read's finish
+        // writes it.
+        observer.entry().store(E_PENDING, Ordering::Release);
+        s.lock().lanes[&1]
+            .unsubmitted
+            .lock()
+            .unwrap()
+            .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
+        assert!(s.submit_explicit(1));
+        let job = s.lock().start().unwrap();
+        add_ref_instance(array);
+        s.lock().lanes[&1].unsubmitted.lock().unwrap().push(Command::Status(status()));
+        assert!(!s.submit_explicit(1));
+        assert_eq!(observer.entry().load(Ordering::Acquire), E_PENDING);
+        s.lock().finish(&job, Ok(()));
+        assert_eq!(observer.entry().load(Ordering::Acquire), S_OK);
+
+        // A status-only Submit while another lane has a backlog: the
+        // broadcast stays.
+        observer.entry().store(E_PENDING, Ordering::Release);
+        s.lock().lanes[&2]
+            .unsubmitted
+            .lock()
+            .unwrap()
+            .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
+        assert!(s.submit_explicit(2));
+        add_ref_instance(array);
+        s.lock().lanes[&1].unsubmitted.lock().unwrap().push(Command::Status(status()));
+        assert!(s.submit_explicit(1));
+        assert_eq!(observer.entry().load(Ordering::Acquire), S_OK);
+        let job = s.lock().start().unwrap();
+        assert_eq!(job.lane, 2);
+        s.lock().finish(&job, Ok(()));
+        s.close_lane(1);
+        s.close_lane(2);
+    }
+
+    #[test]
+    fn a_read_blocked_on_staging_keeps_the_explicit_submit_wake() {
+        // Staging for one large read: the second waits, and a worker that
+        // found no room recorded the starvation.
+        let mut lanes = test_lanes(4 << 20);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        push_read(&mut lanes, 1, 4 << 20);
+        push_read(&mut lanes, 1, 4 << 20);
+        let s = test_scheduler(lanes);
+        let first = s.lock().start().expect("the first read fits");
+        assert!(s.lock().start().is_none());
+        assert!(s.lock().reads_waiting());
+        // An empty Submit while a read waits for staging still wakes.
+        assert!(s.submit_explicit(1));
+        s.lock().finish(&first, Ok(()));
+        let second = s.lock().start().expect("progress once staging returns");
+        s.lock().finish(&second, Ok(()));
+        assert!(!s.lock().reads_waiting());
+        assert!(!s.submit_explicit(1));
+        s.close_lane(1);
+    }
+
+    #[test]
+    fn a_sleeping_worker_wakes_for_an_explicit_submit_with_a_read() {
+        use std::time::{Duration, Instant};
+        const LIMIT: Duration = Duration::from_secs(5);
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        let s = test_scheduler(lanes);
+        std::thread::scope(|scope| {
+            let (ready, waiting) = std::sync::mpsc::channel();
+            let s = &s;
+            let worker = scope.spawn(move || {
+                let mut lanes = s.lock();
+                assert!(lanes.start_for(false, &s.work).is_none());
+                ready.send(()).unwrap();
+                let deadline = Instant::now() + LIMIT;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let (guard, timeout) = s.work.wait_timeout(lanes, left).unwrap();
+                    lanes = guard;
+                    assert!(!timeout.timed_out() && Instant::now() < deadline, "worker stayed asleep");
+                    if let Some(job) = lanes.start_for(false, &s.work) {
+                        lanes.finish(&job, Ok(()));
+                        return job.seq;
+                    }
+                }
+            });
+            waiting.recv_timeout(LIMIT).unwrap();
+            // The worker holds the lock until it waits: an empty Submit now
+            // must not be what it depends on.
+            assert!(!s.submit_explicit(1));
+            s.lock().lanes[&1]
+                .unsubmitted
+                .lock()
+                .unwrap()
+                .push(Command::Read(QueuedRequest::new(test_req(64, 0)), None));
+            assert!(s.submit_explicit(1));
+            assert_eq!(worker.join().unwrap(), 0);
+        });
+        s.close_lane(1);
     }
 }

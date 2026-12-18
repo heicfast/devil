@@ -258,10 +258,15 @@ struct Prefix {
 }
 
 impl Prefix {
-    fn take(&mut self, summaries: &[Summary]) {
+    fn take(&mut self, summaries: &[Summary], need_reads: bool) {
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
         super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, writes());
+        // Once the suffix has no title writes, no later cut can need
+        // the prefix's reads. Refresh-heavy lists can have thousands.
+        if !need_reads {
+            return;
+        }
         super::join_ranges(
             &mut self.read,
             summaries.iter().flat_map(|s| s.reads.iter().map(|&(_, a, b, _)| (a, b))),
@@ -363,8 +368,12 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         add(CUT_TWICE, 1);
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
-    let hosts: Vec<_> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
-    let counts: Vec<usize> = hosts.iter().map(|parts| parts.len()).collect();
+    let hosts: smallvec::SmallVec<[_; 8]> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
+    let counts = if mode() == REPORT {
+        hosts.iter().map(|parts| parts.len()).collect()
+    } else {
+        Vec::new()
+    };
     // The line is borrowed for the whole summary pass: no clone of the
     // in-flight writes under the line's lock, and the summaries are made
     // while it still answers what is in flight. (vodka's wave-1 scratch copy
@@ -416,6 +425,7 @@ fn cut_bounds_with(
     let mut weight = 0u64;
     let mut prefix = Prefix::default();
     let mut covered = 0;
+    let last_title_write = sums.iter().rposition(|s| !s.title_writes.is_empty());
     let mut tries = 0;
     for j in 1..n {
         weight += sums[j - 1].weight;
@@ -425,7 +435,7 @@ fn cut_bounds_with(
         if weight < total >> remaining {
             continue;
         }
-        prefix.take(&sums[covered..j]);
+        prefix.take(&sums[covered..j], last_title_write.is_some_and(|i| i >= j));
         covered = j;
         match rest_reason(&prefix, &sums[j..]) {
             None => {
@@ -471,10 +481,10 @@ struct Call {
     /// The last group sent, and the fence value behind it.
     last_sent: Option<(usize, u64)>,
     /// Live: when each group was sent.
-    sends: Vec<Instant>,
+    sends: smallvec::SmallVec<[Instant; 3]>,
     /// The submission under way: its start, and each run's preparation's end.
     begun: Option<Instant>,
-    prepared: Vec<Instant>,
+    prepared: smallvec::SmallVec<[Instant; 2]>,
 }
 
 thread_local! {
@@ -543,9 +553,9 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
                     run_ends,
                     group: 0,
                     last_sent: None,
-                    sends: Vec::new(),
+                    sends: smallvec::SmallVec::new(),
                     begun: None,
-                    prepared: Vec::new(),
+                    prepared: smallvec::SmallVec::new(),
                 })
             });
         } else {
@@ -563,9 +573,9 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             run_ends: Vec::new(),
             group: 0,
             last_sent: None,
-            sends: Vec::new(),
+            sends: smallvec::SmallVec::new(),
             begun: None,
-            prepared: Vec::new(),
+            prepared: smallvec::SmallVec::new(),
         })
     });
     for g in 0..groups {
@@ -611,7 +621,14 @@ pub(super) fn prepared() {
     }
     CALL.with(|c| {
         if let Some(call) = c.borrow_mut().as_mut() {
-            call.prepared.push(Instant::now());
+            // Live reporting only consumes the first and last timestamps.
+            // Report mode needs each run to reconstruct hypothetical cuts.
+            let now = Instant::now();
+            if call.mode == LIVE && call.prepared.len() == 2 {
+                call.prepared[1] = now;
+            } else {
+                call.prepared.push(now);
+            }
         }
     });
 }
@@ -692,7 +709,7 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         // Check against this group's actual write ranges, including
         // the card copies that preparation added.
         let mut p = Prefix::default();
-        p.take(&call.summaries[call.bounds[g]..end]);
+        p.take(&call.summaries[call.bounds[g]..end], true);
         let more: Vec<(usize, usize, usize)> = back
             .iter()
             .flat_map(|(s, r)| {
@@ -711,6 +728,7 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         add(PLAN_US, now.elapsed().as_micros() as u64);
     });
 }
+
 
 /// The interval's line every 5 s; called at each call with the switch on.
 fn line_due() {
@@ -830,13 +848,24 @@ mod tests {
     }
 
     #[test]
+    fn prefix_reads_cover_later_title_writes_and_can_stop_after_the_last_writer() {
+        let mut lists = [64, 64, 64, 64].map(|weight| Summary { weight, ..Summary::default() });
+        lists[0].reads.push((0, 10, 15, K_FILL));
+        lists[2].title_writes.push((14, 20));
+        assert_eq!(cut_bounds(&lists, 3), [0, 3, 4]);
+        lists[2].writes.push((0, 14, 20));
+        lists[3].reads.push((0, 19, 22, K_HOST));
+        assert_eq!(cut_bounds(&lists, 3), [0, 4]);
+    }
+
+    #[test]
     fn rejects_a_cut_with_a_dependency_in_either_direction() {
         let mut prefix = Prefix::default();
         prefix.take(&[Summary {
             reads: vec![(1, 10, 20, K_REFRESH)],
             writes: vec![(1, 30, 40)],
             ..Summary::default()
-        }]);
+        }], true);
         assert_eq!(rest_reason(&prefix, &[Summary { run: true, ..Summary::default() }]), Some(CUT_RUN));
         let write = Summary { title_writes: vec![(19, 22)], ..Summary::default() };
         assert_eq!(rest_reason(&prefix, &[write]), Some(CUT_TITLE_WRITE));
