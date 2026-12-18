@@ -141,4 +141,172 @@ mod tests {
             assert!(pcm[..2 * frames].iter().all(|&s| s == 0.0));
         }
     }
+
+    // Encode once outside the timer. Use the actual reference encoder so the
+    // corpus exercises entropy decoding, prediction and the synthesis filters.
+    fn packets(channels: usize) -> Vec<Vec<u8>> {
+        encode_packets(channels, None)
+    }
+
+    fn encode_packets(channels: usize, bandwidth: Option<c_int>) -> Vec<Vec<u8>> {
+        unsafe extern "C" {
+            fn opus_encoder_create(
+                rate: c_int,
+                channels: c_int,
+                application: c_int,
+                error: *mut c_int,
+            ) -> *mut c_void;
+            fn opus_encoder_ctl(st: *mut c_void, request: c_int, ...) -> c_int;
+            fn opus_encode(
+                st: *mut c_void,
+                pcm: *const i16,
+                frames: c_int,
+                data: *mut u8,
+                len: c_int,
+            ) -> c_int;
+            fn opus_encoder_destroy(st: *mut c_void);
+        }
+        let mut error = 0;
+        // OPUS_APPLICATION_VOIP (SILK) or RESTRICTED_LOWDELAY (CELT).
+        let (application, bitrate) = if channels == 1 {
+            (2048, 12000)
+        } else {
+            (2051, 96000)
+        };
+        // SAFETY: supported arguments, writable status and a live encoder until destroy.
+        let st = unsafe { opus_encoder_create(48000, channels as i32, application, &mut error) };
+        assert!(!st.is_null() && error == 0);
+        // SAFETY: OPUS_SET_BITRATE_REQUEST takes one int.
+        assert_eq!(unsafe { opus_encoder_ctl(st, 4002, bitrate) }, 0);
+        if let Some(bandwidth) = bandwidth {
+            // SAFETY: OPUS_SET_BANDWIDTH_REQUEST takes one int.
+            assert_eq!(unsafe { opus_encoder_ctl(st, 4008, bandwidth) }, 0);
+        }
+        let mut corpus = Vec::new();
+        let mut seed = 17_u32;
+        for frame in 0..100 {
+            let mut packet = vec![0; 1500];
+            let mut samples = vec![0i16; channels * 960];
+            for (i, v) in samples.iter_mut().enumerate() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let t = (frame * 960 + i / channels) as f64;
+                let tone = (t * (0.023 + (i % channels) as f64 * 0.012)).sin();
+                *v = (tone * 12000.0) as i16 + ((seed as i32 >> 16) / 16) as i16;
+            }
+            // SAFETY: 960 interleaved frames and the advertised packet capacity.
+            let len = unsafe {
+                opus_encode(
+                    st,
+                    samples.as_ptr(),
+                    960,
+                    packet.as_mut_ptr(),
+                    packet.len() as i32,
+                )
+            };
+            assert!(len > 0);
+            packet.truncate(len as usize);
+            let config = packet[0] >> 3;
+            assert!(
+                if channels == 1 {
+                    config < 12
+                } else {
+                    config >= 16
+                },
+                "config {config}"
+            );
+            corpus.push(packet);
+        }
+        // SAFETY: the encoder is no longer used.
+        unsafe { opus_encoder_destroy(st) };
+        corpus
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn dispatched_silk_and_celt_are_bit_exact() {
+        if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
+            return;
+        }
+        // Force both SILK 3x conversions (8 -> 24 and 16 -> 48 kHz)
+        // in addition to the encoder's automatic bandwidth selection.
+        for (channels, bandwidth) in [(1, None), (2, None), (1, Some(1101)), (1, Some(1103))] {
+            let corpus = encode_packets(channels, bandwidth);
+            if let Some(bandwidth) = bandwidth {
+                assert!(corpus.iter().all(|p| c_int::from(p[0] >> 5) == bandwidth - 1101));
+            }
+            for rate in [8000, 12000, 16000, 24000, 48000] {
+                let frames = rate as usize / 50;
+                let mut reference = Decoder::new(rate, channels).unwrap();
+                let mut fast = Decoder::new(rate, channels).unwrap();
+                let mut a = vec![0.0; channels * frames];
+                let mut b = a.clone();
+                for (i, packet) in corpus.iter().enumerate() {
+                    let base = reference.decode(packet, frames, &mut a);
+                    let candidate = fast.decode(packet, frames, &mut b);
+                    assert_eq!(base, Ok(frames));
+                    assert_eq!(candidate, base);
+                    assert!(a.iter().zip(&b).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "{channels}ch {rate} Hz packet {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn corrupt_and_truncated_packets_respect_output_bounds() {
+        let mut decoder = Decoder::new(48000, 2).unwrap();
+        let mut pcm = [0.0; 1922];
+        for mut packet in packets(2)
+            .into_iter()
+            .take(8)
+            .chain(packets(1).into_iter().take(8))
+        {
+            for i in 0..packet.len() {
+                packet[i] ^= 0xff;
+                pcm[1920..].fill(17.0);
+                if let Ok(n) = decoder.decode(&packet[..=i], 960, &mut pcm) {
+                    assert!(n <= 960 && pcm[..2 * n].iter().all(|x| x.is_finite()));
+                }
+                assert_eq!(pcm[1920..], [17.0; 2]);
+                packet[i] ^= 0xff;
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "offline release benchmark, run with --ignored --nocapture"]
+    fn decode_benchmark() {
+        for channels in [1, 2] {
+            let corpus = packets(channels);
+            let mut decoder = Decoder::new(48000, channels).unwrap();
+            let mut pcm = vec![0.0; channels * 960];
+            let mut digest = 0xcbf29ce484222325_u64;
+            let mut reference = Vec::new();
+            for packet in &corpus {
+                assert_eq!(decoder.decode(packet, 960, &mut pcm), Ok(960));
+                reference.extend_from_slice(&pcm);
+                for sample in &pcm {
+                    digest = (digest ^ u64::from(sample.to_bits())).wrapping_mul(0x100000001b3);
+                }
+            }
+            assert!(reference.iter().any(|v| v.abs() > 0.01));
+            decoder.reset_state().unwrap();
+            for (packet, expected) in corpus.iter().zip(reference.chunks_exact(pcm.len())) {
+                assert_eq!(decoder.decode(packet, 960, &mut pcm), Ok(960));
+                assert_eq!(pcm, expected);
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..50 {
+                decoder.reset_state().unwrap();
+                for packet in &corpus {
+                    assert_eq!(decoder.decode(packet, 960, &mut pcm), Ok(960));
+                    std::hint::black_box(&pcm);
+                }
+            }
+            eprintln!(
+                "{channels}ch: 5000 packets in {:?}, PCM {digest:016x}",
+                start.elapsed()
+            );
+        }
+    }
 }
