@@ -11,3 +11,8 @@
   gates wait()'s missed-tick arm; RUNTIME_ONLY manifest rows + pinned test
   row; upstream's Pacing/plan() threading adapted to our wait()-based
   architecture. clippy clean).
+
+- 2026-12-20T(S3) — RACE: `7971c019`/`a39824e1`/`3377e4e9` landed by agent2's
+  lane (skuzadev commits a0a9777c/137c7448/b4fa0828, clean cherry-picks with
+  trailers) — their day-2 Wave-D roadmap claimed the trio in their push window
+  before my roadmap landed. Struck from my queue; no double-port. My 20 → 17.
