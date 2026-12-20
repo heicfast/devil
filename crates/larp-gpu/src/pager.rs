@@ -1411,6 +1411,11 @@ impl State {
             return FreedSlots::default();
         }
         s.used &= !mask;
+        // A GPU chunk's release lands on the writes-waiting list, so an
+        // overlapped read can be asked about it before the slots rest.
+        if s.gpu && let Some(ranges) = ranges {
+            ranges.push((address as u64, u64::from(n) * SLOT as u64));
+        }
         // The buffers whose memory lies in the slots have their pieces
         // released, and the ray-tracing structures named in them end.
         crate::pieces::released(address, (n as usize) << 12);
