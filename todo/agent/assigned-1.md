@@ -81,3 +81,5 @@
 - [defer] `bd4b7c71`：10 冲突（2424L/1046L 巨型）— 与 294efd7e 同级漂移；下一会话与 294efd7e 一起按“lane-M 家族或 W4-1B 专用会话”处理。W4-1B 的 StagedMemo/StagedScope/TransientTableCache 机型就在此 commit 里（届时 dc3bdc3d 丢掉的测试行会随之回归）。
 - 已落地（本会话 4-commit 栈，origin/main @ 8aa8cfe2 之后）：f226c2b9 (562cfb48 重适配) + ffcd228f (f83d749e) + dc3bdc3d (CI-red 测试行切除)。
 - 下会话顺序建议：bd4b7c71+294efd7e（成对）→ fcdd0d9e → 8bd566ea → 86f9bf32 → ab4dbab6 → 批次 B/C/D/E。
+
+- 会话收尾文档:docs/UPSTREAM_SESSION_2026-12-20_AGENT1_BULK.md(含 4-commit 栈、双 defer 配对说明、竞速账本)。

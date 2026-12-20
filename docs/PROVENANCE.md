@@ -1221,3 +1221,10 @@ Fork-side repairs of the same session:
 - `5b3b296d` — vodka `12b43975`: SlSleep::Auto. limit_active pinned false
   (GIVEN_LIMIT is 15449c1f's, unported); upstream's FSR-FG doc mention
   dropped. Unblocks agent2's day-2 Reflex CPU-bound series.
+
+
+## Agent-1 bulk-mode session (2026-12-20)
+
+- host.rs/list.rs/thin.rs/draw.rs/buffers.rs/manifest.rs/ownedslab.rs (f226c2b9 twin 562cfb48): async close (LARP_DEFER_CLOSE + closing::State Parked/Closing), CBV scratch revalidation (cbv_epoch/CachedCbv/const_raw_srv on our 4-tuple key), idle bind/indirect trims, driver labels logging; sweep() adapted to single-`now` slab with Now.last_used.
+- indirect.rs + draw.rs (ffcd228f twin f83d749e): GPU-3 bound_split bypass + split_extent/texture/buffer/groups + adaptive_split gating.
+- draw.rs (654a4264): CI-red — 294efd7e-family test rows excised (return with that port).

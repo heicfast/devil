@@ -78,3 +78,6 @@ is closed to hit a number.
 
 
 | Agent-3 (day-3 slice) | 2026-12-20 | 7 ports (68bff35d, 218c3543, c21b51c3=#4232, d96453a3, a389ba2b, 043d17cb, b8671759=#4270) + 2 CI-red repairs + credits; 5 deferred with next-step instructions (b79e623f/d3491718/launcher trio) | — | ROADMAP+WORKLOG under todo/agent/assigned-3/; session doc UPSTREAM_SESSION_AGENT3_DAY3.md |
+
+
+| Agent-1 (bulk-mode, Dec-17 slice cont.) | 2026-12-20 | 2 heavy ports (f226c2b9, ffcd228f) + 1 CI-red repair; 294efd7e + bd4b7c71 deferred as a paired W4-1B session; roadmap file updated through 3 rebase collisions | — | UPSTREAM_SESSION_2026-12-20_AGENT1_BULK.md |
