@@ -1208,7 +1208,7 @@ pub(crate) fn record_layer(
     over: &[Over],
     window: [u32; 2],
     format: DXGI_FORMAT,
-) -> (bool, Option<Vec<ID3D12Resource>>) {
+) -> (bool, Option<Vec<std::sync::Arc<crate::overlay::copy::Prepared>>>) {
     let panel_shows = crate::overlay::shown();
     if over.is_empty() {
         static SAID: AtomicBool = AtomicBool::new(false);

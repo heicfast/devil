@@ -136,9 +136,24 @@ fn upscaler_of(taken: u64) -> u32 {
 /// is ready, else the title's own; one asked that is
 /// not ready leaves the title's own ([`status`] says why).
 fn asked_upscaler() -> u32 {
-    match ASKED_UPSCALER.load(Relaxed) {
-        DEFAULT => DLSS,
-        u if ready(u) => u,
+    resolve_upscaler(ASKED_UPSCALER.load(Relaxed), ready)
+}
+
+/// The backend Auto would use with the runtimes already prepared for this
+/// run. Upstream answers this from the evidence-telemetry bridge (day-1
+/// 3bb061a7, which also pulls the FSR/XeSS probe paths this fork excludes);
+/// until that bridge lands here the run's own resolution answers it — the
+/// same answer `asked_upscaler` gives Auto, which is what the menu shows.
+pub fn default_upscaler() -> u32 {
+    resolve_upscaler(DEFAULT, ready)
+}
+
+fn resolve_upscaler(requested: u32, available: impl Fn(u32) -> bool) -> u32 {
+    match requested {
+        // This fork's Auto never falls to FSR (excluded vendor); the title's
+        // own upscaler is the fallback instead.
+        DEFAULT => [DLSS].into_iter().find(|&u| available(u)).unwrap_or(OWN),
+        u if available(u) => u,
         _ => OWN,
     }
 }

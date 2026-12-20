@@ -194,6 +194,13 @@ fn chosen() -> Generator {
     }
 }
 
+/// The generator Auto would choose, even while a specific one is requested.
+/// (Upstream falls back to FSR when DLSS cannot; this fork carries no FSR
+/// generator — Auto stays with DLSS, which answers its own readiness.)
+pub fn default_generator() -> Generator {
+    Generator::Dlss
+}
+
 /// The generator that generates when frames are asked for, and the most
 /// frames it can generate to one of the title's (DLSS 1 to 3); or why
 /// there is no frame generation in this run (no upscaler of the layer's,

@@ -36,7 +36,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
 
-pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
+#[cfg(test)]
+pub(crate) use menu::first_binding_row;
+pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, RESET, SCRIPT_BACK, input_with_pad_ids, pointer, suspend};
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -87,7 +89,20 @@ impl Opt {
                     *DEFER.get_or_init(|| larp_core::switch::on("LARP_DEFER_UPSCALER_RESET"));
                 upscaler_when(larp_gpu::dlss::live(), defer)
             }
+            When::Now if self.waits_for_xess() => When::Start("XeSS frame generation is chosen at startup"),
             w => w,
+        }
+    }
+
+    /// Intel's swap chain generates, so XeSS comes and goes with a start
+    /// (upstream). This fork carries no XeSS frame generator (Intel Arc
+    /// graphics are out of scope), so no row ever waits on it.
+    fn waits_for_xess(&self) -> bool {
+        match self.def.target {
+            Target::FrameGenerator => {
+                self.wanted.is_some_and(|i| self.def.choices[i].text == "xess")
+            }
+            _ => false,
         }
     }
 
@@ -915,9 +930,21 @@ fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
         .and_then(Opt::written)
 }
 
-/// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
-/// and inverse `small_cull_threshold` for `< 1.0`) from their captured base `o.title`,
-/// or restores `o.title` when `scale` is `None`.
+/// The title's `base` for `key` with the draw distance `scale` in it:
+/// `lod_scale`, `grass_lod` and, inversely and below 1.0, `small_cull_threshold`.
+fn scaled_default(key: &str, base: f64, scale: Option<f64>) -> f64 {
+    let Some(s) = scale else { return base };
+    match key {
+        "lod_scale" if base > 0.0 => (base * s).clamp(base.min(0.5), 4.0),
+        "grass_lod" if base > 0.0 => (base * s).clamp(0.10, 4.0),
+        "small_cull_threshold" if s < 1.0 && base > 0.0 => (base / s).min(4.0),
+        "small_cull_threshold" if s < 1.0 => ((1.0 - s) * 2.5).clamp(0.0, 4.0),
+        _ => base,
+    }
+}
+
+/// Puts [`scaled_default`] into the draw-distance fields without a choice of
+/// their own, or their captured base `o.title` when `scale` is `None`.
 ///
 /// # Safety
 /// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
@@ -929,37 +956,7 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
         let Some(base) = o.title else {
             continue;
         };
-        let val = match scale {
-            None => base,
-            Some(s) => match o.def.key {
-                "lod_scale" => {
-                    if base > 0.0 {
-                        (base * s).clamp(0.15, 4.0)
-                    } else {
-                        base
-                    }
-                }
-                "grass_lod" => {
-                    if base > 0.0 {
-                        (base * s).clamp(0.10, 4.0)
-                    } else {
-                        base
-                    }
-                }
-                "small_cull_threshold" => {
-                    if s < 1.0 {
-                        if base > 0.0 {
-                            (base / s).min(4.0)
-                        } else {
-                            ((1.0 - s) * 2.5).clamp(0.0, 4.0)
-                        }
-                    } else {
-                        base
-                    }
-                }
-                _ => base,
-            },
-        };
+        let val = scaled_default(o.def.key, base, scale);
         // SAFETY: `o.def.target` is a valid `Target::Field` within `BLOCK_SIZE` bytes of `block`.
         unsafe { put(block, o.def.target, val) };
     }
@@ -1812,14 +1809,16 @@ mod tests {
             .unwrap();
         press(TOGGLE);
         press(NEXT_PAGE);
-        for _ in 0..row {
+        press(UP); // Wrap to performance alerts at the bottom of Display.
+        for (action, label, mode) in [
+            (LEFT, "auto", Mode::Auto),
+            (LEFT, "off", Mode::Off),
+            (RESET, "default", Mode::Auto),
+            (RIGHT, "always", Mode::Always),
+        ] {
+            press(action);
+            press(UP); // Leaving the row commits any pending step.
             press(DOWN);
-        }
-        // F10 offers default, auto, always, off; each applies at once.
-        for (label, mode) in [("off", Mode::Off), ("default", Mode::Auto), ("auto", Mode::Auto), ("always", Mode::Always)] {
-            press(CONFIRM);
-            press(RIGHT);
-            press(CONFIRM);
             assert_eq!(advisor::mode(), mode, "{label}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("always", label));
             assert!(!QUEUED.load(Ordering::Acquire));
@@ -1879,27 +1878,28 @@ mod tests {
             .unwrap();
         press(TOGGLE);
         press(NEXT_PAGE);
-        for _ in 0..row {
-            press(DOWN);
-        }
+        press(UP);
+        press(UP); // Performance overlay size sits just above alerts on Display.
         if case == "50" {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
-            for (label, percent) in [
-                ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
+            for (action, label, percent) in [
+                (RIGHT, "100%", 100), (RIGHT, "125%", 125), (RIGHT, "150%", 150),
+                (RIGHT, "200%", 200), (RESET, "default", 100), (LEFT, "75%", 75),
             ] {
-                press(CONFIRM);
-                press(RIGHT);
-                press(CONFIRM);
+                press(action);
+                press(DOWN);
+                press(UP);
                 assert_eq!(panel_scale(), percent);
                 assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
                 assert!(!QUEUED.load(Ordering::Acquire));
             }
         } else {
             assert_eq!(panel_scale(), 124);
-            press(CONFIRM);
             press(RIGHT);
-            press(CONFIRM);
+            press(DOWN);
+            press(UP);
+            press(RESET);
             assert_eq!(panel_scale(), 124);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
@@ -2113,15 +2113,14 @@ mod tests {
         };
         press(TOGGLE);
         press(CONFIRM);
-        press(RIGHT);
-        press(CONFIRM);
+        press(NEXT_PAGE); // Leaving the tab commits the pending step.
         assert!(larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
 
+        press(PREV_PAGE);
         press(CONFIRM);
-        press(LEFT);
-        press(CONFIRM);
+        press(NEXT_PAGE);
         assert!(!larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
