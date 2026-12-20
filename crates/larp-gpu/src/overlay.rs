@@ -158,18 +158,21 @@ pub fn settings_point(output: (u32, u32), cursor: [f32; 2]) -> Option<larp_overl
 }
 
 /// Shows the performance panel in the corner from the next present on.
+#[allow(dead_code)]
 pub(crate) fn show_perf(view: larp_overlay::PerfView) {
     let _ = view;
     todo!("overlay: show perf")
 }
 
 /// Shows the shaders' progress in the middle of the top.
+#[allow(dead_code)]
 pub(crate) fn show_progress(notice: larp_overlay::Notice) {
     let _ = notice;
     todo!("overlay: show progress")
 }
 
 /// Shows the advisor's warning or limiter bar under the progress.
+#[allow(dead_code)]
 pub(crate) fn show_notice(notice: larp_overlay::Notice) {
     let _ = notice;
     todo!("overlay: show notice")

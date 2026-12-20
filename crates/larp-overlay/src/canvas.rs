@@ -54,6 +54,9 @@ impl Canvas {
     }
 
     /// Lays `colour` over a pixel by `cover` (0 to 1), inside the clip.
+    /// Wave F's translucent-blend step (vodka fe17e006): the composite
+    /// consumer lands with the F9 v3 draw rows; the interface ports first.
+    #[allow(dead_code)]
     pub(crate) fn blend(&mut self, x: i32, y: i32, colour: Rgb, cover: f32) {
         let _ = (x, y, colour, cover);
         todo!("canvas: blend")
