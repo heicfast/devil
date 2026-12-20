@@ -2077,8 +2077,19 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 /// actual prefix read on error, never the size of the allocated buffer.
 #[inline]
 fn read_exact_at(file: &std::fs::File, out: &mut [u8], offset: u64) -> Result<(), (usize, HRESULT)> {
-    read_exact_with(out, offset, |buf, at| file.seek_read(buf, at), inflate_cache::release_decoded)
+    read_exact_with(
+        out,
+        offset,
+        |buf, at| file.seek_read(buf, at),
+        inflate_cache::release_decoded,
+        std::thread::sleep,
+    )
 }
+
+/// The waits (ms) before a read refused with `ERROR_NO_SYSTEM_RESOURCES`
+/// is asked again once the decoded cache has been shed ([`read_exact_with`]):
+/// 260 ms at most for one request.
+const PRESSURE_WAITS: [u64; 3] = [10, 50, 200];
 
 // Recovery and regression cases adapted from Elijah-J, vodka PR #2619.
 #[inline]
@@ -2087,23 +2098,30 @@ fn read_exact_with(
     offset: u64,
     mut read: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
     release: impl FnOnce(),
+    mut sleep: impl FnMut(std::time::Duration),
 ) -> Result<(), (usize, HRESULT)> {
     use windows_sys::Win32::Foundation::ERROR_NO_SYSTEM_RESOURCES;
 
     let mut done = 0;
     let mut reclaim = Some(release);
+    let mut waits = PRESSURE_WAITS.iter();
     while done < out.len() {
         match read(&mut out[done..], offset + done as u64) {
             Ok(0) => return Err((done, END_OF_FILE)),
             Ok(n) => done += n,
             // Even sub-KiB archive reads can fail at the Windows commit
             // limit. Shed the decoded cache once and resume at the first
-            // unread byte. A second failure still completes the request.
+            // unread byte. Later refusals wait 10, 50 and 200 ms
+            // (`PRESSURE_WAITS`) and read again: the title stops at a
+            // request that failed. One more still completes the request.
             Err(error) if error.raw_os_error() == Some(ERROR_NO_SYSTEM_RESOURCES as i32) => {
-                let Some(release) = reclaim.take() else {
+                if let Some(release) = reclaim.take() {
+                    release();
+                } else if let Some(&ms) = waits.next() {
+                    sleep(std::time::Duration::from_millis(ms));
+                } else {
                     return Err((done, from_win32(&error)));
-                };
-                release();
+                }
             }
             Err(error) => return Err((done, from_win32(&error))),
         }
@@ -3471,7 +3489,7 @@ mod queue_tests {
                 }
                 _ => unreachable!(),
             }
-        }, || released.set(true));
+        }, || released.set(true), |_| unreachable!("no wait after the first refusal"));
         assert_eq!(result, Ok(()));
         assert_eq!(&out, b"abcd");
     }
@@ -3482,7 +3500,6 @@ mod queue_tests {
         let denied = 0x8007_0005u32 as i32;
         for (first, last, expected, done, reclaims) in [
             (5, Ok(0), denied, 2, 0),
-            (1450, Err(1450), pressure, 3, 1),
             (1450, Err(5), denied, 3, 1),
             (1450, Ok(0), END_OF_FILE, 3, 1),
         ] {
@@ -3503,11 +3520,48 @@ mod queue_tests {
                     }
                 },
                 || releases += 1,
+                |_| {},
             );
             assert_eq!(result, Err((done, expected)));
             assert_eq!(releases, reclaims);
             assert_eq!(out, if done == 2 { [1, 1, 0, 0] } else { [1, 1, 1, 0] });
         }
+    }
+
+    #[test]
+    fn archive_pressure_after_the_reclaim_waits_10_50_200_ms_then_fails() {
+        let pressure = 0x8007_05aau32 as i32;
+        // Two bytes, then `refusals` reads in a row refused with 1450, then the rest.
+        let run = |refusals: usize| {
+            let mut out = [0; 4];
+            let mut steps = std::iter::once(Ok(2))
+                .chain(std::iter::repeat_n(Err(1450), refusals))
+                .chain([Ok(2)]);
+            let (mut releases, mut slept) = (0, Vec::new());
+            let result = read_exact_with(
+                &mut out,
+                17,
+                |buf, at| {
+                    assert_eq!(at + buf.len() as u64, 21);
+                    match steps.next().unwrap() {
+                        Ok(n) => {
+                            buf[..n].fill(1);
+                            Ok(n)
+                        }
+                        Err(code) => Err(std::io::Error::from_raw_os_error(code)),
+                    }
+                },
+                || releases += 1,
+                |wait: std::time::Duration| slept.push(wait.as_millis() as u64),
+            );
+            (result, releases, slept)
+        };
+        assert_eq!(run(1), (Ok(()), 1, vec![]));
+        assert_eq!(run(2), (Ok(()), 1, vec![10]));
+        assert_eq!(run(4), (Ok(()), 1, vec![10, 50, 200]));
+        // A fifth refusal in a row fails the request with the bytes read so far.
+        assert_eq!(run(5), (Err((2, pressure)), 1, vec![10, 50, 200]));
+        assert!(PRESSURE_WAITS.iter().sum::<u64>() <= 260);
     }
 
     #[test]
