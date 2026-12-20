@@ -1,0 +1,13 @@
+# AGENT-3 WORKLOG — Day-3 port (live)
+
+- 2026-12-20T(S3) — Recon done: 20 unique unported day-3 commits; slice
+  claimed (ROADMAP.md). 7fc1ea06 DROPPED as true duplicate of our own
+  4fd24c5d (#3543 — we landed it Dec-16, upstream Dec-19).
+- 2026-12-20T(S3) — Toolchain rebuilt post-recycle (rustup 1.98.1 + mingw
+  user-local + dxc marker reseed; larp-gpu check green 1m43s).
+- 2026-12-20T(S3) — 68bff35d → d2db24ad (reserve fix + HostList::drop
+  texlevels::reset; default + diagnostics both green, clippy clean).
+- 2026-12-20T(S3) — 218c3543 → 9a85cc54 (LARP_FRAME_CATCH_UP=1 opt-in:
+  gates wait()'s missed-tick arm; RUNTIME_ONLY manifest rows + pinned test
+  row; upstream's Pacing/plan() threading adapted to our wait()-based
+  architecture. clippy clean).
