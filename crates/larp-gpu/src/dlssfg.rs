@@ -1270,7 +1270,11 @@ impl Presenting {
 
     /// Shows `shown` in the window: one of the own generator's pictures,
     /// the interface planes over it and the layer's panel where one shows.
-    fn show(&mut self, host: &Host, shown: Shown) {
+    /// Shows one of our pictures. `mark_reflex` is true only where the
+    /// title's own thread presents (its frame or a real-only fallback):
+    /// only those presents carry Reflex markers (vodka d6d5bbf9); the
+    /// pacer's and catch-up's generated and delayed pictures do not.
+    fn show(&mut self, host: &Host, shown: Shown, mark_reflex: bool) {
         let Some(pictures) = self.own.clone() else { return };
         let source = match shown {
             Shown::Kept => &pictures.kept,
@@ -1351,8 +1355,12 @@ impl Presenting {
             // writes; presented under the host's graphics-queue lock, so the
             // pacer thread cannot race the title submission thread's queue
             // calls (nvwgf2umx crash class, upstream #4785/#2568; Legend
-            // 278c845).
-            crate::host::presented(host.present_swap_chain(&swap_chain, 0, crate::host::present_flags()));
+            // 278c845). The Reflex markers stand around the call itself.
+            let reflex_frame = reflex_present_frame(mark_reflex, crate::reflex::presenting_frame());
+            crate::reflex::present_call_begin(reflex_frame);
+            let hr = host.present_swap_chain(&swap_chain, 0, crate::host::present_flags());
+            crate::reflex::present_call_end(reflex_frame);
+            crate::host::presented(hr);
             PRESENTED.fetch_add(1, Relaxed);
         }
     }
@@ -1369,7 +1377,7 @@ impl Presenting {
                 }
                 Shown::Kept => {
                     LATE.fetch_add(1, Relaxed);
-                    self.show(host, Shown::Kept);
+                    self.show(host, Shown::Kept, false);
                 }
             }
         }
@@ -1591,7 +1599,7 @@ fn pacer() {
                             DROPPED.fetch_add(skipped, Relaxed);
                         }
                         let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
-                        p.show(host, shown);
+                        p.show(host, shown, false);
                     }
                     presenting
                 }
@@ -1824,7 +1832,7 @@ fn own_frame(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
-        p.show(host, Shown::Kept);
+        p.show(host, Shown::Kept, true);
         return true;
     }
     p.failures = 0;
@@ -1834,7 +1842,7 @@ fn own_frame(
     GENERATED[Generator::Mvfg.index()].fetch_add(u64::from(count), Relaxed);
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
+    p.show(host, Shown::Generated(0), true);
     // The steps start when the card has made that picture (`pacer`).
     p.anchor = pace_from_made().then_some((p.sent, now));
     let step = p.interval / (count + 1);
@@ -2751,8 +2759,23 @@ pub(crate) fn report(frames: f64) {
     }
 }
 
+/// Only the title's own presents carry a frame number for Reflex markers
+/// (vodka d6d5bbf9): the pacer's and catch-up's pictures present with 0.
+fn reflex_present_frame(mark_reflex: bool, presenting: u64) -> u64 {
+    if mark_reflex { presenting } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reflex_present_frame_marks_title_presents_and_skips_pacer() {
+        // Title-thread Generated(0) and real_only Kept both pass mark_reflex=true;
+        // background pacer and catch-up pass mark_reflex=false.
+        assert_eq!(super::reflex_present_frame(true, 42), 42);
+        assert_eq!(super::reflex_present_frame(false, 42), 0);
+        assert_eq!(super::reflex_present_frame(true, 0), 0);
+    }
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_present_counts, recent_presents};
 
     #[test]

@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -59,18 +59,33 @@ fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl F
     (end.saturating_duration_since(began), end.saturating_duration_since(deadline))
 }
 
+#[derive(Clone, Copy)]
 struct Clock {
     start: Instant,
-    interval: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
+}
+
+/// Mip streaming samples the shared cap. Each event tracks its own phase
+/// (vodka d6d5bbf9): event clocks start together and share an interval, but
+/// a missed blocking wait can shift one clock — the flip clock's rebase
+/// never moves the origin's.
+struct Timer {
+    interval: Duration,
+    clocks: [Clock; LAST.len()],
+}
+
+impl Timer {
+    fn new(start: Instant, interval: Duration, first: u64) -> Self {
+        Self { interval, clocks: [Clock { start, first }; LAST.len()] }
+    }
 }
 
 // Change the cap and restart the clock under the same lock. A concurrent
 // SetFrameIntervalX must not restore an interval chosen before an F10 edit.
 #[derive(Default)]
 struct FrameClock {
-    timer: Option<Clock>,
+    timer: Option<Timer>,
     configured_fps: Option<u32>,
     live: Option<(Duration, u64)>,
     mip_sample: Option<mip_limits::Sample>,
@@ -83,6 +98,13 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     mip_sample: None,
 });
 static FRAME: AtomicU64 = AtomicU64::new(0);
+static INTERVAL_US: AtomicU32 = AtomicU32::new(0);
+
+/// Effective base interval at the last wait, or zero before the first wait
+/// (vodka 15449c1f): the Reflex Streamline limit reads it.
+pub(crate) fn interval_us() -> u32 {
+    INTERVAL_US.load(Ordering::Relaxed)
+}
 
 /// Remember the effective setting at boot without starting the title's clock.
 pub fn configure_fps(fps: Option<u32>) {
@@ -101,6 +123,10 @@ pub fn restore_title_fps(fps: Option<u32>) {
 }
 
 impl FrameClock {
+    fn timer_at(&mut self, now: Instant) -> &mut Timer {
+        self.timer.get_or_insert_with(|| Timer::new(now, SIXTIETH, 0))
+    }
+
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
         let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
@@ -119,7 +145,7 @@ impl FrameClock {
     fn restart(&mut self, interval: Duration) {
         // A new interval starts from now, after the last tick handed out.
         let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-        self.timer = Some(Clock { start: Instant::now(), interval, first });
+        self.timer = Some(Timer::new(Instant::now(), interval, first));
     }
 
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
@@ -248,8 +274,20 @@ pub fn current() -> u64 {
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-fn last(kind: u32) -> &'static AtomicU64 {
-    &LAST[(kind as usize).min(LAST.len() - 1)]
+fn parse_flip_rebase(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| {
+        let v = v.trim();
+        v == "0" || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no")
+    })
+}
+
+/// `LARP_FLIP_REBASE` (vodka d6d5bbf9, from recompdev/tequila cbae3eddce,
+/// GPL-3.0): a late flip wait returns at once and the next tick is a full
+/// interval away, instead of the fixed grid's short catch-up frame. Default
+/// on; explicit opt-out.
+fn flip_rebase() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| parse_flip_rebase(std::env::var("LARP_FLIP_REBASE").ok().as_deref()))
 }
 
 #[derive(Debug)]
@@ -283,6 +321,26 @@ fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Dur
     Some(Plan { tick, poll, hr, target: elapsed.checked_add(planned)?, planned })
 }
 
+impl Clock {
+    /// A late frame returns immediately, then the next tick is a full
+    /// interval away (vodka d6d5bbf9, adapted from recompdev/tequila
+    /// cbae3eddce, GPL-3.0). Outside unpaced replay, only the missed-tick
+    /// branch succeeds with zero wait; poll and time-out never rebase.
+    fn plan_with_rebase(
+        &mut self, now: Instant, interval: Duration, last: u64, limit: Duration, replay: bool, rebase: bool,
+    ) -> Plan {
+        let elapsed = now.saturating_duration_since(self.start);
+        let Some(p) = plan(elapsed, interval, self.first, last, limit, replay, catch_up()) else {
+            return Plan { tick: last, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO };
+        };
+        if rebase && !replay && !p.poll && p.hr == S_OK && p.planned.is_zero() {
+            self.start = now;
+            self.first = p.tick;
+        }
+        p
+    }
+}
+
 fn issues_token(kind: u32, hr: HRESULT, flags: u32) -> bool {
     kind == ORIGIN && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0)
 }
@@ -301,19 +359,23 @@ pub(crate) extern "system" fn wait(
 ) -> HRESULT {
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
-    let (start, elapsed, interval, first, previous) = {
-        let mut clock = clock();
-        let now = Instant::now();
-        let c = clock.timer.get_or_insert(Clock { start: now, interval: SIXTIETH, first: 0 });
-        (c.start, now.saturating_duration_since(c.start), c.interval, c.first, last(kind).load(Ordering::Relaxed))
-    };
     let limit = Duration::from_millis(u64::from(timeout_ms));
     #[cfg(feature = "replay")]
     let replay = unpaced();
     #[cfg(not(feature = "replay"))]
     let replay = false;
-    let Plan { tick, poll, mut hr, mut target, mut planned } = plan(elapsed, interval, first, previous, limit, replay, catch_up())
-        .unwrap_or(Plan { tick: previous, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO });
+    let rebase = flip_rebase();
+    let index = (kind as usize).min(LAST.len() - 1);
+    let (start, interval, plan) = {
+        let mut clock = clock();
+        let now = Instant::now();
+        let timer = clock.timer_at(now);
+        let interval = timer.interval;
+        let c = &mut timer.clocks[index];
+        let previous = LAST[index].load(Ordering::Relaxed);
+        (c.start, interval, c.plan_with_rebase(now, interval, previous, limit, replay, rebase))
+    };
+    let Plan { tick, poll, mut hr, mut target, mut planned } = plan;
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
@@ -327,19 +389,25 @@ pub(crate) extern "system" fn wait(
     if even {
         let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
         planned = paced_wait(begun, interval, Instant::now());
-        target = elapsed + planned;
+        target = Instant::now().saturating_duration_since(start) + planned;
         hr = if planned > limit { TIMEOUT } else { S_OK };
     }
     let (blocked, _late) = if planned.is_zero() {
         (Duration::ZERO, Duration::ZERO)
     } else if let Some(deadline) = start.checked_add(target) {
+        // A blocking non-origin wait is the pace point: the frame's
+        // submission ends here, before the card is waited on (vodka
+        // d6d5bbf9).
+        if kind != ORIGIN && !poll {
+            crate::reflex::submit_end_before_pace();
+        }
         wait_until(deadline, Instant::now, sleep_then_spin)
     } else {
         hr = TIMEOUT;
         (Duration::ZERO, Duration::ZERO)
     };
     if hr == S_OK {
-        last(kind).fetch_max(tick, Ordering::Relaxed);
+        LAST[index].fetch_max(tick, Ordering::Relaxed);
         if even {
             let now = Instant::now();
             let mut begun = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
@@ -467,6 +535,97 @@ mod tests {
                 assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
             }
         }
+    }
+
+    fn interval_of(fps: u32) -> Duration {
+        Duration::from_micros((1_000_000 + u64::from(fps) / 2) / u64::from(fps))
+    }
+
+    #[test]
+    fn parse_flip_rebase_defaults_on_except_explicit_opt_out() {
+        assert!(parse_flip_rebase(None));
+        for value in ["1", "on", "true", "", "unknown"] {
+            assert!(parse_flip_rebase(Some(value)), "{value:?}");
+        }
+        for value in ["0", "off", "OFF", "false", "FALSE", " off "] {
+            assert!(!parse_flip_rebase(Some(value)), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn missed_blocking_wait_rebases_clock_without_short_catchup_frame() {
+        let start = Instant::now();
+        let interval = interval_of(30);
+        let mut c = Clock { start, first: 0 };
+        let late = start + Duration::from_millis(77);
+        let p = c.plan_with_rebase(late, interval, 0, interval, false, true);
+        assert_eq!((p.tick, p.hr, p.planned), (2, S_OK, Duration::ZERO));
+        assert_eq!((c.start, c.first), (late, 2));
+        let p = c.plan_with_rebase(late + Duration::from_millis(10), interval, p.tick, interval, false, true);
+        assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_micros(23_333)));
+        assert_eq!(c.start + p.target, late + interval);
+    }
+
+    #[test]
+    fn below_cap_every_late_frame_still_returns_immediately() {
+        let start = Instant::now();
+        let interval = interval_of(30);
+        let mut c = Clock { start, first: 0 };
+        for tick in 1..=100 {
+            let now = start + Duration::from_millis(40 * tick);
+            let p = c.plan_with_rebase(now, interval, tick - 1, interval, false, true);
+            assert_eq!((p.tick, p.hr, p.planned), (tick, S_OK, Duration::ZERO));
+            assert_eq!((c.start, c.first), (now, tick));
+        }
+    }
+
+    #[test]
+    fn poll_and_timeout_never_rebase_clock() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut c = Clock { start, first: 5 };
+        for (elapsed, last, limit, replay, expected) in [
+            (19, 5, 1, false, (6, S_OK, true, ms(0))),
+            (19, 5, 0, false, (7, TIMEOUT, true, ms(0))),
+            (1, 7, 10, false, (8, TIMEOUT, false, ms(10))),
+            // Unpaced replay can take either the catch-up or bypass branch.
+            (19, 5, 10, true, (6, S_OK, false, ms(0))),
+            (1, 7, 10, true, (8, S_OK, false, ms(0))),
+        ] {
+            let p = c.plan_with_rebase(start + ms(elapsed), ms(10), last, ms(limit), replay, true);
+            assert_eq!((p.tick, p.hr, p.poll, p.planned), expected);
+            assert_eq!((c.start, c.first), (start, 5));
+        }
+    }
+
+    #[test]
+    fn rebase_disabled_preserves_fixed_grid_catchup() {
+        let start = Instant::now();
+        let interval = interval_of(30);
+        let mut c = Clock { start, first: 0 };
+        let p = c.plan_with_rebase(start + Duration::from_millis(77), interval, 0, interval, false, false);
+        assert_eq!((p.tick, p.hr, p.planned), (2, S_OK, Duration::ZERO));
+        let p = c.plan_with_rebase(start + Duration::from_millis(87), interval, p.tick, interval, false, false);
+        assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_millis(12_999)));
+        assert_eq!(p.target, interval * 3);
+        assert_eq!((c.start, c.first), (start, 0));
+    }
+
+    #[test]
+    fn rebasing_flip_does_not_shift_origin_clock() {
+        let mut clock = FrameClock::default();
+        let start = Instant::now();
+        let late = start + Duration::from_millis(20);
+        let flip = &mut clock.timer_at(start).clocks[2];
+        let p = flip.plan_with_rebase(late, SIXTIETH, 0, SIXTIETH, false, true);
+        assert_eq!((p.tick, flip.start, flip.first), (1, late, 1));
+        for kind in [ORIGIN as usize, 1] {
+            let other = &mut clock.timer_at(late).clocks[kind];
+            assert_eq!((other.start, other.first), (start, 0));
+            let p = other.plan_with_rebase(late, SIXTIETH, 1, SIXTIETH, false, true);
+            assert_eq!(other.start + p.target, start + SIXTIETH * 2);
+        }
+        assert_eq!(clock.timer_at(late).clocks[2].start, late);
     }
 
     #[test]

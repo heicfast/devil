@@ -1212,9 +1212,13 @@ extern "system" fn present(
                         .flatten()
                 })
                 .collect();
-            let reflex = crate::reflex::present_begin();
+            // The frame is published for Streamline and Frame Warp before
+            // the picture is prepared; the markers retire with the present
+            // even when preparation returned without a DXGI call (vodka
+            // d6d5bbf9).
+            let reflex = crate::reflex::present_prepare();
             let shown = host.present(&texture, &over, frame);
-            crate::reflex::present_end(reflex);
+            crate::reflex::present_finish(reflex);
             #[cfg(feature = "diagnostics")]
             blinks(frame, resource, shown, total_draws);
             #[cfg(not(feature = "diagnostics"))]

@@ -11899,6 +11899,22 @@ let cmd: ID3D12CommandList = list.cast()?;
         })
     }
 
+    /// [`present_swap_chain`] with the Reflex present markers around the
+    /// call itself (vodka d6d5bbf9): the present's start and its end stand
+    /// around the title's actual swap chain call, nothing between them.
+    fn present_swap_chain_marked(
+        &self,
+        swap_chain: &IDXGISwapChain3,
+        sync_interval: u32,
+        flags: DXGI_PRESENT,
+        reflex_frame: u64,
+    ) -> windows::core::HRESULT {
+        crate::reflex::present_call_begin(reflex_frame);
+        let shown = self.present_swap_chain(swap_chain, sync_interval, flags);
+        crate::reflex::present_call_end(reflex_frame);
+        shown
+    }
+
     /// Sends a submission's `lists` to host queue `queue` and signals its
     /// fence behind them: the value. Counted as sent beside the other
     /// queue's work where that queue has work the card may still run that
@@ -16897,6 +16913,65 @@ pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
     (0, present_flags())
 }
 
+/// Zero leaves the existing present flight queue unbounded (vodka
+/// d6d5bbf9).
+fn parse_present_max_inflight(value: &str) -> usize {
+    match value.trim().parse::<usize>() {
+        Ok(limit @ 0..=8) => limit,
+        _ => {
+            tracing::warn!(value, "LARP_PRESENT_MAX_INFLIGHT expects 0 (disabled) or 1 through 8, disabling the limit");
+            0
+        }
+    }
+}
+
+fn present_max_inflight() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").map_or(0, |value| parse_present_max_inflight(&value.to_string_lossy()))
+    })
+}
+
+/// Slots are reused out of order. Wait only for the oldest outstanding
+/// submission when the next copy would exceed the limit.
+fn oldest_excess_flight<T>(ahead: &[(T, u64)], finished: u64, limit: usize) -> Option<u64> {
+    if limit == 0 {
+        return None;
+    }
+    let mut count = 0;
+    let mut oldest = u64::MAX;
+    for &(_, flown) in ahead {
+        if flown > finished {
+            count += 1;
+            oldest = oldest.min(flown);
+        }
+    }
+    (count >= limit).then_some(oldest)
+}
+
+#[test]
+fn present_max_inflight_accepts_only_disabled_or_one_through_eight() {
+    for limit in 0..=8 {
+        assert_eq!(parse_present_max_inflight(&format!(" {limit} ")), limit);
+    }
+    for value in ["", "-1", "9", "1.5", "yes", "18446744073709551616"] {
+        assert_eq!(parse_present_max_inflight(value), 0);
+    }
+}
+
+#[test]
+fn present_max_inflight_waits_for_oldest_unfinished_flight_in_reused_slots() {
+    let ahead = [((), 14), ((), 0), ((), 9), ((), 12), ((), 7)];
+    assert_eq!(oldest_excess_flight(&ahead, 0, 0), None);
+    assert_eq!(oldest_excess_flight(&ahead, 7, 4), None);
+    assert_eq!(oldest_excess_flight(&ahead, 7, 3), Some(9));
+    assert_eq!(oldest_excess_flight(&ahead, 7, 2), Some(9));
+    assert_eq!(oldest_excess_flight(&ahead, 9, 2), Some(12));
+    assert_eq!(oldest_excess_flight(&ahead, 12, 2), None);
+    assert_eq!(oldest_excess_flight(&ahead, 12, 1), Some(14));
+    assert_eq!(oldest_excess_flight(&ahead, 14, 1), None);
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     width: u32,
@@ -17802,7 +17877,15 @@ impl Host {
             // its own, one whose last flight has finished or a new one.
             let mut air = 0;
             let slot = if late() && !read_now {
-                let finished = FINISHED.load(Ordering::Acquire);
+                let mut finished = FINISHED.load(Ordering::Acquire);
+                let limit = present_max_inflight();
+                while let Some(oldest) = oldest_excess_flight(&p.ahead, finished, limit) {
+                    // The relay publishes FINISHED before waking us. relay_wait
+                    // accounts the GPU wait without draining unrelated flights
+                    // (vodka d6d5bbf9).
+                    relay_wait(WHY_MOST, |_| FINISHED.load(Ordering::Acquire) >= oldest);
+                    finished = FINISHED.load(Ordering::Acquire);
+                }
                 air = p.ahead.iter().filter(|(_, flown)| *flown > finished).count() as u64;
                 p.ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
                     let list = self.new_list().ok()?;
@@ -17950,9 +18033,10 @@ impl Host {
                     0
                 }
             };
-            // The frame's submission ends with the copy sent (Reflex), before
-            // any wait for the card.
-            crate::reflex::submitted();
+            // The frame's submission ends before pacing (Reflex, vodka
+            // d6d5bbf9): at the first blocking non-origin frame wait, or at
+            // present preparation for an unpaced frame — no longer at the
+            // copy send.
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -17968,7 +18052,11 @@ impl Host {
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
                 crate::presenthook::proxy_begins(frame);
-                let shown = crate::reflex::present_call(|| self.present_swap_chain(&p.swap_chain, sync_interval, flags));
+                // Only the title's actual swap chain call gets present
+                // markers (vodka d6d5bbf9): generated and delayed pictures
+                // never do.
+                let reflex_frame = crate::reflex::presenting_frame();
+                let shown = self.present_swap_chain_marked(&p.swap_chain, sync_interval, flags, reflex_frame);
                 presented(shown);
                 crate::presenthook::proxy_ended();
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
