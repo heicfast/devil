@@ -1918,6 +1918,8 @@ impl HostHeap {
     /// note_buffer also invalidates the stride and the cached buffer picks.
     fn clear_stale(&self, made: &mut crate::renderopt::MadeSlot<'_>, index: u32) {
         self.revoke_write(index);
+        // The previous key is compared by the upstream revoke diagnostics
+        // (W4-2B's residency arc); this tree's port does not read it yet.
         let _old_key = made.get();
         made.set(0);
         self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
@@ -2703,6 +2705,8 @@ impl HostHeap {
     /// shadow stale: every future copy_slot or copy_bundle source needs
     /// write_shadow. Without keep_in_slot the list must already hold the
     /// buffer through GPU completion, including on cache hits.
+    // Consumed by the W4-1B transient-table capture (BLOCKED-DEPS on
+    // f226c2b9/294efd7e/ffcd228f; see todo/agent/assigned-1.md).
     #[allow(dead_code)]
     pub(crate) fn raw_at_fast(
         &self,
@@ -5372,6 +5376,8 @@ pub(super) fn null_for_retired(view: &View, at: StagedTarget<'_>, resource: &ID3
 // D3D12 descriptors are opaque. Observe the actual null UAV written by this thread.
 
 #[inline]
+// Consumed by the W4-1B transient-table capture (BLOCKED-DEPS on
+// f226c2b9/294efd7e/ffcd228f; see todo/agent/assigned-1.md).
 #[allow(dead_code)]
 fn write_raw_srv(
     visible: D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -5387,6 +5393,8 @@ fn write_raw_srv(
 
 /// Return the shape of the installed SRV. A full or unavailable scratch
 /// heap falls back to direct construction. Refused views are never cached.
+// Consumed by the W4-1B transient-table capture (BLOCKED-DEPS on
+// f226c2b9/294efd7e/ffcd228f; see todo/agent/assigned-1.md).
 #[allow(dead_code)]
 fn write_batch_srv(
     entries: &mut crate::host::FastMap<SrvKey, CachedSrv>,
@@ -5428,6 +5436,7 @@ struct CachedSrv {
 #[derive(Default)]
 #[allow(dead_code)]
 struct SrvCache {
+#[allow(dead_code)]
     scratch: std::cell::OnceCell<Option<ViewShadow>>,
     entries: crate::host::FastMap<SrvKey, CachedSrv>,
 }
@@ -5444,7 +5453,8 @@ pub(crate) struct RemakeBatch {
 
 #[allow(dead_code)]
 impl RemakeBatch {
-    pub(super) fn new(force_level_refresh: bool, count: usize) -> Self {
+    #[allow(dead_code)] // the skip-new caller lands with its commit
+    pub(crate) fn new(force_level_refresh: bool, count: usize) -> Self {
         Self {
             force_level_refresh,
             cache: (count > 1).then(|| SPARE_SRVS.try_with(std::cell::Cell::take).unwrap_or_default()),
