@@ -85,6 +85,11 @@ const ONLY_VALID_NOW: u32 = 0;
 /// `DLSSGFlags::eRetainResourcesWhenOff`.
 const RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
 
+/// The flags of the off call that restarts a DLSS-G which stopped
+/// generating ([`dlssg_restart`]): without [`RETAIN_RESOURCES_WHEN_OFF`], so
+/// the off call releases its resources and the next on call makes them anew.
+const RESTART_FLAGS: u32 = 0;
+
 const INVALID_FLOAT: f32 = f32::MAX;
 
 #[repr(C)]
@@ -1159,6 +1164,13 @@ pub(crate) fn stepped_down_max() -> Option<u32> {
 /// Returns `Some(active_count)` on success (possibly stepped down to what the
 /// card supports), or `None` if Streamline refused even 1 generated frame.
 pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
+    dlssg_flags(on, count, RETAIN_RESOURCES_WHEN_OFF)
+}
+
+/// [`dlssg`] with the DLSS-G option flags given: [`RETAIN_RESOURCES_WHEN_OFF`]
+/// keeps its resources while it is off, [`RESTART_FLAGS`] has an off call
+/// release them.
+fn dlssg_flags(on: bool, count: u32, flags: u32) -> Option<u32> {
     let api = api()?;
     let requested = count.max(1);
     let effective = if on {
@@ -1178,7 +1190,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
             base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
             mode: u32::from(on),
             num_frames_to_generate: try_count,
-            flags: RETAIN_RESOURCES_WHEN_OFF,
+            flags,
             dynamic_res_width: 0,
             dynamic_res_height: 0,
             num_back_buffers: 0,
@@ -1230,10 +1242,24 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
 /// re-enables DLSS-G cleanly on frame N+1. Returns the count for that next
 /// request, or `None` if Streamline is unavailable or refused the off call.
 pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
+    dlssg_cycle(count, RETAIN_RESOURCES_WHEN_OFF)
+}
+
+/// [`dlssg_rearm`] for a DLSS-G that stopped generating while it reports
+/// status 0 (#251): this frame's off call releases its resources
+/// ([`RESTART_FLAGS`]), so the next present's on call makes them anew. A
+/// re-arm that keeps them brings the same stall back.
+pub(crate) fn dlssg_restart(count: u32) -> Option<u32> {
+    dlssg_cycle(count, RESTART_FLAGS)
+}
+
+/// The off half of [`dlssg_rearm`] and [`dlssg_restart`], with the off
+/// call's `flags`.
+fn dlssg_cycle(count: u32, flags: u32) -> Option<u32> {
     // A failed off call must also invalidate the cached on state so the
     // next present retries instead of reporting a cache hit.
     GIVEN.store(0, Relaxed);
-    dlssg(false, 1)?;
+    dlssg_flags(false, 1, flags)?;
     let requested = count.clamp(1, 3);
     let cap = STEPPED_DOWN_MAX.load(Relaxed);
     Some(if cap > 0 { requested.min(cap) } else { requested })
@@ -1449,5 +1475,14 @@ mod tests {
     fn dlssg_rearm_fails_without_streamline() {
         assert!(super::api().is_none());
         assert_eq!(super::dlssg_rearm(2), None);
+    }
+
+    #[test]
+    fn a_stuck_restart_releases_dlssg_resources() {
+        // The re-arm keeps them; the restart's off call must not (#251).
+        assert_ne!(super::RETAIN_RESOURCES_WHEN_OFF, 0);
+        assert_eq!(super::RESTART_FLAGS & super::RETAIN_RESOURCES_WHEN_OFF, 0);
+        assert!(super::api().is_none());
+        assert_eq!(super::dlssg_restart(2), None);
     }
 }

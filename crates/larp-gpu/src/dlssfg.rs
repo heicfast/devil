@@ -2465,14 +2465,26 @@ fn streamline_frame(
     const POST_REARM_GRACE: u32 = 5;
     static SKIP_PREVIOUS: AtomicBool = AtomicBool::new(false);
     let continuous = continuous_interval(&SKIP_PREVIOUS, reset);
-    let rearm = |requested, grace| {
+    let rearm_with = |requested, grace, release: bool| {
+        // The fork's pre-rearm reset: forget Streamline's observation state
+        // (upstream 44e83c88 factors this into forget_streamline(); the
+        // OBSERVED cache it also clears belongs to a commit this fork has
+        // not taken).
         SL_PRESENTS.store(0, Relaxed);
         SKIP_PREVIOUS.store(true, Relaxed);
-        let result = crate::streamline::dlssg_rearm(requested);
-        // Only allow estimated presentations after a successful off call.
+        let result = if release {
+            crate::streamline::dlssg_restart(requested)
+        } else {
+            crate::streamline::dlssg_rearm(requested)
+        };
+        if let Some(actual) = result {
+            SL_EACH.store(actual, Relaxed);
+            GENERATED_EACH.store(actual, Relaxed);
+        }        // Only allow estimated presentations after a successful off call.
         REARM_GRACE.store(if result.is_some() { grace } else { 0 }, Relaxed);
         result
     };
+    let rearm = |requested, grace| rearm_with(requested, grace, false);
     let active_count = if focus_regained {
         let Some(rearmed) = rearm(count, POST_REARM_GRACE) else {
             // Focus recovery already cleared the previous view and tried Off.
@@ -2634,8 +2646,10 @@ fn streamline_frame(
             let tries = TRIES.fetch_add(1, Relaxed) + 1;
             *held(&LAST_RETRY) = Some(Instant::now());
             // During stuck retries keep reporting only observed presentations.
-            let outcome = if rearm(active_count, 0).is_some() {
-                "DLSS-G re-enable scheduled"
+            // The restart releases DLSS-G's resources: a re-arm that keeps
+            // them brings the same silent stall back (#251).
+            let outcome = if rearm_with(active_count, 0, true).is_some() {
+                "DLSS-G restart scheduled, its resources released"
             } else {
                 "DLSS-G re-arm failed"
             };
