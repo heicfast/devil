@@ -233,18 +233,19 @@ pub struct SystemCommitMib {
 }
 
 impl SystemCommitMib {
-    /// From counts of pages of `page_size` bytes, as the system reports them;
-    /// `None` when a product does not fit 64 bits or the page size is 0.
-    #[cfg(any(windows, test))]
     /// Whether the commit in use is within reach of the limit
-    /// ([`NEAR_LIMIT_PERCENT`]).
+    /// ([`NEAR_LIMIT_PERCENT`]). Pure arithmetic on the two fields, so it is
+    /// compiled everywhere: the no-heap crash note ([`write_crash_note`]) that
+    /// reads it is portable, and the Windows-only reader
+    /// ([`system_commit_mib`]) is the only cfg'd side of this pair.
     fn near_limit(self) -> bool {
         self.limit_mib != 0
             && self.committed_mib.saturating_mul(100) >= self.limit_mib.saturating_mul(NEAR_LIMIT_PERCENT)
     }
 }
 
-/// A mebibyte, as the line's units.
+/// A mebibyte, as the line's units; read only by [`system_commit_mib`].
+#[cfg(windows)]
 const MIB: u64 = 1 << 20;
 
 /// The system's commit now, or `None` if Windows does not say.
