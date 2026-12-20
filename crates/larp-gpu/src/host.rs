@@ -12571,6 +12571,10 @@ let cmd: ID3D12CommandList = list.cast()?;
         // The title's freed view slots whose lists have finished go back to its pool.
         crate::slotfree::send();
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
+        // The next serialized host submission is a direct warp recording's
+        // proof (vodka 0e53bc9): its predecessor submitted the copy that
+        // fills the timestamps. Checked at each submission, harvested once.
+        crate::framewarp::finish_direct(self);
         // The graphics queue's work of this submission (its sends, and its
         // lists if they run there) goes behind a compute flight the title's
         // value waits before it wait for. Otherwise it waits for compute

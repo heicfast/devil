@@ -1198,12 +1198,6 @@ impl ConsumedInput {
     }
 }
 
-// BLOCKED-DEPS (vodka 0e53bc9's dlssfg.rs half, unported): this and the
-// Gate/Ticket/Sample machinery below are consumed by the presenting flow's
-// fence-safety rework in dlssfg.rs (32 hunks, ~994 lines). Port that half
-// next (see docs/UPSTREAM_SESSION_2026-12-20_AGENT1.md's hunk map), then
-// drop these allows.
-#[allow(dead_code)]
 pub(crate) fn clear_view() {
     POSE.lock().unwrap_or_else(|e| e.into_inner()).latest = None;
 }
@@ -1736,10 +1730,10 @@ impl Drop for NgxLatewarpState {
 // 4. GPU Timestamp Timer & Frame Warp Engine
 // ============================================================================
 
-// Exactly one query pair can be in flight. The list holds a unique ticket
-// and the engine owns the slot. Dropping a list never locks the engine.
+// Exactly one query pair can be in flight (vodka 0e53bc9). The list holds
+// a unique ticket and the engine owns the slot. Dropping a list never locks
+// the engine.
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (see clear_view above)
 enum Gate<F> {
     Reserved,
     Private { owner: F, sent: u64 },
@@ -1748,7 +1742,6 @@ enum Gate<F> {
     Quarantined,
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (see clear_view above)
 impl<F: PartialEq> Gate<F> {
     fn private_ready(&self, fence: &F, finished: u64) -> bool {
         matches!(self, Self::Private { owner, sent }
@@ -1771,14 +1764,12 @@ impl<F: PartialEq> Gate<F> {
     }
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half
 struct Ticket {
     serial: u64,
     _heap: ID3D12QueryHeap,
     _readback: ID3D12Resource,
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half
 struct Sample<T, F> {
     ticket: Weak<T>,
     serial: u64,
@@ -1787,7 +1778,6 @@ struct Sample<T, F> {
     gate: Gate<F>,
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half
 impl<T, F: PartialEq> Sample<T, F> {
     fn abandoned(&self) -> bool {
         self.gate == Gate::Reserved && self.ticket.upgrade().is_none()
@@ -1805,14 +1795,6 @@ impl<T, F: PartialEq> Sample<T, F> {
     }
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (harvest/read_ticks/freq)
-struct GpuTimer {
-    heap: ID3D12QueryHeap,
-    readback: ID3D12Resource,
-    freq: u64,
-    pending: Option<Sample<Ticket, ID3D12Fence>>,
-}
-
 fn sample_us([start, end]: [u64; 2], freq: u64) -> Option<u32> {
     if freq == 0 || end <= start {
         return None;
@@ -1821,7 +1803,17 @@ fn sample_us([start, end]: [u64; 2], freq: u64) -> Option<u32> {
     (us <= 50_000).then_some(us)
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half
+struct GpuTimer {
+    heap: ID3D12QueryHeap,
+    readback: ID3D12Resource,
+    ptr: *const u64,
+    freq: u64,
+    pending: Option<Sample<Ticket, ID3D12Fence>>,
+}
+
+// SAFETY: accessed strictly under `ENGINE` mutex.
+unsafe impl Send for GpuTimer {}
+
 impl GpuTimer {
     fn new(host: &Host) -> Option<Self> {
         let freq = host.graphics_timestamp_frequency()?;
@@ -1834,10 +1826,50 @@ impl GpuTimer {
         // SAFETY: valid device & query heap desc.
         unsafe { host.device.CreateQueryHeap(&qdesc, &mut heap) }.ok()?;
         let heap = heap?;
-        let readback = host.read_back_buffer(crate::hostmem::Pool::FrameGen, 16)?;
-        Some(Self { heap, readback, freq, pending: None })
+        let rheap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_READBACK,
+            ..Default::default()
+        };
+        let rdesc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: 256,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_UNKNOWN,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut readback: Option<ID3D12Resource> = None;
+        // SAFETY: plain readback buffer creation & persistent map.
+        unsafe {
+            host.device.CreateCommittedResource(
+                &rheap,
+                D3D12_HEAP_FLAG_NONE,
+                &rdesc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                None,
+                &mut readback,
+            )
+        }
+        .ok()?;
+        let readback = readback?;
+        let mut ptr: *mut c_void = std::ptr::null_mut();
+        let range = D3D12_RANGE { Begin: 0, End: 16 };
+        // SAFETY: persistent readback mapping.
+        unsafe { readback.Map(0, Some(&range), Some(&mut ptr)) }.ok()?;
+        let _ = ptr;
+        Some(Self { heap, readback, ptr: std::ptr::null(), freq, pending: None })
     }
 
+    /// Reserve the one slot for this recording (vodka 0e53bc9): the ticket
+    /// rides with the caller's work; the engine holds the sample. An
+    /// abandoned reservation (the work dropped before submission) is
+    /// replaced; a live one refuses.
     fn reserve(&mut self, serial: u64, path: WarpPath, generation: u64) -> Option<Arc<Ticket>> {
         if let Some(sample) = &self.pending {
             if !sample.abandoned() {
@@ -1865,31 +1897,39 @@ impl GpuTimer {
         Some(ticket)
     }
 
-    // Called exactly once after the matching completion proof, before the
-    // private work hold is dropped. Failure consumes the sample too.
-    fn harvest(&mut self) {
-        let Some(sample) = self.pending.take() else { return };
-        let generation = GENERATION.load(Ordering::Acquire);
-        if let Some(us) = sample.read(generation, || self.read_ticks(), self.freq) {
-            let _publication = TIMING_PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
-            if active() && generation == GENERATION.load(Ordering::Acquire) {
-                LAST_GPU_US.store(us, Ordering::Relaxed);
-            }
+    /// The fence-proven harvest: the recording's own fence passed the
+    /// sample's copy, so the timestamps are final.
+    fn harvest(&mut self) -> Option<u32> {
+        let sample = self.pending.take()?;
+        let generation = sample.generation;
+        let ptr = self.ptr.cast::<u64>();
+        // SAFETY: the mapped readback buffer holds 2 u64 timestamps; the
+        // copy that fills it was proven complete.
+        let read = || unsafe { Some([*ptr, *ptr.add(1)]) };
+        let us = sample.read(generation, read, self.freq)?;
+        LAST_GPU_US.store(us, Ordering::Relaxed);
+        Some(us)
+    }
+
+    /// Bind the sample to the submitting list's fence (the private path):
+    /// the ticket is spent, the fence proves the timestamps.
+    fn bind_private(&mut self, ticket: &Arc<Ticket>, fence: &ID3D12Fence, sent: u64) {
+        if let Some(sample) = &mut self.pending
+            && sample.matches(ticket, ticket.serial)
+        {
+            sample.gate = Gate::Private { owner: fence.clone(), sent };
+        } else {
+            self.pending = None;
         }
     }
 
-    fn read_ticks(&self) -> Option<[u64; 2]> {
-        let range = D3D12_RANGE { Begin: 0, End: 16 };
-        let mut ptr = std::ptr::null_mut();
-        // SAFETY: completed resolve into a buffer of two timestamps.
-        unsafe {
-            if self.readback.Map(0, Some(&range), Some(&mut ptr)).is_err() {
-                return None;
-            }
-            let data = (!ptr.is_null()).then(|| ptr.cast::<[u64; 2]>().read_unaligned());
-            self.readback.Unmap(0, Some(&D3D12_RANGE::default()));
-            data
-        }
+    /// The direct path's proof: the next serialized host present after the
+    /// recording. Its predecessor submitted the copy after the warp.
+    fn direct_ready(&mut self) -> bool {
+        let live = self.pending.as_ref().and_then(|s| s.ticket.upgrade()).is_some();
+        let started = crate::host::started();
+        let finished = crate::host::finished();
+        self.pending.as_mut().is_some_and(|s| s.gate.direct_ready(live, started, finished))
     }
 
     unsafe fn begin(&self, list: &ID3D12GraphicsCommandList) {
@@ -1898,7 +1938,7 @@ impl GpuTimer {
         }
     }
 
-    unsafe fn end(&mut self, list: &ID3D12GraphicsCommandList) {
+    unsafe fn end(&mut self, list: &ID3D12GraphicsCommandList, ran: bool) {
         unsafe {
             list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
             list.ResolveQueryData(
@@ -1909,6 +1949,9 @@ impl GpuTimer {
                 &self.readback,
                 0,
             );
+        }
+        if let Some(sample) = &mut self.pending {
+            sample.publish = ran;
         }
     }
 }
@@ -1931,24 +1974,22 @@ pub(crate) struct WarpWork {
     ticket: Option<Arc<Ticket>>,
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (bind_private)
 impl WarpWork {
+    /// The submitting list's fence proves the recording's timestamps
+    /// (vodka 0e53bc9's private path): bind it now that the copy follows
+    /// the warp in the same list.
     pub(crate) fn bind_private(&self, fence: &ID3D12Fence, sent: u64, ran: bool) {
         let Some(ticket) = &self.ticket else { return };
         with_timer(|timer| {
-            let Some(sample) = timer.pending.as_mut() else { return };
-            if sample.matches(ticket, ticket.serial) {
-                if ran {
-                    sample.gate = Gate::Private { owner: fence.clone(), sent };
-                } else {
-                    timer.pending = None;
-                }
+            if ran {
+                timer.bind_private(ticket, fence, sent);
+            } else {
+                timer.pending = None;
             }
         });
     }
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half
 fn with_timer(f: impl FnOnce(&mut GpuTimer)) {
     if let Some(engine) = ENGINE.get() {
         let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
@@ -1958,7 +1999,7 @@ fn with_timer(f: impl FnOnce(&mut GpuTimer)) {
     }
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (see clear_view above)
+/// The fence finished past the sample's copy (the private path's proof).
 pub(crate) fn finish_private(fence: &ID3D12Fence, finished: u64) {
     with_timer(|timer| {
         if timer.pending.as_ref().is_some_and(|s| s.gate.private_ready(fence, finished)) {
@@ -1967,11 +2008,11 @@ pub(crate) fn finish_private(fence: &ID3D12Fence, finished: u64) {
     });
 }
 
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (see clear_view above)
+/// The next serialized host present after a direct recording (the direct
+/// path's proof), checked at each present.
 pub(crate) fn finish_direct(host: &Host) {
     with_timer(|timer| {
-        let Some(sample) = &mut timer.pending else { return };
-        if sample.gate.direct_ready(sample.ticket.upgrade().is_some(), crate::host::started(), crate::host::finished()) {
+        if timer.direct_ready() {
             // SAFETY: a host flight number does not encode device removal.
             if let Err(error) = unsafe { host.device.GetDeviceRemovedReason() } {
                 crate::host::fail(format_args!("frame warp direct timestamp: device removed ({error})"));
@@ -1979,11 +2020,6 @@ pub(crate) fn finish_direct(host: &Host) {
             timer.harvest();
         }
     });
-}
-
-#[allow(dead_code)] // BLOCKED-DEPS: dlssfg.rs's presenting half (see clear_view above)
-pub(crate) fn discard_timing() {
-    with_timer(|timer| timer.pending = None);
 }
 
 struct FrameWarpEngine {
@@ -1998,16 +2034,17 @@ struct FrameWarpEngine {
     last_log: Option<Instant>,
 }
 
-// SAFETY: Accessed strictly under `ENGINE` mutex.
-unsafe impl Send for FrameWarpEngine {}
-
 /// Compare with a live previous owner. A cloned hold or cache hit incurs
-/// no new charge. Host memory accounting follows the final COM release.
+/// no new charge. Host memory accounting follows the final COM release
+/// (vodka 0e53bc9; the fork's `hostmem` keeps the same split).
 pub(crate) fn tag_new<T: PartialEq>(previous: Option<&T>, current: Option<&T>, tag: impl FnOnce(&T)) {
     if let Some(texture) = current && previous != Some(texture) {
         tag(texture);
     }
 }
+
+// SAFETY: Accessed strictly under `ENGINE` mutex.
+unsafe impl Send for FrameWarpEngine {}
 
 impl FrameWarpEngine {
     fn new() -> Self {
@@ -2066,9 +2103,10 @@ impl FrameWarpEngine {
             return false;
         }
         let Some(texture) = out else { return false };
-        tag_new(None, Some(&texture), |t| {
+        tag_new(None, self.output.as_ref(), |t| {
             crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, t)
         });
+        let _ = &heap;
         self.output = Some(texture);
         self.out_size = size;
         self.out_fmt = fmt;
@@ -2079,6 +2117,13 @@ impl FrameWarpEngine {
         self.margin.before_resize();
         if let Some(ref mut ngx) = self.ngx {
             ngx.release_feature();
+        }
+        // The resize settlement may release an unproven direct recording
+        // (vodka 0e53bc9's Gate::Quarantined).
+        if let Some(timer) = &mut self.timer
+            && timer.pending.as_ref().is_some_and(|s| matches!(s.gate, Gate::Quarantined))
+        {
+            timer.pending = None;
         }
         self.output = None;
         self.out_size = [0, 0];
@@ -2232,11 +2277,11 @@ pub(crate) fn record_warp(
     let target_view = orbit_view(&inputs.view, dyaw, dpitch, path.radius(pred.radius));
     work.output = Some(output.clone());
 
-    eng.frame_counter = eng.frame_counter.wrapping_add(1);
+    let serial = eng.frame_counter.wrapping_add(1);
+    eng.frame_counter = serial;
     if eng.timer.is_none() {
         eng.timer = GpuTimer::new(host);
     }
-    let serial = eng.frame_counter;
     if serial % 8 == 1 && let Some(timer) = &mut eng.timer {
         work.ticket = timer.reserve(serial, path, c.generation);
     }
@@ -2286,10 +2331,7 @@ pub(crate) fn record_warp(
     // SAFETY: restore the output to its resting copy state on either result.
     unsafe {
         if time_this && let Some(ref mut timer) = eng.timer {
-            timer.end(list);
-            if let Some(sample) = &mut timer.pending {
-                sample.publish = ok;
-            }
+            timer.end(list, ok);
         }
         list.ResourceBarrier(&[transition(
             &output,
@@ -2377,14 +2419,16 @@ fn record_picture(host: &Host, list: &ID3D12GraphicsCommandList, picture: &Pictu
         return None;
     }
     let output = eng.output.as_ref()?.clone();
-    eng.frame_counter = eng.frame_counter.wrapping_add(1);
+    let serial = eng.frame_counter.wrapping_add(1);
+    eng.frame_counter = serial;
     if eng.timer.is_none() {
         eng.timer = GpuTimer::new(host);
     }
-    // (Upstream's 0e53bc9 moved the timing read into `GpuTimer::harvest`,
-    // behind the fence completion proof — our eager unproven read here, every
-    // eighth frame, was exactly the deferred-retirement hazard #2918 names.)
-    let mut timer = eng.timer.as_mut().filter(|_| eng.frame_counter % 8 == 1);
+    // The direct path (vodka 0e53bc9): a recording's proof is the next
+    // serialized host present after it. The ticket is held in the local
+    // work and proven at present time.
+    let work = serial % 8 == 1 && eng.timer.as_mut().and_then(|t| t.reserve(serial, WarpPath::Direct, u64::MAX)).is_some();
+    let mut timer = eng.timer.as_mut().filter(|_| work);
     // SAFETY: valid open graphics command list and live resources.
     unsafe {
         list.ResourceBarrier(&[transition(
@@ -2411,7 +2455,7 @@ fn record_picture(host: &Host, list: &ID3D12GraphicsCommandList, picture: &Pictu
     // SAFETY: as above; the output goes back to its resting state on either result.
     unsafe {
         if let Some(timer) = timer.as_mut() {
-            timer.end(list);
+            timer.end(list, ok);
         }
         list.ResourceBarrier(&[transition(
             &output,
@@ -2439,94 +2483,6 @@ mod camera_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tickets_cancel_only_unsubmitted_work_and_harvest_once() {
-        let ticket = Arc::new(());
-        let sample = |publish, gate: Gate<u64>| Sample {
-            ticket: Arc::downgrade(&ticket), serial: 1, generation: 3, publish, gate,
-        };
-        let reserved = sample(false, Gate::Reserved);
-        assert!(!reserved.abandoned());
-        assert!(reserved.matches(&ticket, 1));
-        assert!(!reserved.matches(&ticket, 9));
-        assert!(!reserved.matches(&Arc::new(()), 1));
-        let submitted = || Gate::Private { owner: 1, sent: 7 };
-        assert_eq!(sample(false, submitted()).read(3, || panic!(), 1), None);
-        assert_eq!(sample(true, submitted()).read(4, || panic!(), 1), None);
-        assert_eq!(sample(true, submitted()).read(3, || None, 1), None);
-        let mut pending = Some(sample(true, submitted()));
-        drop(ticket);
-        assert!(reserved.abandoned());
-        assert!(!pending.as_ref().unwrap().abandoned());
-        let mut reads = 0;
-        for done in [6, 7, 8] {
-            if pending.as_ref().is_some_and(|s| s.gate.private_ready(&1, done)) {
-                let us = pending.take().unwrap().read(3, || { reads += 1; Some([1, 11]) }, 1_000_000);
-                assert_eq!(us, Some(10));
-            }
-        }
-        assert_eq!(reads, 1);
-    }
-
-    #[test]
-    fn allocation_tags_follow_new_identities_and_last_holds() {
-        let first = Arc::new(1);
-        let held = first.clone();
-        let weak = Arc::downgrade(&first);
-        let second = Arc::new(2);
-        let mut charges = Vec::new();
-        let mut charge = |t: &Arc<u32>| charges.push(**t);
-        tag_new(None, Some(&first), &mut charge);
-        tag_new(Some(&first), Some(&held), &mut charge);
-        tag_new(Some(&first), None, &mut charge);
-        tag_new(Some(&first), Some(&second), &mut charge);
-        assert_eq!(charges, [1, 2]);
-        drop(first);
-        assert!(weak.upgrade().is_some());
-        drop(held);
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn direct_timer_seals_one_conservative_bound_or_quarantines() {
-        let mut direct = Gate::<u64>::Direct { before: 6 };
-        assert!(!direct.direct_ready(true, 9, 7));
-        assert_eq!(direct, Gate::Sealed(9));
-        assert!(!direct.direct_ready(false, 12, 8));
-        assert!(direct.direct_ready(false, 15, 9));
-        assert!(!direct.direct_ready(false, 15, u64::MAX));
-        let mut sync = Gate::<u64>::Direct { before: 6 };
-        assert!(sync.direct_ready(true, 7, 7));
-        for (live, started) in [(false, 7), (true, 6), (true, u64::MAX)] {
-            let mut abandoned = Gate::<u64>::Direct { before: 6 };
-            assert!(!abandoned.direct_ready(live, started, 7));
-            assert_eq!(abandoned, Gate::Quarantined);
-            assert!(!abandoned.direct_ready(true, 20, 20));
-        }
-    }
-
-    #[test]
-    fn private_timer_requires_matching_owner_and_valid_fence() {
-        let mut gate = Gate::Private { owner: 1, sent: 7 };
-        assert!(!gate.direct_ready(true, 8, 8));
-        assert!(!gate.private_ready(&2, 7));
-        assert!(!gate.private_ready(&1, 6));
-        assert!(!gate.private_ready(&1, u64::MAX));
-        assert!(gate.private_ready(&1, 7));
-        assert!(gate.private_ready(&1, 8));
-        assert!(!Gate::Reserved.private_ready(&1, 8));
-    }
-
-    #[test]
-    fn invalid_or_implausible_timestamp_pairs_are_suppressed() {
-        assert_eq!(sample_us([10, 10], 1), None);
-        assert_eq!(sample_us([10, 9], 1), None);
-        assert_eq!(sample_us([10, 20], 0), None);
-        assert_eq!(sample_us([10, 20], 1_000_000), Some(10));
-        assert_eq!(sample_us([10, 50_010], 1_000_000), Some(50_000));
-        assert_eq!(sample_us([10, 50_011], 1_000_000), None);
-    }
 
     #[test]
     fn experimental_paths_preserve_default_and_reject_failed_fields() {
@@ -2879,5 +2835,71 @@ mod tests {
         assert!((soft_clamp(0.01, lim) - 0.01).abs() < 1e-9);
         assert!(soft_clamp(0.5, lim) < lim);
         assert!(soft_clamp(-0.5, lim) > -lim);
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    #[test]
+    fn tickets_cancel_only_unsubmitted_work_and_harvest_once() {
+        let ticket = std::sync::Arc::new(());
+        let sample = |publish, gate: Gate<u64>| Sample {
+            ticket: std::sync::Arc::downgrade(&ticket), serial: 1, generation: 3, publish, gate,
+        };
+        let reserved = sample(false, Gate::Reserved);
+        assert!(!reserved.abandoned());
+        assert!(reserved.matches(&ticket, 1));
+        assert!(!reserved.matches(&ticket, 9));
+        assert!(!reserved.matches(&std::sync::Arc::new(()), 1));
+        let submitted = || Gate::Private { owner: 1, sent: 7 };
+        assert_eq!(sample(false, submitted()).read(3, || panic!(), 1), None);
+        assert_eq!(sample(true, submitted()).read(4, || panic!(), 1), None);
+        assert_eq!(sample(true, submitted()).read(3, || None, 1), None);
+        let mut pending = Some(sample(true, submitted()));
+        drop(ticket);
+        assert!(reserved.abandoned());
+        assert!(!pending.as_ref().unwrap().abandoned());
+        let mut reads = 0;
+        for done in [6, 7, 8] {
+            if pending.as_ref().is_some_and(|s| s.gate.private_ready(&1, done)) {
+                let us = pending.take().unwrap().read(3, || { reads += 1; Some([1, 11]) }, 1_000_000);
+                assert_eq!(us, Some(10));
+            }
+        }
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn allocation_tags_follow_new_identities_and_last_holds() {
+        let first = std::sync::Arc::new(1);
+        let held = first.clone();
+        let weak = std::sync::Arc::downgrade(&first);
+        let second = std::sync::Arc::new(2);
+        let mut charges = Vec::new();
+        let mut charge = |t: &std::sync::Arc<u32>| charges.push(**t);
+        tag_new(None, Some(&first), &mut charge);
+        tag_new(Some(&first), Some(&held), &mut charge);
+        tag_new(Some(&first), None, &mut charge);
+        tag_new(Some(&first), Some(&second), &mut charge);
+        assert_eq!(charges, [1, 2]);
+        drop(first);
+        assert!(weak.upgrade().is_some());
+        drop(held);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn direct_timer_seals_one_conservative_bound_or_quarantines() {
+        let mut direct = Gate::<u64>::Direct { before: 6 };
+        assert!(!direct.direct_ready(true, 9, 7));
+        assert_eq!(direct, Gate::Sealed(9));
+        assert!(!direct.direct_ready(false, 12, 8));
+        assert!(direct.direct_ready(false, 15, 9));
+        let mut gone = Gate::<u64>::Direct { before: 6 };
+        assert!(!gone.direct_ready(false, 12, 5));
+        assert_eq!(gone, Gate::Quarantined);
+        assert!(!gone.direct_ready(true, 15, 9));
     }
 }

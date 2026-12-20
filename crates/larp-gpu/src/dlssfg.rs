@@ -111,6 +111,23 @@ impl Generator {
     }
 }
 
+/// The warp-timing bind of the list being recorded: set by the stream
+/// before `p.run` records, taken by `run` when the list submits. The work
+/// is borrowed for the duration of the stream call on the presenting
+/// thread.
+struct Bind(*mut crate::framewarp::WarpWork);
+// SAFETY: the pointer is set and taken on the presenting thread, within
+// one `streamline_frame` call.
+unsafe impl Send for Bind {}
+impl Bind {
+    fn call(self, fence: &ID3D12Fence, sent: u64) {
+        // SAFETY: the work lives until the presenting state retires it;
+        // the bind runs once, before the stream returns.
+        unsafe { (*self.0).bind_private(fence, sent, true) }
+    }
+}
+static BIND: Mutex<Option<Box<Bind>>> = Mutex::new(None);
+
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
@@ -722,6 +739,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 /// Replace inputs from an earlier dispatch on this list. Clear the
 /// submitted slot only if the list itself actually reaches submission.
 pub(crate) fn missed_upscale(title_list: Option<This>) {
+    crate::framewarp::clear_view();
     if let Some(title_list) = title_list && recording_inputs() {
         pending_input(title_list, None);
     }
@@ -1110,6 +1128,9 @@ impl Presenting {
     fn reap(&mut self) -> u64 {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
+        // A warp recorded into a retired list is proven by this fence's
+        // progress (vodka 0e53bc9).
+        crate::framewarp::finish_private(&self.fence, finished);
         self.retiring.retain(|(value, _)| *value > finished);
         // The holds that kept busy margin slots visible may have just drained:
         // Frame Warp's Off trim retries here. (vodka PR #3741's second call
@@ -1173,6 +1194,11 @@ impl Presenting {
         }
         self.sent += 1;
         own.sent = self.sent;
+        // The list's fence, at the value this run signaled, proves the
+        // timestamps of a warp recorded into it (vodka 0e53bc9).
+        if let Some(bind) = held(&BIND).take() {
+            bind.call(&self.fence, self.sent);
+        }
         true
     }
 
@@ -2262,6 +2288,17 @@ fn streamline_frame(
         }
     }
     let mut work = crate::framewarp::WarpWork::default();
+    // The warp recorded into the run's list is proven by that list's fence
+    // (vodka 0e53bc9's private path): the bind closure is taken when the
+    // list submits.
+    {
+        // SAFETY: the bind runs on the presenting thread while the stream
+        // is on the same thread (the stream and the run are one call); the
+        // work lives until the presenting state retires it. The Send wrap
+        // is for the static slot's signature only.
+        // SAFETY: see Bind's.
+        *held(&BIND) = Some(Box::new(Bind(std::ptr::addr_of_mut!(work))));
+    }
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
