@@ -3036,36 +3036,12 @@ mod tests {
     fn committed_triangle_reads_stay_behind_the_hit_branch() {
         use crate::emit::{self, validator::Validator};
 
-        // The host selectors are process-wide. Exercise the release profiles
-        // without changing the settings of concurrently running tests.
-        const PROFILE: &str = "TEST_COMMITTED_QUERY_PROFILE";
-        let Ok(profile) = std::env::var(PROFILE) else {
-            let thread = std::thread::current();
-            let name = thread.name().unwrap();
-            for profile in emit::key::PROFILES {
-                let result = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", name])
-                    .env(PROFILE, profile)
-                    .env_remove("LARP_SHADER_OPT")
-                    .env_remove("LARP_AMD_FAST_FP")
-                    .output()
-                    .unwrap();
-                let output = String::from_utf8_lossy(&result.stdout);
-                assert!(
-                    result.status.success() && output.contains("1 passed"),
-                    "{profile}: {output}{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-            }
-            return;
-        };
-        let amd = profile != "nvidia";
-        emit::set_host_nvidia(!amd);
-        emit::set_host_amd(amd);
-        emit::set_host_max_wave(if amd { 64 } else { 32 });
-        emit::set_host_rdna2(profile == "amd-rdna2");
-        emit::set_host_rx_9000(0x1002, if profile == "amd-rdna4" { 0x7550 } else { 0 });
-        emit::set_translator_facts(emit::TranslatorFacts { wine: profile == "amd-wine", ..Default::default() });
+        // (vodka runs this through an amd-rdna2/amd-rdna4/amd-wine/nvidia
+        // subprocess profile matrix; this fork is NVIDIA-only, so the one
+        // release host selection runs in place — the excluded vendor
+        // selectors and the re-exec harness stay out.)
+        emit::set_host_nvidia(true);
+        emit::set_host_max_wave(32);
         let mut validator = Validator::default_path().map(|path| Validator::load(Some(&path)).unwrap());
         for (bary, end) in [(false, 1.0f32), (true, 1.0), (false, 0.0), (true, 0.0)] {
             let mut s = committed_query_fixture(bary, end);

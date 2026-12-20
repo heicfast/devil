@@ -2029,11 +2029,20 @@ fn cpu_mip0(
     let len = row.checked_mul(rows)?;
     let mut image = vec![0; len];
     layout.detile(tiled, 0, part.slice, &mut image, row, len).ok()?;
-    if pitch == row {
-        dst.write_copy_of_slice(&image);
-    } else {
-        for (out, src) in dst.chunks_mut(pitch).zip(image.chunks_exact(row)) {
-            out[..row].write_copy_of_slice(src);
+    // (vodka writes through MaybeUninit::write_copy_of_slice, stable 1.93;
+    // this fork stays at the 1.89 MSRV, so the same bytes go through the
+    // pointer form the upload paths already use.)
+    // SAFETY: `image` holds `len` bytes and `dst` spans `span >= len`; both
+    // point into unshared storage (the local vec, the caller's upload slice).
+    unsafe {
+        let src = image.as_ptr();
+        let base = dst.as_mut_ptr().cast::<u8>();
+        if pitch == row {
+            std::ptr::copy_nonoverlapping(src, base, len);
+        } else {
+            for i in 0..rows {
+                std::ptr::copy_nonoverlapping(src.add(i * row), base.add(i * pitch), row);
+            }
         }
     }
     Some(image)

@@ -99,7 +99,7 @@ fn translation_inputs() {
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "66ba1ec662855c9d6b3361d436b9a10084bec786397886e6109f3409f1d575f6",
+        "d18c8a6ae4bf391e9757c64fa337308f833eba71f7b75ec1fc2a76b79e301f9a",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -330,7 +330,7 @@ fn shipped_replacements() {
         .collect();
     let missing: Vec<_> = expected
         .keys()
-        .filter(|name| !digests.contains_key(*name))
+        .filter(|name| !digests.contains_key(**name))
         .collect();
     let mismatched: Vec<_> = digests
         .iter()
