@@ -56,4 +56,6 @@
 - 完成+推送：W4-6A(95adbec7)、W4-1A(d51a5a57)。CI 由 Windows 侧验证。
 - W4-1B BLOCKED-DEPS（上面三个前置 commit 未移植；移植它们后 draw.rs 可直接落地）。
 - 下一步（按序）：f226c2b9 → 294efd7e → ffcd228f → 回来做 bd4b7c71+fcdd0d9e → W4-2B(8bd566ea) → W4-3B(86f9bf32) → W4-6B(ab4dbab6) → 批次 B/C/D/E。
+- CI 门禁升级：`cargo clippy --workspace --target x86_64-pc-windows-gnu`（3591dca6 的教训：check 单 crate 不够）。
+- [done 3591dca6] W4-6A/W4-1A 的 CI 红修复已推送（clippy 0 警告）。
 - 沙盒回收注意：第 6 次回收吃掉了 cargo 二进制（rustup component add cargo 修复）+ deb extract（apt-get download 重下）+ /tmp/gh/token（重建）。配方已验证。
