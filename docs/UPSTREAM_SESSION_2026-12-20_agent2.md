@@ -119,3 +119,50 @@ test compile, exclusion-token grep, portable host tests)
   `a389ba2b`, `043d17cb`, `d96453a3`, `b79e623f`, `218c3543`,
   `b8671759`, `be442fa8`) belongs to agent3; the first two landed here
   before the re-verification and are marked for content-based skip.
+
+## Continuation (2026-12-20, session S2C — same day-2 lane)
+
+Sandbox was recycled; environment fully rebuilt (token store, rustup on the
+repo-pinned 1.98.1 + windows-gnu std, mingw root, DXC). Upstream unchanged at
+v0.8.1. Main had absorbed agent1's W4-1A/6A + repairs, agent3's day-3 wrap,
+and agent2 context-B's overlay arc (Reflex series still deferred behind
+agent1's day-1 SlSleep; Wave F overlay chain claimed by context-B).
+
+### Landed this session (all gates green; push pending at write time)
+1. **d6710c42** (RT rayquery guards, 13 shaders) -> c1f5b499, with the
+   sources pin recomputed (3ef499b5) — and the discovery that the pin
+   constant had been red-from-birth (never matched any tree; dual-implementation
+   proof on the 4bf8d9e4 tree).
+2. **v072_cache_compat pin-suite repair** -> baccb200: 7-of-9 pins were red
+   (1 red-from-birth + 6 staled by later lanes' work, each attributed);
+   all recomputed with the suite's own algorithm; 9/9 green. Tooling:
+   scripts/replace_pin.py + a standalone harness (pincheck/, scratch).
+   The repo's only CI workflow on main is skipped — local gates stand in.
+3. **f50e8b76** (Lists bottleneck rework) waves 1-2.5 -> f998771f/088d81ef/
+   32f88126 + the 45c7c7b8 clippy/MSRV repairs: epoch gating, DrawFlags,
+   one-call copy_bundle, indirect Shadow Arc pins, PromotedStageCache
+   decoupling (MaybeUninit, SETS 128, table-only survival test),
+   PromotedTake boxing, Constant-direct, AtomicPtr stage table.
+   Deferred halves + symbol translations: todo/agent/assigned-2/f50e8b76-mechanism-map.md.
+4. Gate repairs found on main while gating: 3591dca6's duplicated
+   allow-attributes; a stale unused test-module import (d51a5a57 era).
+
+### Deferred with reasons (queue for the next lane)
+- shipped_replacements full-table refresh: pre-existing red since the
+  8890422d wide-heap shader wave (96 moved rows, 98 never-pinned rows:
+  heap-2097152/ + nvidia-od/ variants + one new shader); the table's
+  provenance is Windows SDK DXC 1.8.2502.11 (ci-dxc.ps1 contract) — a
+  Linux rebuild cannot faithfully produce it; needs the Windows release
+  pipeline or a lane-level compiler-contract decision. d6710c42's 13 rows
+  ride the same refresh.
+- f50e8b76 remaining: M4b fused probe_or_take (highest remaining perf),
+  M7 Sent SOA, M2b/M6 behind 5ebf5bc6.
+- DRED host.rs trio (166e0677 -> 03bb7da0 -> 28398694): deep 3-way against
+  our failure_header/signal_result machinery; not started this session.
+- Wave E 82200c57 (+ a88725f divergence map), SILK a093b0d4, PGO a9e04702.
+
+### Running totals (this lane, day-2 slice)
+Ports landed this continuation: 2 upstream commits (d6710c42 + the
+f50e8b76 wave set as 4 adapted commits counting as one port) + 4 gate
+repairs. Session S2C combined with the earlier day-2 session: 13 ports,
+7 gate repairs, 12 verdicts (already-carried/blocked/excluded) recorded.
