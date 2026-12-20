@@ -77,3 +77,33 @@ Upstream commits landed: 2 of 51 (7fc23cf, bf5d8e6 — both compile+tests+lib-cl
 - regions::pool_range_of: the private method is #[cfg(test)] — the pub wrapper must call `OWNED.pool_at(address, &POOL_PLACEMENTS).map(|(_, r)| r)`.
 - poolheap's fork-only pub surface: pooled + castable_info (make UP's private one pub(crate)) — transplant them if wholesale-taking UP's file.
 - f5594ff's make.rs: the startup-journal serialized guard branch must be dropped (the observer is gated off); `let host = || build();` keeps the closure shape.
+
+## Lane agent2-day2 (day-slice port lane, 2026-12-20) — ALL LANDED (gates: win-check with real DXC, workspace clippy -D warnings, win-target test compile, exclusion grep)
+
+| Upstream | Fork SHA | What | Lane |
+|---|---|---|---|
+| 0ed001f0 | 4a34f478 | flush pending barriers before indirect clamps (crash-class) | agent2 |
+| 65c272da | 46810ff3 | #4020 streamed-texture repair (`!r.shown_whole` disjunct + tests) | agent2 |
+| e4cf5402 | d997562b | #4160 comparison samplers by filter reduction bits (fork #3698 NaN test kept beside) | agent2 |
+| 9d732b47 | 5f038b94 | title-window preference for the swap chain (mod windows #3989) | agent2 |
+| 8824de09 | 8d0b89bc | dstorage zlib retry without the Windows file cache (#2878 family) | agent2 |
+| 6a180282 | 4fbbd496 | DXR committed getters behind the hit branch (committed_record; stub path kept; **translator pin recomputed d18c8a6a — also repaired the stale v0.7.3-era pin red since the FP16 sources() additions**; tool: scripts/pin_recompute.py, validated on the 66cc429b→84489667 pair) | agent2 |
+| 3377e4e9 | 137c7448 | cpu_mip0 detile once per slice (MSRV 1.89 adaptation of the 1.93 API) | agent2 |
+| 7971c019 | a0a9777c | plain files into held mip buffers (boundary-adjacent Dec-19 00:01 — agent3 skip-by-content) | agent2 |
+| a39824e1 | b4fa0828 | per-slice mip completion masks (boundary-adjacent Dec-19 00:02 — agent3 skip-by-content) | agent2 |
+| f0f9529b | df4804d2 | RR conversion root signature serialized host-side | agent2 |
+| a2442c89 | 9888dc20 | map navigation returns to the keyboard on a new key press | agent2 |
+
+Also landed by the lane (fork-side): the FP16 repair chain absorbed (session/wide-heap-fixes 6a5d5722…2d023151), `7411aef3` (Linux-host near_limit cfg repair), `45c7c7b8` (gate repairs: NVIDIA-only test fixture for the DXR test, MSRV-safe cpu_mip0, pin follow), the v072 pin tool for all lanes.
+
+## Lane agent2-day2 — VERDICTS for the next takers (do not re-verify from scratch)
+
+1. **already-carried-equivalent, do NOT port**: 9eaebdc8 (session 28's 116e15b); f202b48e + e3ff0e09 (our subrender already binds 0x0500_3EE0 per-worker viewports + P11 A/B list-state via the lmb lineage); c1df27c6 (updater mirror fallback = session 31's c00f5ed adaptation).
+2. **deferred with dependency**: the Reflex CPU-bound series (b19a8878→7186ecb3→3a56f63f→6dfbe0aa→fd6dff4a→e81d5d48→1d39bf68) + 2f8e90c2 — need agent1's day-1 SlSleep (d6d5bbf9, 12b43975) + the Dec-16 0e53bc9 reflex half (lane N's split note). Highest-value NVIDIA perf item of the wave.
+3. **Wave C order**: f50e8b76 (introduces indirect_args_pin; 61a735b9 clears them right after) → 0089284e → 823ce578 → 914f82d8 → cfa50276 → aba9afc4 → 5be1e92b → 86feda48 → f1540324; 3-way merges on draw.rs/host.rs expected; take d0456a4f after this lands (its 22 sendprep/queue/shadow/texevents conflicts then re-derive).
+4. **overlay-crate arc first, then FG-readiness**: fe17e006/781a3c44/b2741024/fb5447f3/c2095d47/678d3eda/6ef33e42/e3ab17b5 (F9 v3 + translucent F10 engine, vendor-neutral) — then c558d3d9/b4e1bf85/e58ef5a5's ENGINE halves adapt (xefg.rs branches excluded, launcher-v5 halves stay out: our process/ has only tests_contract.rs, runtimePlan.ts is a different NVIDIA-only design).
+5. **82200c57** (VRAM directslab): check the a88725f (freed by lane N) prerequisite for the RT-slab machinery before porting.
+6. **d6710c42 + 6405195e**: ray-query shader guards + the SHA256SUMS rotation — recompute for the fork tree with session 30's bundled_shader_fingerprint tool.
+7. **DRED pair** 166e0677 + 03bb7da0: host.rs 3-way; our anchors = the #2897 discriminator + #3492 failure_header.
+8. **8f400a64** (#4007): BLOCKED on 5ebf5bc6 (bundle_slots, Dec-16 queue — channel lanes own it).
+9. **excluded on sight** (this wave): 6c804306 (AMD shaders PR #3969); 1d967d6f AND 2fb41e8b (both platform/linux/bus.rs — the record book's earlier "vendor-neutral half" note for 2fb41e8b was wrong, corrected here); 2f5b0885+66c336ae+eb0b597f (net zero); the launcher-v5 shell family (15dd2e94, 47fa12ac restyle, adf04119, 670612c6, cf79bf35, 19c24b24, 65a3bc76, 6919f8fc, 8059e787 branding half); 441e6270/656819dd (v5 layouts we don't carry; 2ac33ca8 not-applicable — our CSP already allows style-src 'unsafe-inline').

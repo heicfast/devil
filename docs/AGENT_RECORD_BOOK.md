@@ -85,3 +85,8 @@
 3. larpcity perf-mine 大件：4321006be、336c19069、287220940、1aefb0298、c68ecc2ff。
 4. 75aada9（输入/音频）、0baee1c（Photo Mode #1756 拆分）、e3882f8（launcher profiles #521）、e3f08bd。
 5. 硬件注意：launcher --tests 门禁现在真实（SelectedRuntime 等已定义）；Hybrid 已 Deserialize；build_stamp 已 pub(crate)。
+
+## 已合并（agent2-day2 lane，2026-12-20，第 2 天切片：Dec-18 CET 的 91 提交波）
+- **基线**: FP16 CI-red 修复链（session/wide-heap-fixes 9 提交）吸收进 main;Linux host 编译修复 `7411aef3`（near_limit 的孤儿 cfg）;**v072 translator pin 重算工具** `scripts/pin_recompute.py`（先用 66cc429b→84489667 已知对验证）——顺带修复了 FP16 sources() 增项后一直红的旧 pin（v0.7.3 时代的 aba16036→现为 d18c8a6a）。
+- **11 个 vodka 移植**（全门禁绿）: 0ed001f0→4a34f478、65c272da→46810ff3、e4cf5402→d997562b、9d732b47→5f038b94、8824de09→8d0b89bc、6a180282→4fbbd496（适配:stub 路径保留、pin 重算、测试改 NVIDIA-only）、3377e4e9→137c7448（MSRV 1.89 适配）、7971c019→a0a9777c 与 a39824e1→b4fa0828（边界相邻，Dec-19 00:01/00:02，agent3 按内容跳过）、f0f9529b→df4804d2、a2442c89→9888dc20。
+- **判定（勿重做）**: f202b48e/e3ff0e09/c1df27c6/9eaebdc8 已等价在树;Reflex CPU-bound 系列 + 2f8e90c2 依赖 agent1 的 day-1 SlSleep（d6d5bbf9/12b43975）;Wave C 顺序 f50e8b76→61a735b9→0089284e→…;FG-readiness 三件套排在 overlay crate 之后;2fb41e8b 实为 EXCLUDED-LINUX（仅动 platform/linux/bus.rs）。全清单见 docs/UPSTREAM_SESSION_2026-12-20_agent2.md 与 todo/agent/assigned-2/。
