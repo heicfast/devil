@@ -75,3 +75,9 @@
 - [done 562cfb48] `f226c2b9` 异步 close worker/CBV 重校验/驱动日志（大幅适配：sweep→单 now 桶、4 元组 key、unique→HashSet、+10 manifest 旋钮；lane-M bins 家族未携带）
 - [defer] `294efd7e`：13 处 host.rs 冲突（含 7489L/781L 两处巨型 = 测试模组漂移）+ with_queue→queues[] API 漂移；等 lane-M 家族或单独会话再取
 - 下一手：`ffcd228f` → 批次 4b（bd4b7c71+fcdd0d9e → 8bd566ea → 86f9bf32 → ab4dbab6）→ B/C/D/E 批量
+
+
+## 会话 O 收尾（agent1 bulk-mode，2026-12-20）
+- [defer] `bd4b7c71`：10 冲突（2424L/1046L 巨型）— 与 294efd7e 同级漂移；下一会话与 294efd7e 一起按“lane-M 家族或 W4-1B 专用会话”处理。W4-1B 的 StagedMemo/StagedScope/TransientTableCache 机型就在此 commit 里（届时 dc3bdc3d 丢掉的测试行会随之回归）。
+- 已落地（本会话 4-commit 栈，origin/main @ 8aa8cfe2 之后）：f226c2b9 (562cfb48 重适配) + ffcd228f (f83d749e) + dc3bdc3d (CI-red 测试行切除)。
+- 下会话顺序建议：bd4b7c71+294efd7e（成对）→ fcdd0d9e → 8bd566ea → 86f9bf32 → ab4dbab6 → 批次 B/C/D/E。
