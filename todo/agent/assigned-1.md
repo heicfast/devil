@@ -71,3 +71,7 @@
 - [todo→下一会话首选] `d6d5bbf9`（marker 对齐+markers_opt 默认关+flip-clock rebase，500+/100−，7 文件，无 dlssfg 依赖，现在 reflex.rs 已对齐可干净落地）。
 - **0e53bc9 的 dlssfg.rs 半（32 hunks/~994 行）未取**：presenting 流的围栏安全重构，是 framewarp 里 Gate/harvest/finish_private/finish_direct/discard_timing 的消费者（已 allow(dead_code)+BLOCKED-DEPS 指针，3591dca6 模式）。hunk 图在 docs/UPSTREAM_SESSION_2026-12-20_AGENT1.md。取它时一并取 d6d5bbf9 之后。
 - Gates：larp-gpu clippy 0 警告（CI 门禁=workspace clippy）、排除词 grep 全净。
+## 会话 O 更新（agent1，2026-12-20 批量模式）
+- [done 562cfb48] `f226c2b9` 异步 close worker/CBV 重校验/驱动日志（大幅适配：sweep→单 now 桶、4 元组 key、unique→HashSet、+10 manifest 旋钮；lane-M bins 家族未携带）
+- [defer] `294efd7e`：13 处 host.rs 冲突（含 7489L/781L 两处巨型 = 测试模组漂移）+ with_queue→queues[] API 漂移；等 lane-M 家族或单独会话再取
+- 下一手：`ffcd228f` → 批次 4b（bd4b7c71+fcdd0d9e → 8bd566ea → 86f9bf32 → ab4dbab6）→ B/C/D/E 批量
