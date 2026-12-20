@@ -1111,3 +1111,68 @@ per-record; the wave JSONs carry the full cluster root causes.
 - `8489ec3` (vodka #3823): the RR fallback log is count-gated (first,
   first per reason, powers of two) instead of re-firing on every reason
   flip (~60/frame in the report).
+
+## Session agent2-day2 (2026-12-20, day-2 upstream port lane — vodka Dec-18 CET wave)
+
+Upstream commits are vodka main-line commits dated 2026-12-18 CET (the
+v0.7.8-beta.4 → v0.8.0-rc.2 wave); per-commit detail in
+todo/agent/assigned-2/ROADMAP.md and WORKLOG.md.
+
+- `4a34f478` (vodka 0ed001f0): `clamp_into_at` flushes pending barriers
+  before recording the indirect clamp — the clamp reads GPU-written
+  arguments and counts, and our barriers machinery (session 25's scoped
+  sync) already carried the flush primitive this call sites lacked.
+- `46810ff3` (vodka 65c272da, #4020): `read_levels` gains the
+  `!r.shown_whole` disjunct — a failed growth or a partial first upload
+  can leave the shown texture coarser than the target, and only a
+  complete unshifted 2D read repairs it at the expected base; the two
+  allocation tests ride along.
+- `d997562b` (vodka e4cf5402, #4160): comparison samplers are identified
+  by the filter's reduction bits alone — CreateSamplerX maps an ordinary
+  filter with an unused ALWAYS comparison function, which the old
+  `ComparisonFunc != NEVER` test misread as comparison. The fork's
+  #3698 NaN-bias test kept beside upstream's two new ones.
+- `5f038b94` (vodka 9d732b47): `title_window` prefers windows that carry
+  the HLE `larp.wndproc` property, falls back to plausible game windows
+  only while the title made none — native mod overlays/trainers (#3989)
+  no longer win the swap-chain race.
+- `8d0b89bc` (vodka 8824de09): dstorage's failed zlib reads retry without
+  the Windows file cache in the loop (the #2878 read-failure family).
+- `4fbbd496` (vodka 6a180282, adapted): the DXR committed-triangle and
+  instance getters read only on traced lanes behind a
+  COMMITTED_TRIANGLE_HIT phi-join (`Shader::committed_record`) — the
+  fork's ray_query_stub (GTX 16-series, #1407) early-return kept ahead of
+  it. The v072 translator pin recomputed for the fork tree
+  (`d18c8a6a…`), repairing the stale v0.7.3-era pin that had been red
+  since the FP16 sources() additions; algorithm validated by reproducing
+  the last-good pin (`84489667…` on 66cc429b's tree) byte-identically.
+  Test fixture reshaped for the NVIDIA-only fork (upstream's
+  amd-rdna2/amd-rdna4/amd-wine subprocess profile matrix dropped).
+- `137c7448` (vodka 3377e4e9, adapted for MSRV): `cpu_mip0` detiles the
+  CPU-readable mip zero once per slice into cached memory; the
+  MaybeUninit write goes through `copy_nonoverlapping` (vodka's
+  `write_copy_of_slice` needs 1.93, this fork holds 1.89).
+- `a0a9777c` (vodka 7971c019, boundary-adjacent — Dec-19 00:01 CET,
+  agent3's day by the strict boundary; landed here as a clean pick
+  before the boundary re-verification, documented for agent3): plain
+  files read directly into held mip buffers.
+- `b4fa0828` (vodka a39824e1, boundary-adjacent — same note): streamed
+  mip completions tracked with per-slice masks (whole-record readiness
+  replaced; the mip-hitch family's accounting half).
+- `df4804d2` (vodka f0f9529b): the RR conversion pass's root signature
+  serialized host-side in code instead of the HLSL `[RootSignature]`
+  attribute, which vkd3d-shader drops — the pass no longer depends on
+  the compiler honoring the attribute.
+- `9888dc20` (vodka a2442c89): a newly pressed key takes menu/map
+  navigation back from the mouse (`menumouse::on_keys` on the keyboard
+  edge, after F10 and pipeline filtering, before the poll stores).
+
+Fork-side repairs of the same session:
+- `7411aef3`: `SystemCommitMib::near_limit` compiled everywhere (an
+  orphaned `cfg(any(windows, test))` from a removed constructor gated
+  the method while the portable no-heap crash note read it — the Linux
+  host lib build never passed; CI's windows-2025 never saw it).
+- `45c7c7b8`: the DXR-guard port's gate repairs (NVIDIA-only test
+  fixture, MSRV-safe cpu_mip0 writes, the translator pin follow).
+- Baseline: the FP16 CI-red repair chain (session/wide-heap-fixes,
+  9 commits 6a5d5722…2d023151) absorbed into main before the ports.
