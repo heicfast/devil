@@ -35,3 +35,36 @@
   dropped the foreign placed_unmap_tests mod (EVICTED_HELD machinery from
   an unported upstream commit — not this port's substance). texture_layout
   tests (4 rows) ported with it.
+
+- 2026-12-20T(S3) — 043d17cb → ec32e997 clean pick (+61a2cc43 CI-red repair
+  of agent2's in-flight W4 descriptor dead-code, 13 allows) and b8671759 →
+  678e7191 clean pick (#4270 selective: shadow/watch halves; the scheduler
+  defaults/batch-order/card_before shortcut were NOT taken upstream-side
+  either). All gates green.
+- 2026-12-20T(S3) — b79e623f DEFERRED with a decision: the rt.rs conflict
+  is the 628-line prebuilt_tests mod = a88725f's ledger machinery the
+  divergence map (UPSTREAM_RECORDBOOK_2026-12-18) explicitly does not carry;
+  the cardmem/heaps reporting halves conflict on our summary's drift lines.
+  The reporting substance (title/prebuilt split of compacted + free-space
+  by placed heap kind) needs the rt.rs counter split first — same
+  re-implementation caution the record book demands for the RT family.
+  NEXT STEP for the continuation: port the two counter splits (C_COMPACTED
+  → title/prebuilt pair) + the cardmem field trio + heaps::card_free_mb()
+  WITHOUT the prebuilt_tests mod, gates as usual.
+
+- 2026-12-20T(S3) — d3491718 DEFERRED (pipeline/make.rs + manifest conflicts
+  vs agent1's just-landed W4-6A/W4-1A make.rs work): re-pick after agent1's
+  wave settles; the warm-startup queue builds on their Pending shapes.
+
+- 2026-12-20T(S3) — b6eba2c4/1b586687/94ca6b8c (launcher trio) DEFERRED:
+  the launcher diverged from upstream's v5 (agent2's roadmap exclusion
+  'fork-divergent launcher v5'); dll_search.rs exists but the trio's
+  surrounding main/budget/hardware files carry our own shapes. Port the
+  three semantically against our launcher layout in a continuation.
+- 2026-12-20T(S3) — 386f3a4e (credits): tiny README row — porting in wrap.
+
+- 2026-12-20T(S3) — WRAP: session doc (UPSTREAM_SESSION_AGENT3_DAY3.md) +
+  PROVENANCE + progress rows + README credits (386f3a4e) written; push +
+  bundle next. Continuation queue for the next agent: b79e623f (counter
+  splits without prebuilt_tests), d3491718 (after agent1's wave), the
+  launcher trio (semantic port vs our v5-divergent layout).

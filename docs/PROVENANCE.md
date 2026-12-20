@@ -1194,3 +1194,16 @@ Fork-side repairs of the same session:
   spliced, parked with the prerequisite map (Dec-16 `75aada96`
   input machinery + `8792e784`'s default_scale) in the worklog. FSR,
   XeSS and the day-1 vram-model paths stayed out of every splice.
+
+
+## Agent-3 day-3 ports (2026-12-19 CET slice)
+
+- host.rs (68bff35d twin): submission list reserve + HostList::drop texlevels reset.
+- frame.rs + manifest (3c4a67ad): LARP_FRAME_CATCH_UP gating wait()'s missed-tick arm.
+- pager.rs (c111dc2d, c21b51c3 = #4232 by @v8816): resting slots; ranges-push block.
+- list/host/draw (d96453a3 twin): closed/pristine fields, spare acquire in reset.
+- resource.rs (a389ba2b twin): LayoutShard bounded cache + texture_layout tests.
+- list/thin + trace (ec32e997, 043d17cb): queue vs post-resume gap kinds.
+- shadow.rs + watch.rs (678e7191, b8671759 = #4270 by @Finesse9x selective): FastSet/FastMap, no SipHash.
+- overlay/canvas + overlay.rs (1444ea56) + descriptor/host.rs (61a2cc43): CI-red allows for in-flight waves.
+- README: PengVIn + larp-more-better credit rows (386f3a4e).
