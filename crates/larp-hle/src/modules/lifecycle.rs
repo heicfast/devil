@@ -31,6 +31,10 @@ fn routines() -> MutexGuard<'static, Vec<(usize, Routine, usize)>> {
 /// How long the console lets suspend routines run before it ends the title.
 const SUSPEND_DEADLINE: Duration = Duration::from_secs(1);
 
+/// How long [`end`]'s cleanup (pads, pipeline cache) may hold the end. It
+/// starts once the saves are drained, so a save is never cut short.
+const CLEANUP_DEADLINE: Duration = Duration::from_secs(5);
+
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 pub extern "system" fn RegisterAppStateChangeNotification(
@@ -236,13 +240,15 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     let finish = move |how: &str| {
         let mut then = then.lock().unwrap_or_else(|e| e.into_inner());
         tracing::info!("title: ending ({how})");
-        if let Some(then) = then.take() {
-            // Suspend routines can submit saves. Drain before relaunch or
-            // termination even when the suspend deadline won the race.
-            drain_saves();
-            then();
-        }
-        end();
+        let pending = then.take();
+        end(move || {
+            if let Some(then) = pending {
+                // Suspend routines can submit saves. Drain before relaunch or
+                // termination even when the suspend deadline won the race.
+                drain_saves();
+                then();
+            }
+        });
     };
     let late = finish.clone();
     // Not on the calling thread: titles hand the suspend to their window
@@ -317,15 +323,51 @@ pub fn wait_for_previous() {
     }
 }
 
-fn end() {
-    // Release stiff DualSense triggers and stop pad rumble before ending.
-    super::gameinput::shutdown();
-    // Compiled host pipelines kept for the next run.
-    larp_gpu::pipeline::save_pipeline_cache();
-    // NGX released and shut down cleanly before the process ends: the
-    // alternative is the title dying mid-evaluate, which the driver can
-    // take as device removal (Legend cc1a33f).
-    larp_gpu::shutdown_nvidia();
+/// Runs `drain` to its end, then `cleanup` on its own thread for `limit`
+/// at most, counted after the drain: a save is never cut short. `false`
+/// where the cleanup was left running: a lock held elsewhere must not keep
+/// a windowless process alive.
+fn cleanup_within(
+    drain: impl FnOnce(),
+    limit: Duration,
+    cleanup: impl FnOnce() + Send + 'static,
+) -> bool {
+    drain();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        cleanup();
+        let _ = done.send(());
+    });
+    finished.recv_timeout(limit).is_ok()
+}
+
+/// The cleanup step [`end`] is in, for the warning when it is late.
+static CLEANUP_STEP: Mutex<&str> = Mutex::new("starting");
+
+/// Runs `before` (the save drain, untimed), then the cleanup with its
+/// deadline, then ends the process.
+fn end(before: impl FnOnce()) {
+    let step = |now: &'static str| *CLEANUP_STEP.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    let finished = cleanup_within(before, CLEANUP_DEADLINE, move || {
+        // Release stiff DualSense triggers and stop pad rumble before ending.
+        step("pads");
+        super::gameinput::shutdown();
+        // Compiled host pipelines kept for the next run.
+        step("pipeline cache");
+        larp_gpu::pipeline::save_pipeline_cache();
+        // NGX released and shut down cleanly before the process ends: the
+        // alternative is the title dying mid-evaluate, which the driver can
+        // take as device removal (Legend cc1a33f).
+        step("NGX shutdown");
+        larp_gpu::shutdown_nvidia();
+    });
+    if !finished {
+        let step = *CLEANUP_STEP.lock().unwrap_or_else(|e| e.into_inner());
+        tracing::warn!(
+            step,
+            "title: cleanup did not finish in time, ending without it"
+        );
+    }
     larp_gpu::dlss::nr::clean_exit(0);
     larp_core::logging::shutdown();
     // SAFETY: ends this process, as the console ends a suspended title.
@@ -345,6 +387,64 @@ pub(crate) fn module() -> HleModule {
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
         ],
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use std::time::Instant;
+
+    const LIMIT: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn end_cleanup_has_a_deadline_after_the_save_drain() {
+        // (a) A cleanup that finishes in time returns normally.
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        assert!(cleanup_within(
+            || {},
+            LIMIT,
+            move || seen.store(true, Ordering::SeqCst)
+        ));
+        assert!(ran.load(Ordering::SeqCst));
+
+        // (b) A cleanup stuck on a lock is left behind after the limit.
+        let stuck = std::sync::Arc::new(Mutex::new(()));
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let holder = stuck.clone();
+        std::thread::spawn(move || {
+            let _held = holder.lock().unwrap();
+            let _ = locked.send(());
+            std::thread::sleep(LIMIT * 10);
+        });
+        is_locked.recv().unwrap();
+        let start = Instant::now();
+        let finished = cleanup_within(|| {}, LIMIT, move || drop(stuck.lock()));
+        let waited = start.elapsed();
+        assert!(!finished, "a stuck cleanup was waited for");
+        assert!(waited >= LIMIT && waited < LIMIT * 5, "waited {waited:?}");
+
+        // (c) A save drain longer than the limit is not counted against
+        // it, and runs to its end before the cleanup starts.
+        let drained = std::sync::Arc::new(AtomicBool::new(false));
+        let (mark, order) = (drained.clone(), drained.clone());
+        let drain = move || {
+            std::thread::sleep(LIMIT * 2);
+            mark.store(true, Ordering::SeqCst);
+        };
+        let cleanup = move || {
+            assert!(
+                order.load(Ordering::SeqCst),
+                "cleanup ran before the drain ended"
+            );
+            std::thread::sleep(LIMIT / 4);
+        };
+        assert!(
+            cleanup_within(drain, LIMIT, cleanup),
+            "the drain was charged to the deadline"
+        );
+        assert!(drained.load(Ordering::SeqCst));
     }
 }
 
