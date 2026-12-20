@@ -12011,9 +12011,9 @@ let cmd: ID3D12CommandList = list.cast()?;
         }
         let mut lists = SUBMIT_LISTS.take();
         lists.clear();
-        if lists.capacity() < 2 * runs.len() {
-            lists.reserve(2 * runs.len() - lists.capacity());
-        }
+        // Reserve counts from the cleared length and already accounts for
+        // retained capacity (vodka 68bff35d, adapted from akaydesu in #4159).
+        lists.reserve(2 * runs.len());
         // Where each run's lists start in `lists`.
         #[cfg(feature = "diagnostics")]
         let mut firsts = (!late && timing()).then(|| Vec::with_capacity(runs.len()));
@@ -13009,6 +13009,10 @@ let cmd: ID3D12CommandList = list.cast()?;
 impl Drop for HostList {
     fn drop(&mut self) {
         self.finish_pending_close();
+        // A list dropped without clear() must not keep stale diagnostics
+        // binds alive under its recycled address (vodka 68bff35d).
+        #[cfg(feature = "diagnostics")]
+        crate::texlevels::reset(std::ptr::from_ref(self) as usize);
         return_card_constants(&self.card_constants);
     }
 }
