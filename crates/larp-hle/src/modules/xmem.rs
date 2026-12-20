@@ -1330,11 +1330,42 @@ pub extern "system" fn XMemMapPhysicalPages(
     for (k, page) in pages.iter().enumerate() {
         physical.slice(*page, wanted.map(|w| w + k));
     }
+    match map_runs(&mut physical, base, pages, map_joined, unmap) {
+        Ok(()) => address,
+        Err(None) => std::ptr::null_mut(),
+        Err(Some(error)) => {
+            drop(changing);
+            drop(physical);
+            // SAFETY: report the original mapping failure after all recovery and cleanup.
+            unsafe { SetLastError(error) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Maps `pages` at `base`, one view per run of consecutive slices of one
+/// section (`map_run`: [`map_joined`]). Every page is checked first, so an
+/// unknown page maps nothing (`Err(None)`). A run that fails
+/// (`Err(Some(error))`: at the commit limit, for one) takes the runs this
+/// call mapped before it back (`unmap_run`: [`unmap`]), so a failed call
+/// leaves its range unmapped, as it found it, and the title's retry does
+/// not land on views still mapped.
+fn map_runs(
+    physical: &mut Physical,
+    base: usize,
+    pages: &[usize],
+    mut map_run: impl FnMut(&mut Physical, usize, usize, Slice) -> Result<(), u32>,
+    mut unmap_run: impl FnMut(&mut Physical, usize, usize),
+) -> Result<(), Option<u32>> {
+    if let Some(&page) = pages.iter().find(|&&page| physical.placed(page).is_none()) {
+        tracing::warn!(page, "XMemMapPhysicalPages: unknown page");
+        return Err(None);
+    }
+    let n = pages.len();
     let mut i = 0;
     while i < n {
         let Some(first) = physical.placed(pages[i]) else {
-            tracing::warn!(page = pages[i], "XMemMapPhysicalPages: unknown page");
-            return std::ptr::null_mut();
+            return Err(None);
         };
         // One view per run of consecutive slices of one section.
         let run = 1 + pages[i + 1..]
@@ -1354,16 +1385,15 @@ pub extern "system" fn XMemMapPhysicalPages(
             };
             larp_gpu::title_memory_view_short(why, 1);
         }
-        if let Err(error) = map_joined(&mut physical, base + i * PAGE, run * PAGE, first) {
-            drop(changing);
-            drop(physical);
-            // SAFETY: report the original mapping failure after all recovery and cleanup.
-            unsafe { SetLastError(error) };
-            return std::ptr::null_mut();
+        if let Err(error) = map_run(physical, base + i * PAGE, run * PAGE, first) {
+            if i > 0 {
+                unmap_run(physical, base, i * PAGE);
+            }
+            return Err(Some(error));
         }
         i += run;
     }
-    address
+    Ok(())
 }
 
 #[cfg(feature = "diagnostics")]
@@ -2682,6 +2712,65 @@ mod joined_mapping_tests {
     #[test]
     fn successful_join_needs_no_repair() {
         assert!(simulate(Ok(()), &[(0, 8)], None).is_empty());
+    }
+
+    /// A call whose second run fails (at the commit limit) takes its first
+    /// run back; a call with an unknown page maps nothing; a call whose runs
+    /// all map takes nothing back.
+    #[test]
+    fn a_failed_run_takes_back_the_runs_mapped_before_it() {
+        const BASE: usize = 40 * PAGE;
+        let mut physical = Physical::default();
+        // Pages 1 and 2 are consecutive places of the section (one run);
+        // 3 and 4 are not (a run each).
+        for (page, place) in [(1, 0), (2, 1), (3, 5), (4, 9)] {
+            physical.pages.insert(
+                page,
+                Page {
+                    section: SECTION.clone(),
+                    place: Some(place),
+                },
+            );
+        }
+        let call = |physical: &mut Physical, pages: &[usize], fail_at: usize| {
+            let (mut mapped, mut unmapped) = (Vec::new(), Vec::new());
+            let result = map_runs(
+                physical,
+                BASE,
+                pages,
+                |_, at, len, slice| {
+                    mapped.push(((at - BASE) / PAGE, len / PAGE, slice.index));
+                    if mapped.len() == fail_at {
+                        Err(ERROR_COMMITMENT_LIMIT)
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_, at, len| unmapped.push(((at - BASE) / PAGE, len / PAGE)),
+            );
+            (result, mapped, unmapped)
+        };
+
+        let (result, mapped, unmapped) = call(&mut physical, &[1, 2, 3, 4], 2);
+        assert_eq!(result, Err(Some(ERROR_COMMITMENT_LIMIT)));
+        assert_eq!(mapped, [(0, 2, 0), (2, 1, 5)]);
+        assert_eq!(
+            unmapped,
+            [(0, 2)],
+            "the run mapped before the failed one is taken back"
+        );
+
+        let (result, mapped, unmapped) = call(&mut physical, &[1, 2, 77], 0);
+        assert_eq!(result, Err(None));
+        assert!(
+            mapped.is_empty() && unmapped.is_empty(),
+            "{mapped:?} {unmapped:?}"
+        );
+
+        let (result, mapped, unmapped) = call(&mut physical, &[1, 2, 3, 4], 0);
+        assert_eq!(result, Ok(()));
+        assert_eq!(mapped, [(0, 2, 0), (2, 1, 5), (3, 1, 9)]);
+        assert!(unmapped.is_empty());
     }
 }
 
