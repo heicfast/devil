@@ -210,6 +210,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // not change pipeline descriptions. (The frame-times CSV's
     // `RUST_FRAME_TIMES` is not a `LARP_` name, so it never takes part.)
     "LARP_FRAME_RATE",
+    "LARP_FRAME_PACING",
     "LARP_FLIP_REBASE",
     "LARP_PRESENT_MAX_INFLIGHT",
     "LARP_MEM_LOG",
@@ -1717,7 +1718,7 @@ mod tests {
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
-            "LARP_FRAME_RATE", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
+            "LARP_FRAME_RATE", "LARP_FRAME_PACING", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS", "LARP_NEAR_THIN_OVER_BUDGET",
             "LARP_DISABLE_ECOQOS", "LARP_PROMOTED_STAGE_CACHE",
@@ -1749,8 +1750,8 @@ mod tests {
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
             "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
-            "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
-"LARP_SEND_AS_PREPARED_UNKNOWN",
+            "LARP_FRAME_RATE_UNKNOWN", "LARP_FRAME_PACING_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
+            "LARP_SEND_AS_PREPARED_UNKNOWN",
             "LARP_MFG_UNLOCKER", "LARP_RT",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
@@ -1763,7 +1764,8 @@ mod tests {
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_NR_DIRECT_LEGACY",
-            "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT",
+            "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
+            "LARP_FRAME_PACING",
         ] {
             for spelling in [key.to_owned(), key.replace("LARP_", "Larp_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
