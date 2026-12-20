@@ -83,3 +83,9 @@
 - 下会话顺序建议：bd4b7c71+294efd7e（成对）→ fcdd0d9e → 8bd566ea → 86f9bf32 → ab4dbab6 → 批次 B/C/D/E。
 
 - 会话收尾文档:docs/UPSTREAM_SESSION_2026-12-20_AGENT1_BULK.md(含 4-commit 栈、双 defer 配对说明、竞速账本)。
+
+## 会话 O 续（agent1 context-O2，2026-12-20 下午，沙盒第 5 次回收后）
+- 沙盒第 5 次回收恢复：mingw headers/builtins/clang-include/c++ 头全从 /tmp 镜像补齐（含 libclang-cpp.so 23.1——blake3 build script 需要）+ rust 1.98.1 重装。
+- **竞速对账**：另一条 session-O lane 已把 0e53bc9 的 4 文件半（431d21fb）+ 12b43975（5b3b296d）+ 测试修复（e14f602d）落在 origin/main。我的 4 文件孪生在 rebase 中放弃，**我的独有贡献 = dlssfg.rs 半（他们 BLOCKED-DEPS 的第五文件）**，作为 `10ca4f95` 落地推送：Presenting 流消费 Gate 机器（Bind 槽在 run 提交时绑定 fence 值、reap 走 finish_private、missed_upscale 走 clear_view、host.rs 提交点走 finish_direct）。0e53bc9 至此全闭环。
+- **d6d5bbf9 未取（下一个会话首选）**：cherry-pick 尝试后中止——7+9+3+1+1+1 冲突（reflex.rs 的 PHASE 位掩码 API vs 上游 Frames/present_prepare/call_begin/call_end/finish 五段式重构；frame.rs 的 flip-clock；dlssfg/host/streamline/manifest 各有小冲突）。上游形状已读透：Frames{paced/presenting/present_marked/present_done}，`submit_end_before_pace→present_prepare→present_call_begin(_end)→present_finish` 序列，markers_opt 默认关。我们的 PHASE/submitted()/present_call<R>/present_end(frame) 旧面需要整体替换成五段式。排除检查：全 commit 仅 1 处 FSR 注释提及，无功能性 AMD/Linux 内容。
+- CI：10ca4f95 已推送（larp-gpu lib check+clippy -D 0、tests 编译绿、31 个预存 --tests lint 与 origin/main 基线核对无误新增）。
