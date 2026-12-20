@@ -211,6 +211,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // `RUST_FRAME_TIMES` is not a `LARP_` name, so it never takes part.)
     "LARP_FRAME_RATE",
     "LARP_FRAME_PACING",
+    "LARP_FRAME_FLIP_CAP_ONLY",
     "LARP_FLIP_REBASE",
     "LARP_PRESENT_MAX_INFLIGHT",
     "LARP_MEM_LOG",
@@ -1764,7 +1765,7 @@ mod tests {
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
-            "LARP_FRAME_PACING",
+            "LARP_FRAME_PACING", "LARP_FRAME_FLIP_CAP_ONLY",
         ] {
             for spelling in [key.to_owned(), key.replace("LARP_", "Larp_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
