@@ -287,6 +287,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // lost a7da2b4, recovered). Pacing and frame generation choose what runs a
     // frame, not what a blob is named after.
     "LARP_EVEN_PACING",
+    "LARP_FRAME_CATCH_UP",
     "LARP_FG_PACE_MADE",
     "LARP_FRAME_GENERATION",
     "LARP_FRAME_GENERATOR",
@@ -1694,7 +1695,7 @@ mod tests {
             // Fifteen of the second audit pass's registrations, pinned: the
             // pacing, present-chain and memory knobs the FPS A/B work toggles
             // the most — a toggle is provably free of a recompile.
-            "LARP_EVEN_PACING", "LARP_FG_PACE_MADE", "LARP_MVFG_OFF",
+            "LARP_EVEN_PACING", "LARP_FRAME_CATCH_UP", "LARP_FG_PACE_MADE", "LARP_MVFG_OFF",
             "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX",
             "LARP_HDR", "LARP_DLSS_JITTER", "LARP_CARD_WAIT",
             "LARP_STAGING_IDLE_MS", "LARP_JOIN_WAKE", "LARP_KEPT_AGAIN",

@@ -156,6 +156,20 @@ static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
 /// generation). Ported from iceboerg00/larp-amd `frame.rs` (GPL-3.0-or-
 /// later, same family) and VGLALALA/vodka-rdna#7 by lalatarkas, which cites
 /// LarpCity d61fde2856d0 / Zelbrad VIda-LARP 6426a77.
+/// `LARP_FRAME_CATCH_UP=1` (vodka 218c3543, adapted): a poll may take the
+/// latest passed tick once, skipping the backlog. By default even a missed
+/// tick requires enough time to reach the next one.
+fn catch_up() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let enabled = std::env::var("LARP_FRAME_CATCH_UP").is_ok_and(|v| v.trim() == "1");
+        if enabled {
+            tracing::info!("frame pacing: LARP_FRAME_CATCH_UP=1, short waits can take the latest missed tick");
+        }
+        enabled
+    })
+}
+
 fn even_pacing() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -291,8 +305,8 @@ pub(crate) extern "system" fn wait(
     if even {
         let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
         wait = paced_wait(begun, interval, Instant::now());
-    } else if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
+    } else if tick > last(kind).load(Ordering::Relaxed) + 1
+        && (catch_up() || limit >= wait)
     {
         tick -= 1;
         wait = Duration::ZERO;
