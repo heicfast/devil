@@ -1904,6 +1904,7 @@ fn read_words_4u64(handle: u64) -> [u64; 4] {
 /// Snapshot live view slots in entry order. The caller verifies the masked
 /// indices against the heap extent before batching (as for `record_words`).
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn read_records_table_batch(table: u64, entries: &[u32], index_mask: u32, out: &mut [[u64; 4]]) {
     table_batch(table, entries, index_mask, out, std::convert::identity);
 }
@@ -1939,6 +1940,7 @@ fn table_batch<O>(
 /// Nonzero handles must name live 32-byte view slots. Use zero for entries
 /// outside the heap, which have no record.
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn read_records_handles(handles: &[u64], out: &mut [[u64; 4]]) {
     read_records_batch(handles, out, |&handle| handle, read_words_4u64, std::convert::identity);
 }

@@ -1589,10 +1589,12 @@ fn skip_new(p: &Pending, frame: u64) {
 /// Pipelines new to the cache whose draws were skipped while a worker made
 /// them ([`skips_new`]), and those made since.
 static SKIPPED_NEW: AtomicU64 = AtomicU64::new(0);
+#[allow(dead_code)]
 static SKIPPED_NEW_MADE: AtomicU64 = AtomicU64::new(0);
 
 /// Says, for the first 16 and then at each power of two, how long draws
 /// with a new pipeline were skipped before it was made.
+#[allow(dead_code)]
 fn note_made_after_skips(p: &Pending, made: bool) {
     let first = p.skipped_since.load(Ordering::Relaxed);
     if first == u64::MAX {

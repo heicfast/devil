@@ -1918,7 +1918,7 @@ impl HostHeap {
     /// note_buffer also invalidates the stride and the cached buffer picks.
     fn clear_stale(&self, made: &mut crate::renderopt::MadeSlot<'_>, index: u32) {
         self.revoke_write(index);
-        let old_key = made.get();
+        let _old_key = made.get();
         made.set(0);
         self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
         self.make_null(index, None, false);
@@ -2703,6 +2703,7 @@ impl HostHeap {
     /// shadow stale: every future copy_slot or copy_bundle source needs
     /// write_shadow. Without keep_in_slot the list must already hold the
     /// buffer through GPU completion, including on cache hits.
+    #[allow(dead_code)]
     pub(crate) fn raw_at_fast(
         &self,
         index: u32,
@@ -2771,7 +2772,7 @@ impl HostHeap {
     /// makes it null.
     fn make_from(
         &self, index: u32, handle: u64, by: By, again: bool,
-        batch: Option<&mut RemakeBatch>, copied: Option<[u32; 3]>,
+        _batch: Option<&mut RemakeBatch>, copied: Option<[u32; 3]>,
     ) -> Mirrored {
         let _zone = larp_tracy::zone_fine!("views: mirror a title slot");
         let for_draw = matches!(by, By::Draw | By::HeapPass);
@@ -5371,6 +5372,7 @@ pub(super) fn null_for_retired(view: &View, at: StagedTarget<'_>, resource: &ID3
 // D3D12 descriptors are opaque. Observe the actual null UAV written by this thread.
 
 #[inline]
+#[allow(dead_code)]
 fn write_raw_srv(
     visible: D3D12_CPU_DESCRIPTOR_HANDLE,
     shadow: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
@@ -5385,6 +5387,7 @@ fn write_raw_srv(
 
 /// Return the shape of the installed SRV. A full or unavailable scratch
 /// heap falls back to direct construction. Refused views are never cached.
+#[allow(dead_code)]
 fn write_batch_srv(
     entries: &mut crate::host::FastMap<SrvKey, CachedSrv>,
     key: SrvKey,
@@ -5423,6 +5426,7 @@ struct CachedSrv {
 }
 
 #[derive(Default)]
+#[allow(dead_code)]
 struct SrvCache {
     scratch: std::cell::OnceCell<Option<ViewShadow>>,
     entries: crate::host::FastMap<SrvKey, CachedSrv>,
@@ -5432,11 +5436,13 @@ thread_local! {
     static SPARE_SRVS: std::cell::Cell<SrvCache> = std::cell::Cell::default();
 }
 
-pub(super) struct RemakeBatch {
+#[allow(dead_code)]
+pub(crate) struct RemakeBatch {
     force_level_refresh: bool,
     cache: Option<SrvCache>,
 }
 
+#[allow(dead_code)]
 impl RemakeBatch {
     pub(super) fn new(force_level_refresh: bool, count: usize) -> Self {
         Self {
