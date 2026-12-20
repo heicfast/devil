@@ -1586,8 +1586,12 @@ impl PendingStage {
     #[inline]
     fn args_slice(&self) -> &[PromotedStageArg] {
         // SAFETY: `push` wrote every entry below `total_len`; nothing reads
-        // past it.
-        unsafe { self.args[..usize::from(self.total_len)].assume_init_ref() }
+        // past it. The pointer form, not `slice::assume_init_ref` (stable
+        // 1.93; this fork holds the 1.89 MSRV — the 45c7c7b8 idiom).
+        unsafe {
+            let ptr = self.args.as_ptr().cast::<PromotedStageArg>();
+            std::slice::from_raw_parts(ptr, usize::from(self.total_len))
+        }
     }
 
     /// Record the next argument. SRV and table arguments precede the CBVs.
