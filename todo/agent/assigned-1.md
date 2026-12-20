@@ -1,0 +1,52 @@
+# Agent 1 Assigned — Dec 17 (2026) upstream vodka commits
+
+> 状态标记：`[todo]` 未开始 · `[wip]` 进行中 · `[done <our-sha>]` 已移植推送 · `[skip]` 排除（AMD/Linux/事务类）
+> Agent2 负责 Dec 18 → `/todo/agent/assigned-2`；Agent3 负责 Dec 19+ → `/todo/agent/assigned-3`
+> 规则：每批 build+test 门禁、排除词 grep（radeon/rdna/fsr/xess/arc_/wayland/x11/drm_/mesa_/linux/macos/bsd）、commit 里引用 vodka SHA。
+
+## 批次 A — wave4a/4b 性能波（GPU 热路径，优先）
+- [todo] `8af762a1` perf(wave4a): W4-6A hoisted hot flags, cached pipeline readiness, zero-alloc cardzones labels
+- [todo] `ed4d78be` perf(wave4a): W4-1A seqlock quick_meta + W4-4 lock-free By::Write, single-range copy_simple, MaybeUninit batch reads
+- [todo] `bd4b7c71` perf(wave4b): W4-1B zero-alloc CompactTransientTableCache, uninit TableSnapshot::capture, 2-way StagedMemo
+- [todo] `fcdd0d9e` perf(wave4b): wire stage::quick_meta into draw.rs, preserve StagedMemo across transient fills, harden cache indexing
+- [todo] `86f9bf32` perf(wave4b): W4-3B decoupled 6C/12T boost_cap, steal-smallest, ordered prefix-flush
+- [todo] `8bd566ea` perf(wave4b): W4-2B worker-side parallel Close + PR #3693 residency/D3D12MA diagnostics + rt.rs DXR OPTIONS5 failure logging
+- [todo] `ab4dbab6` perf(wave4b): W4-6B grouped HostList recording state + ID-based pipeline tracking
+
+## 批次 B — Tequila 修复（正确性）
+- [done 已在我们树中（Reflex 序列化 + DirectStorage 空唤跳过部分）] `b9378de9`（验证范围后仅补缺）
+- [todo] `613d1d92` fix(gpu): Tequila Format 26 protected_bytes + exact-page tile_layout + multi-order packer + format-alias Enhanced Barriers
+- [todo] `8df4d246` fix(gpu): Tequila two-phase slotfree/linger + placed_mip_changed + buffer_seq isolation + Dispatch 65535 clamp（部分已有，补缺）
+- [todo] `136d72fe` fix(gpu): Tequila PLACED_TEXTURES unmap eviction + Weak texture cache + RTV/DSV TARGET_VIEW_EPOCH guard
+- [todo] `dd7dc806` gpu: batch placed eviction + stage SEQ invalidation + harden resource pins
+
+## 批次 C — 图形特性/修复
+- [todo] `e4c14452` feat(gpu,launcher): 120 FPS cap + vendor-aware PS5 Pro preset + transactional restore
+- [todo] `34dcd53b` feat(gpu,launcher): HDR RCAS/CAS bloom ceiling fix + selectable MIT NIS sharpening
+- [todo] `15449c1f` feat(v0.7.8): calibrated VRAM estimator + openNR/RTX 40 native 2x + ping-pong reflection fix + #3802/#3741/#3806/#3816 + log rotation + diagnostics
+- [todo] `d6d5bbf9` fix(gpu): align Streamline Reflex markers, default markers_opt off, per-kind flip-clock rebase
+- [todo] `12b43975` fix(reflex): skip slReflexSleep while Streamline DLSS-G owns presentation (SlSleep::Auto)
+- [todo] `599d6c41` feat(shader,gpu): 12-shader targeted visual and perf shortlist（shader 素材 + manifest——需 Windows CI 验证 DXIL）
+- [todo] `27b881a4` perf(gpu): keep heap scatter and fullest-first geometry opt-in after 1080q-60 bisects
+
+## 批次 D — shader-manifest / 构建基建（部分适用于我们）
+- [todo] `3cd8b0e2` perf(larp): shader-manifest --check promoted-only two-pass determinism
+- [todo] `4e74e517` perf(larp): jobs-1 threads on manifest pass 2
+- [todo] `a3fb7bb8` fix(shader): hash only larp-shader dependency closure in Cargo.lock（保 manifest 有效）
+- [todo] `70b49a98` perf(larp): skip warmed offline pipelines with canary check + dedupe cross-profile DXIL validation
+- [todo] `7f638c83` build(release): fail-closed shader-key gate + -PgoProfdata/-Toolchain + non-interactive UI build
+- [todo] `4228fc37` fix(launcher,release): SHADER_PACK_SHA256 for v0.7.7 pack + enforce in build-release.ps1
+
+## 批次 E — launcher UI 重构波（大但低风险，前端+测试）
+- [todo] `29b0d8ca` redesign menu UI + automatic GPU runtime install
+- [todo] `bfece5d8`/`8e4c8dda`/`adf04119`/`bea06dc3`/`5a8270a1`/`670612c6`/`cf79bf35`/`6919f8fc` H5 logo/Dawn 动画/排版/DWM 一系列（可合并为 1-2 个移植提交）
+- [todo] `bc67404c` orthogonal Play tab, 4 presets, PS5 Pro console profile, monitor res, 0.5 LOD floor, normie copy (13 locales)（大：13 locale）
+- [todo] `d5cc6bdd` UTF-8 BOM resilience, prerelease mirror tags, 15ms prepare canary, legacy NIS notice
+- [todo] `9b2becda` Hotz DXR OPTIONS5/NVAPI 0x00DE429A reversible repair + safe multi-drive pagefile（NVAPI=eligible）
+- [todo] `59ffdd61` + `3bb061a7` VODKA_EVIDENCE telemetry Batch-2（zero-dep JSON 4-hook bridge）
+
+## Skip（事务/文档，不移植）
+- [skip] `6a4f304a` docs changelog · [skip] `332055f0`/`0a7ec03a`/`72f9772a`/`f1bada45` beta 版本号 · [skip] `6867063f`/`e7692f71`/`1784923b` manifest 再生成（我们用自研 manifest 管线，版本号策略不同）
+
+## 完成后
+更新本文件状态 + `docs/UPSTREAM_SESSION_2026-12-20_AGENT1.md` worklog + `docs/UPSTREAM_PROGRESS.md` 计数。
