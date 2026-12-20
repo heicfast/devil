@@ -67,3 +67,42 @@ Validation (win-gnu target, Linux host):
 
 Pushed: origin/main a38ad703 (fast-forward, no races — origin/main
 unchanged since session start).
+
+### b19a8878 → d8dcc298 (Reflex CPU-bound 1/7, MERGED)
+
+Kept: CpuBound machinery (idle-time verdict, CALM_FRAMES/window/hysteresis,
+LARP_REFLEX_CPU_SLEEP), sleep_held (DLSS-G + MVFG + limit), UNSLEPT log line,
+CARD_IDLE_FRAME_US in card_sent, note_hitch_us always-count, Meter::frame →
+reflex::frame_load (beside our frametimes CSV), copy_stream::Written tracker,
+CopyBatch.heap meets/add boundary, Box<draw::State> chain, manifest row,
+upstream's CpuBound test suite + 2 Written tests.
+Dropped (documented in commit): xefg::presents() (XeSS), card_clock_enabled
+gate + wants_card_clock (our clock is unconditional at first send),
+EARLY_COPY_BYTES/flush_early family (sendprep-era, d0456a4f queue), README
+env-table row (no such table here), upstream sent-spare list test.
+Validation: lib check 0 (+diagnostics), clippy -D 0, tests build 0,
+exclusion grep 0 functional. Pushed: main d8dcc298.
+
+## NEXT SESSION CONTINUATION (exact state)
+
+Done: d6d5bbf9(+prereqs)→a38ad703, b19a8878→d8dcc298. Both on origin/main.
+Remaining Reflex series (in order, each builds on the last):
+1. 7186ecb3 — keep Streamline's sleep, trust only confirmed GPU idle time
+2. 3a56f63f — CPU-bound verdict from the driver's own GPU times
+3. 6dfbe0a3 — tie verdict to one generation of the mode
+4. fd6dff4a — tune thresholds from live telemetry
+5. e81d5d48 — pause the driver's low latency mode while CPU-limited
+6. 1d39bf6 — 88/96% resume hysteresis
+Then: bd4b7c71+294efd7e (paired) → fcdd0d9e → 8bd566ea → 86f9bf32 →
+ab4dbab6 → DRED trio (166e0677/03bb7da0/28398694) → agent3 tail (b79e623f
+counter splits without prebuilt_tests, d3491718, launcher trio) → 82200c5
+→ a093b0d4 → Wave C Submit chain (823ce578/914f82d8/cfa50276/86feda48/
+aba9afc4/0089284e) → batches B–E (see roadmap.md).
+Cherry-pick recipe (verified twice now): reflex.rs applies CLEAN after
+a38ad703 — resolve host.rs/list.rs/manifest.rs per the fork-shape decisions
+documented in the d8dcc298 commit message; run scripts/resolve_b19a8878_*.py
+patterns; gates = lib check + diagnostics + clippy -D + tests build +
+exclusion grep; Windows execution = CI check.ps1.
+Toolchain (survives recycles under /home/z/my-project): env.sh in work/;
+rustup 1.98.1 in .rustup/.cargo; mingw/root (unsuffixed symlinks!);
+work/dxc/bin/dxc.
