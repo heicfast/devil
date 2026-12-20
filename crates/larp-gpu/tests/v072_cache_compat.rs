@@ -115,7 +115,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "898772a691410a2ce5cb5b6f1a71c9db34112bf012cab12c413baccec665b071",
+        "8b4225313c34c968661aab948189a9d6235b5d9f4c9cb82fa7b125d7a5571b30",
     );
 }
 
@@ -144,7 +144,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "094189f202fbbfdb46989bfc2d258dd5c6ed4f1ef308f6432bfe4c5120dbb3f1",
+        "2ce5476976ba1cfd883961e9ffb201ed84d85a526d68828b98c2a85285d540e4",
     );
     pin(
         "pipeline keys",
@@ -171,14 +171,14 @@ fn pipeline_keys() {
             section(HOST, "fn build(", "let make = |desc:"),
             section(HOST, "fn code_bytes", "\n#[cfg(test)]"),
         ],
-        "2db24ab6b9c578f2bef43044a744bf9f8885f3d6af634f52947f96402f68a82c",
+        "610f27f068d21fe27d32044990109e7d4c77e8ffe9cbd5dd0653099fadac4953",
     );
     // Include the conversion both to and from sampler words, as well as
     // the ordered table and the places appended to the serialized root.
     pin(
         "static sampler encoding",
         [section(SAMPLERS, "type Words =", "\n#[cfg(test)]")],
-        "f99588b336a0e6b8f8b66db2048ef456994e962af844fb600fd60c07dd059fa1",
+        "36b3135cd441005bde70e2d7dec34986e1d1b220f47c637932a7aefdfbd62d78",
     );
     // Identical keys still miss if the host bucket or payload format moves.
     pin(
@@ -191,7 +191,7 @@ fn pipeline_keys() {
             ),
             section(BLOBS, "const TAG:", "fn hex_pair("),
         ],
-        "5fd62137430a8b0d9804e5d61106493350da9db0e39b9e329d18a59fd6d8c074",
+        "7cd2c046d2895a95b62b39638a1c27d7b9bad80495cc5aa5f13314ef1e5b35b0",
     );
 }
 
@@ -226,7 +226,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements("),
             section(build, "fn replacements()", "compile_pending(jobs,"),
         ],
-        "cb1b17e58c058a01e120439fef3129d6fcb06a8e53aad1c11bb984a93fa44ca3",
+        "2ab4c19d8da8e69337d2683d38a16e3e4b058db6de040938e7b33f1561959200",
     );
 }
 
