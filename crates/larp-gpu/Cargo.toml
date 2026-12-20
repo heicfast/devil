@@ -15,6 +15,7 @@ larp-tracy.workspace = true
 anyhow.workspace = true
 smallvec = "1.16"
 larp-formats.workspace = true
+larp-overlay.workspace = true
 larp-pipeline.workspace = true
 larp-core.workspace = true
 larp-shader = { workspace = true, features = ["host"] }
