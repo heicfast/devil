@@ -430,14 +430,84 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlSleep {
+    /// Skip `slReflexSleep` while Streamline DLSS-G owns presentation
+    /// (including paused menu/loading frames) unless an explicit Reflex frame
+    /// limit (`LARP_SL_REFLEX_LIMIT`) is active, keeping `slReflexSetOptions`
+    /// and every Reflex frame marker. When DLSS-G is off (Reflex alone here —
+    /// upstream also names FSR FG, which this fork does not carry), sleep
+    /// runs normally.
+    ///
+    /// VODKA's title runs a three-stage pipeline (update -> render -> submit)
+    /// while DLSS-G adds GPU-side pacing delay. Sleeping on the update thread
+    /// against that delayed completion stalls 18-22 ms/frame and induces
+    /// sawtooth pacing below cap and GPU-bound (focused VIrage A/B: 30 FPS +
+    /// RR 58.3 -> 60.0 fps, p99 22.8 -> 17.9 ms, dp95 6.5 -> 0.4 ms; 60 FPS +
+    /// RR 62.3 -> 66.8 fps, p99 22.6 -> 17.5 ms, dp95 14.8 -> 0.3 ms).
+    Auto,
+    Always,
+    Off,
+}
+
+fn parse_sl_sleep(value: &str) -> SlSleep {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => SlSleep::Auto,
+        "1" | "on" | "true" | "always" => SlSleep::Always,
+        "0" | "off" | "false" => SlSleep::Off,
+        _ => {
+            tracing::warn!(value, "Invalid LARP_SL_REFLEX_SLEEP, using auto");
+            SlSleep::Auto
+        }
+    }
+}
+
+const fn should_sl_sleep(policy: SlSleep, dlss_fg_running: bool, limit_active: bool) -> bool {
+    match policy {
+        SlSleep::Auto => !dlss_fg_running || limit_active,
+        SlSleep::Always => true,
+        SlSleep::Off => false,
+    }
+}
+
+fn sl_sleep_policy() -> SlSleep {
+    static POLICY: OnceLock<SlSleep> = OnceLock::new();
+    *POLICY.get_or_init(|| {
+        let policy = parse_sl_sleep(&std::env::var("LARP_SL_REFLEX_SLEEP").unwrap_or_default());
+        match policy {
+            SlSleep::Auto => {}
+            SlSleep::Always => {
+                tracing::info!("LARP_SL_REFLEX_SLEEP=1 forces slReflexSleep even while DLSS Frame Generation is active");
+            }
+            SlSleep::Off => {
+                tracing::info!("LARP_SL_REFLEX_SLEEP=0 disables slReflexSleep through Streamline, keeping frame markers");
+            }
+        }
+        policy
+    })
+}
+
+fn sl_sleep_now() -> bool {
+    // (Upstream's `limit_active` reads GIVEN_LIMIT, the LARP_SL_REFLEX_LIMIT
+    // frame limit from vodka 15449c1f, which this fork has not ported; no
+    // limit can be configured here, so the Auto branch stays on the
+    // DLSS-G-owns-presentation condition alone.)
+    should_sl_sleep(
+        sl_sleep_policy(),
+        matches!(crate::dlssfg::running(), Some(crate::dlssfg::Generator::Dlss)),
+        false,
+    )
+}
+
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
     let Some(api) = api() else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
-    {
-        let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
+    if !matches!(api, Backend::Streamline) || sl_sleep_now() {
+        {
+            let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         let slept_ok = match api {
             Backend::Streamline => crate::streamline::reflex_sleep(frame),
@@ -452,6 +522,7 @@ pub fn tick_begin() {
         SLEEPS.fetch_add(1, Relaxed);
         SLEPT_US.fetch_add(slept, Relaxed);
         LONGEST_US.fetch_max(slept, Relaxed);
+        }
     }
     TICK.store(frame, Relaxed);
     mark(api, frame, Kind::SimulationStart);
@@ -599,6 +670,17 @@ pub(crate) fn line() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_sl_sleep_skips_only_while_dlss_fg_runs_in_auto_mode() {
+        assert!(super::should_sl_sleep(super::SlSleep::Auto, false, false));
+        assert!(!super::should_sl_sleep(super::SlSleep::Auto, true, false));
+        assert!(super::should_sl_sleep(super::SlSleep::Auto, true, true));
+        assert!(super::should_sl_sleep(super::SlSleep::Always, false, false));
+        assert!(super::should_sl_sleep(super::SlSleep::Always, true, false));
+        assert!(!super::should_sl_sleep(super::SlSleep::Off, false, false));
+        assert!(!super::should_sl_sleep(super::SlSleep::Off, true, true));
+    }
 
     #[test]
     fn effective_applies_the_pause_and_the_streamline_promotion() {
