@@ -366,9 +366,20 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
 /// console's: the most its allocator's u32 offsets hold, on the heap's
 /// 2 MiB pages.
 const WC_HEAP: u64 = 0xF000_0000;
-/// The alias pool's pages given to the title in place of the console's
-/// (2 GiB): the title turns the count into bytes in 32 bits.
-const ALIAS_PAGES: u32 = 0x8000;
+/// The alias pool's pages given to the title in place of the console's: the
+/// most its 32-bit count of bytes holds (4 GiB less one 64 KiB page). Only
+/// addresses: the pool's pages are a reserved section that stays uncommitted
+/// (`larp_hle::alias_pool_pages`). 2 GiB (0x8000) was full at one render
+/// step at 3840x2160, native, with the title's quality options at ultra: its
+/// placer stops at +0x2473e88 (rcx the pool, rax what it needed).
+const ALIAS_PAGES: u32 = 0xFFFF;
+
+#[test]
+fn the_alias_pool_is_the_most_a_32_bit_byte_count_holds() {
+    // The title turns the page count into bytes in 32 bits: 64 KiB pages.
+    assert_eq!(u64::from(ALIAS_PAGES) * 0x1_0000, (1u64 << 32) - 0x1_0000);
+    assert!(ALIAS_PAGES.checked_mul(0x1_0000).is_some());
+}
 
 /// The value a capacity site is grown from: the title's own (`stock`), or
 /// the Series X one (`series_x`) where it stands in a Series S site. The
