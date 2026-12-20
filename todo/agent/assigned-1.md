@@ -5,8 +5,8 @@
 > 规则：每批 build+test 门禁、排除词 grep（radeon/rdna/fsr/xess/arc_/wayland/x11/drm_/mesa_/linux/macos/bsd）、commit 里引用 vodka SHA。
 
 ## 批次 A — wave4a/4b 性能波（GPU 热路径，优先）
-- [todo] `8af762a1` perf(wave4a): W4-6A hoisted hot flags, cached pipeline readiness, zero-alloc cardzones labels
-- [todo] `ed4d78be` perf(wave4a): W4-1A seqlock quick_meta + W4-4 lock-free By::Write, single-range copy_simple, MaybeUninit batch reads
+- [done 95adbec7] `8af762a1` W4-6A：hot_flags_cache + Published 就绪 + cardzones 零分配标签（PHASES_DONE 补定义自 5f556bb7，skip-new 三组函数补齐自 larp #5350）
+- [done d51a5a57] `ed4d78be` W4-1A/W4-4：seqlock quick_meta + 无锁 By::Write + copy_simple + MaybeUninit 批量读（RemakeBatch/SrvCache/write_raw_srv/write_batch_srv 前置已补齐；#2149/#6885 测试重新归位）
 - [todo] `bd4b7c71` perf(wave4b): W4-1B zero-alloc CompactTransientTableCache, uninit TableSnapshot::capture, 2-way StagedMemo
 - [todo] `fcdd0d9e` perf(wave4b): wire stage::quick_meta into draw.rs, preserve StagedMemo across transient fills, harden cache indexing
 - [todo] `86f9bf32` perf(wave4b): W4-3B decoupled 6C/12T boost_cap, steal-smallest, ordered prefix-flush
@@ -50,3 +50,10 @@
 
 ## 完成后
 更新本文件状态 + `docs/UPSTREAM_SESSION_2026-12-20_AGENT1.md` worklog + `docs/UPSTREAM_PROGRESS.md` 计数。
+
+
+## 会话 N 更新（agent1，2026-12-20）
+- 完成+推送：W4-6A(95adbec7)、W4-1A(d51a5a57)。CI 由 Windows 侧验证。
+- W4-1B BLOCKED-DEPS（上面三个前置 commit 未移植；移植它们后 draw.rs 可直接落地）。
+- 下一步（按序）：f226c2b9 → 294efd7e → ffcd228f → 回来做 bd4b7c71+fcdd0d9e → W4-2B(8bd566ea) → W4-3B(86f9bf32) → W4-6B(ab4dbab6) → 批次 B/C/D/E。
+- 沙盒回收注意：第 6 次回收吃掉了 cargo 二进制（rustup component add cargo 修复）+ deb extract（apt-get download 重下）+ /tmp/gh/token（重建）。配方已验证。
