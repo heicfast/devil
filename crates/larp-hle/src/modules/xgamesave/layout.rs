@@ -182,7 +182,8 @@ fn read_record(path: &Path) -> std::io::Result<Vec<u8>> {
             "invalid save record",
         ));
     }
-    std::fs::read(path)
+    // A record another program holds for a moment is read again.
+    super::held_retry("read_record", || std::fs::read(path))
 }
 
 /// The name, display name and blob names of a complete version. A torn

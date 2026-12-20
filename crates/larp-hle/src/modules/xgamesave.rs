@@ -236,23 +236,30 @@ fn commit(
     }
     std::fs::create_dir_all(&staged)?;
     let write = |path: PathBuf, data: &[u8]| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(path)?;
-        file.write_all(data)?;
-        file.sync_all()
+        held_retry("write_blob", || {
+            let mut file = std::fs::File::create(&path)?;
+            file.write_all(data)?;
+            file.sync_all()
+        })
     };
     for (i, (_, source)) in blobs.iter().enumerate() {
         let path = staged.join(i.to_string());
         match source {
             Source::Data(data) => write(path, data)?,
-            // Files are never changed in place, so sharing one is safe.
-            Source::Kept(from) => std::fs::hard_link(from, &path)
-                .or_else(|_| copy_flushed(from, &path))?,
+            // Files are never changed in place, so sharing one is safe. A try
+            // cut short by a held file may have left a partial copy behind.
+            Source::Kept(from) => held_retry("keep_blob", || {
+                let _ = std::fs::remove_file(&path);
+                std::fs::hard_link(from, &path).or_else(|_| copy_flushed(from, &path))
+            })?,
         }
     }
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
     write(staged.join(BLOB_COUNT), &(names.len() as u32).to_le_bytes())?;
     write(staged.join(MANIFEST), &manifest(name, display, &names))?;
-    std::fs::rename(&staged, dir.join(format!("v{number}")))?;
+    held_retry("commit_version", || {
+        std::fs::rename(&staged, dir.join(format!("v{number}")))
+    })?;
     Ok(())
 }
 
@@ -478,8 +485,67 @@ macro_rules! io_error {
             NO_ACCESS
         };
         save_warning!($operation, $e.kind(), hr);
+        // The exact failure, the first few times at each site (the warning
+        // above says only its kind), so a report tells a held file from a
+        // missing one.
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if SAID.fetch_add(1, Ordering::Relaxed) < 5 {
+                tracing::warn!(
+                    operation = $operation,
+                    os_error = $e.raw_os_error(),
+                    error = %$e,
+                    "game save: the operation's exact failure"
+                );
+            }
+        }
         hr
     }};
+}
+
+/// The Windows errors another program's brief hold on a save file gives
+/// (antivirus, cloud sync, backup tools): `ERROR_ACCESS_DENIED`,
+/// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+const HELD: [i32; 3] = [5, 32, 33];
+/// The waits between tries while a file is held (1.55 s in all).
+const HELD_WAITS_MS: [u64; 5] = [50, 100, 200, 400, 800];
+
+/// `f`, tried again after a short wait while another program holds the
+/// file ([`HELD`]). Any other error, or the last held one, is returned as
+/// it is.
+fn held_retry<T>(operation: &str, mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    held_retry_with(operation, std::thread::sleep, &mut f)
+}
+
+fn held_retry_with<T>(
+    operation: &str,
+    mut wait: impl FnMut(std::time::Duration),
+    f: &mut impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut waits = HELD_WAITS_MS.iter();
+    loop {
+        match f() {
+            Err(e) if e.raw_os_error().is_some_and(|c| HELD.contains(&c)) => {
+                let Some(&ms) = waits.next() else {
+                    tracing::warn!(
+                        operation,
+                        os_error = e.raw_os_error(),
+                        "game save: still held by another program after every try"
+                    );
+                    return Err(e);
+                };
+                tracing::warn!(
+                    operation,
+                    os_error = e.raw_os_error(),
+                    wait_ms = ms,
+                    "game save: the file is held by another program; trying again"
+                );
+                wait(std::time::Duration::from_millis(ms));
+            }
+            other => return other,
+        }
+    }
 }
 
 impl Update {
@@ -562,6 +628,38 @@ impl Update {
         }
         S_OK
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_held_file_is_tried_again_and_other_errors_are_not() {
+    use std::io::{Error, ErrorKind};
+    let mut waited = Vec::new();
+    let mut tries = 0;
+    let got = held_retry_with("t", |d| waited.push(d.as_millis()), &mut || {
+        tries += 1;
+        if tries < 3 {
+            Err(Error::from_raw_os_error(32))
+        } else {
+            Ok(tries)
+        }
+    });
+    assert_eq!(got.unwrap(), 3);
+    assert_eq!(waited, [50, 100]);
+    // Held every time: every wait, then the Windows error itself.
+    let mut waited = 0;
+    let e = held_retry_with("t", |_| waited += 1, &mut || {
+        Err::<(), _>(Error::from_raw_os_error(33))
+    })
+    .unwrap_err();
+    assert_eq!((e.raw_os_error(), waited), (Some(33), HELD_WAITS_MS.len()));
+    // A missing file is not waited for.
+    let mut waited = 0;
+    let e = held_retry_with("t", |_| waited += 1, &mut || {
+        Err::<(), _>(Error::from(ErrorKind::NotFound))
+    })
+    .unwrap_err();
+    assert_eq!((e.kind(), waited), (ErrorKind::NotFound, 0));
 }
 
 #[cfg(test)]
@@ -1101,7 +1199,7 @@ fn delete(root: &Path, name: &str) -> HRESULT {
     }
     let gone = dir.with_extension("gone");
     let _ = std::fs::remove_dir_all(&gone);
-    if let Err(e) = std::fs::rename(&dir, &gone) {
+    if let Err(e) = held_retry("delete_container", || std::fs::rename(&dir, &gone)) {
         return io_error!("delete_container", e);
     }
     let _ = std::fs::remove_dir_all(&gone);
@@ -1121,7 +1219,8 @@ fn read_payload(path: &Path, expected: u64) -> Result<Vec<u8>, HRESULT> {
     use std::io::Read;
 
     let size = blob_size(expected)?;
-    let file = std::fs::File::open(path).map_err(|e| io_error!("read_blob", e))?;
+    let file = held_retry("read_blob", || std::fs::File::open(path))
+        .map_err(|e| io_error!("read_blob", e))?;
     // Discovery and the read share the save lock, but an external writer
     // can still change the file. Probe one extra byte to catch growth.
     let mut data = Vec::new();
