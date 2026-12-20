@@ -1504,16 +1504,22 @@ impl PromotedNull {
 /// unavailable upload instead aborts the bind without publishing a slot.
 enum PromotedTake {
     Staged(crate::descriptor::stage::Taken),
-    Direct(View),
+    Direct(Box<View>),
     Null,
 }
+
+// The enum moves through several match arms per promoted bind; keep it
+// inside two cache lines (vodka f50e8b76). Unlike upstream our `stage::Got`
+// stays unboxed by a documented fork decision, so the single `Box::new`
+// happens at this boundary.
+const _: () = assert!(std::mem::size_of::<PromotedTake>() <= 32);
 
 #[inline(always)]
 fn promoted_take(got: crate::descriptor::stage::Got, steady_out: &mut bool) -> Option<PromotedTake> {
     use crate::descriptor::stage::Got;
     match got {
         Got::Staged(taken) => Some(PromotedTake::Staged(taken)),
-        Got::Direct(view) | Got::Other(view) => Some(PromotedTake::Direct(view)),
+        Got::Direct(view) | Got::Other(view) => Some(PromotedTake::Direct(Box::new(view))),
         Got::Unavailable => None,
         Got::Refused(_) | Got::Gone => {
             PromotedNull::Missed.mark(steady_out);
@@ -9607,7 +9613,7 @@ impl State {
                         return self.promoted_null(heap_key, host, encoded_shape, kind, PromotedNull::Described, steady_out);
                     }
                 }
-                PromotedTake::Direct(view) => Some(view),
+                PromotedTake::Direct(view) => Some(*view),
                 PromotedTake::Null => {
                     if uav {
                         inc_promoted_more(UAV_STAGE_FAILED, 1);
@@ -10889,6 +10895,49 @@ impl State {
         }
         if let Some(entry) = Entry::keep_deferred(read, kept) {
             return Some(entry);
+        }
+        // Fast path for inline constant buffer descriptors: handle directly
+        // without constructing a 128-byte `View::Constant` or touching
+        // `stage` (vodka f50e8b76; our `Constants::At` is the 2-tuple shape
+        // resolved through `single` + `raw_at`).
+        if let Some(DecodedRecord::Constant(address, size)) = decoded {
+            let constants = |word: u32| Some(Entry { word, owed: false, lasts: Lasts::List, own: Own::Place });
+            if let Some(word) = kept_as(Own::Place) {
+                count(constant_kind);
+                return constants(word);
+            }
+            if address == 0 || size == 0 {
+                let index = self.null_constants(heap_key, host)?;
+                count(constant_kind);
+                #[cfg(feature = "diagnostics")]
+                drawstat::add(drawstat::CONSTANTS_NULL, 1);
+                return constants(index);
+            }
+            return match table_constants(list, host, &mut self.memo, &mut self.fed_held, address, size) {
+                Err(UploadUnavailable) => Entry::unavailable(read, host.title_null()),
+                Ok(Some(Constants::InHeap(units))) => {
+                    count(constant_kind);
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        list.heap_constants(address, size, self.pipeline);
+                        drawstat::add(drawstat::CONSTANTS_OTHER_KIND, u64::from(kind != ResourceType::Cbv));
+                    }
+                    constants(larp_shader::emit::CONSTANTS_IN_HEAP | units)
+                }
+                Ok(Some(Constants::At(buffer, offset))) => {
+                    let index = self.single(heap_key, host)?;
+                    // (With the room a constant buffer view of them had:
+                    // each source holds them on 256 bytes.)
+                    host.raw_at(index, &buffer, offset, u64::from(size).next_multiple_of(256));
+                    count(constant_kind);
+                    count(constant_made_kind);
+                    constants(index)
+                }
+                Ok(None) => {
+                    count(null_kind);
+                    Some(Entry { word: host.title_null(), owed: false, lasts: Lasts::List, own: Own::None })
+                }
+            };
         }
         let record = match decoded {
             Some(DecodedRecord::Staged(r)) => Some(r),

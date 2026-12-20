@@ -1052,8 +1052,21 @@ const HAS_WHY: u32 = 1 << 16;
 
 #[inline]
 pub(crate) fn quick_meta_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| crate::draw::opt_flag("LARP_STAGE_QUICK_META"))
+    // An `AtomicU8` over a `OnceLock`: no atomic RMW on the hot read
+    // (vodka f50e8b76). 2 = on, 1 = off, 0 = uninitialized.
+    static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    #[cold]
+    #[inline(never)]
+    fn init() -> bool {
+        let on = crate::draw::opt_flag("LARP_STAGE_QUICK_META");
+        STATE.store(if on { 2 } else { 1 }, Relaxed);
+        on
+    }
+    match STATE.load(Relaxed) {
+        2 => true,
+        1 => false,
+        _ => init(),
+    }
 }
 
 impl Entry {
@@ -1118,41 +1131,81 @@ struct Page {
     entries: Box<[Entry]>,
 }
 
-/// Entries by index, in pages made at their first use.
-struct Table([OnceLock<Page>; PAGES]);
+/// Entries by index, in pages made at their first use. A published page is
+/// read through an `AtomicPtr` (one load, no `OnceLock::get` slot check on
+/// the hot lookup path; vodka f50e8b76).
+struct Table {
+    ptrs: [AtomicPtr<Page>; PAGES],
+    pages: [OnceLock<Box<Page>>; PAGES],
+}
 
 impl Table {
-    /// Entry `i` and its page, made now if it is not yet; none past the table.
-    fn entry_with_page(&self, i: u32) -> Option<(&Page, &Entry)> {
-        let page = self.0.get(i as usize / PAGE)?.get_or_init(|| Page {
-            live: AtomicU32::new(0),
-            entries: (0..PAGE).map(|_| Entry::default()).collect(),
+    const fn new() -> Self {
+        Self {
+            ptrs: [const { AtomicPtr::new(std::ptr::null_mut()) }; PAGES],
+            pages: [const { OnceLock::new() }; PAGES],
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn init_page(&self, page_idx: usize) -> &Page {
+        let page = self.pages[page_idx].get_or_init(|| {
+            Box::new(Page {
+                live: AtomicU32::new(0),
+                entries: (0..PAGE).map(|_| Entry::default()).collect(),
+            })
         });
+        let ptr = std::ptr::from_ref(&**page).cast_mut();
+        self.ptrs[page_idx].store(ptr, Release);
+        page
+    }
+
+    /// Entry `i` and its page, made now if it is not yet; none past the table.
+    #[inline]
+    fn entry_with_page(&self, i: u32) -> Option<(&Page, &Entry)> {
+        let page_idx = i as usize / PAGE;
+        let ptr = self.ptrs.get(page_idx)?.load(Acquire);
+        let page = if !ptr.is_null() {
+            // SAFETY: `ptr` points to a heap `Page` owned by `self.pages[page_idx]`
+            // for the lifetime of `self`, published with Release after init.
+            unsafe { &*ptr }
+        } else {
+            self.init_page(page_idx)
+        };
         Some((page, page.entries.get(i as usize % PAGE)?))
     }
 
     /// Entry `i`, its page made now if it is not yet; none past the table.
+    #[inline]
     fn entry(&self, i: u32) -> Option<&Entry> {
         Some(self.entry_with_page(i)?.1)
     }
 
     /// Entry `i` and its page, if its page is made.
+    #[inline]
     fn made_with_page(&self, i: u32) -> Option<(&Page, &Entry)> {
-        let page = self.0.get(i as usize / PAGE)?.get()?;
+        let ptr = self.ptrs.get(i as usize / PAGE)?.load(Acquire);
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `ptr` points to an initialized `Box<Page>` owned by `self.pages`.
+        let page = unsafe { &*ptr };
         Some((page, page.entries.get(i as usize % PAGE)?))
     }
 
     /// Entry `i`, if its page is made.
+    #[inline]
     fn made(&self, i: u32) -> Option<&Entry> {
         Some(self.made_with_page(i)?.1)
     }
 }
 
-static TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
+static TABLE: Table = Table::new();
 /// The entries of the views of placed memory whose end is told (shader
 /// views of placed textures and of mip handles, views of the pieces of
 /// streamed buffers), by the number their records carry ([`named`]).
-static PLACED_TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
+static PLACED_TABLE: Table = Table::new();
 /// The flag of [`Entry::key`] in the generation's kind bits (0 for a
 /// table entry): the view is of a texture.
 const TEXTURE: u32 = 1 << 31;
@@ -1932,8 +1985,19 @@ enum EntryTurn<'a> {
 
 /// Only a live list can use an answer read without the entry lock.
 fn entry_turn(e: &Entry, generation: u32, words: Option<u64>) -> EntryTurn<'_> {
-    static DIRECT: OnceLock<bool> = OnceLock::new();
-    if !*DIRECT.get_or_init(|| crate::draw::opt_flag("LARP_ENTRY_BUSY_DIRECT")) {
+    // `AtomicU8` so the hot read costs one load, no `OnceLock` slot walk
+    // (vodka f50e8b76). 2 = on, 1 = off, 0 = uninitialized.
+    static DIRECT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let direct = match DIRECT.load(Relaxed) {
+        2 => true,
+        1 => false,
+        _ => {
+            let on = crate::draw::opt_flag("LARP_ENTRY_BUSY_DIRECT");
+            DIRECT.store(if on { 2 } else { 1 }, Relaxed);
+            on
+        }
+    };
+    if !direct {
         return EntryTurn::Held(e.kept.lock().unwrap_or_else(|p| p.into_inner()));
     }
     for spin in 0..ENTRY_SPINS {
@@ -2807,7 +2871,7 @@ pub(crate) fn sweep() {
     let now = frame + 1;
     let mut ended: Vec<Ended> = Vec::new();
     for (table, ranged, let_go) in [(&TABLE, &RANGED, N::LetGo), (&PLACED_TABLE, &RANGED_ENTRIES, N::LetGoPlaced)] {
-        for (p, page) in table.0.iter().enumerate().filter(|(p, _)| sweep.visits(*p)) {
+        for (p, page) in table.pages.iter().enumerate().filter(|(p, _)| sweep.visits(*p)) {
             let Some(page) = page.get() else { continue };
             if page.live.load(Acquire) == 0 {
                 continue;
@@ -3106,11 +3170,11 @@ pub(crate) fn line(frames: f64) {
     let changes = SEQ.load(Relaxed);
     let changes = changes - SEEN.swap(changes, Relaxed) + c[N::MipChanges as usize];
     let mut kept = 0;
-    for page in TABLE.0.iter().filter_map(OnceLock::get) {
+    for page in TABLE.pages.iter().filter_map(OnceLock::get) {
         kept += page.entries.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
     let mut kept_named = 0;
-    for page in PLACED_TABLE.0.iter().filter_map(OnceLock::get) {
+    for page in PLACED_TABLE.pages.iter().filter_map(OnceLock::get) {
         kept_named += page.entries.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
     let named = NAMED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |n| n.by_record.len());
@@ -3391,7 +3455,7 @@ pub(super) mod tests {
         }
     }
 
-    use super::*;
+
 
     #[test]
     fn the_registry_prunes_the_mines_of_threads_that_ended() {
@@ -4233,7 +4297,7 @@ pub(super) mod tests {
 
     #[test]
     fn forgot_retires_the_kept_view_at_once_instead_of_waiting_for_sweep() {
-        let table = Table([const { OnceLock::new() }; PAGES]);
+        let table = Table::new();
         let ranged = Mutex::new(None);
         let idx = 7u32;
         let generation = 3u32;
@@ -4285,7 +4349,7 @@ pub(super) mod tests {
 
     #[test]
     fn forgot_preserves_reused_entry_of_newer_generation() {
-        let table = Table([const { OnceLock::new() }; PAGES]);
+        let table = Table::new();
         let ranged = Mutex::new(None);
         let idx = 9u32;
         let old_gen = 3u32;

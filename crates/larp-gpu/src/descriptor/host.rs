@@ -1835,6 +1835,10 @@ impl HostHeap {
 
     /// Reads both `(shape, shift)` for host slot `index` from a single `shifts` deref
     /// (vodka f50e8b76).
+    // Consumed by the fused `stage::probe_or_take` integration (vodka
+    // f50e8b76's draw-side half), sequenced behind this lane's Wave 3 map —
+    // see todo/agent/assigned-2/f50e8b76-mechanism-map.md.
+    #[allow(dead_code)]
     #[inline]
     pub(crate) fn slot_meta(&self, index: u32) -> (u8, u8) {
         self.shifts.as_ref().map_or((0, 0), |s| s.1.slot_meta(index))
@@ -1842,6 +1846,8 @@ impl HostHeap {
 
     /// Direct slice of cached raw-buffer shifts for hoisting across table loops
     /// (vodka f50e8b76).
+    // Same Wave 3 dependency as `slot_meta` above.
+    #[allow(dead_code)]
     #[inline]
     pub(crate) fn shifts_held(&self) -> Option<&[std::sync::atomic::AtomicU8]> {
         self.shifts.as_ref().map(|s| s.1.held.as_ref())
