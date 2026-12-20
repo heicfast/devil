@@ -2083,7 +2083,9 @@ pub(crate) const HITCH_REFLEX: usize = 6;
 pub(crate) const HITCH_FRAME_WAIT: usize = 7;
 pub(crate) const HITCH_HEAPFEED: usize = 8;
 pub(crate) const HITCH_PSO_WAIT: usize = 9;
-static HITCH_US: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// Measured adaptive pacer holds, reported separately from the native cap wait Reflex uses.
+pub(crate) const HITCH_ADAPTIVE_WAIT: usize = 10;
+static HITCH_US: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
 static HITCH_DRAWN_PREV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Counted with the reports off too: [`crate::reflex::frame_load`] reads
@@ -17467,6 +17469,7 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    adaptive_wait_us: u64,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -17487,6 +17490,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            adaptive_wait_us: 0,
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -17502,6 +17506,7 @@ impl Meter {
     /// one time to the next.
     fn intervals_line(&mut self) {
         let mut times = std::mem::take(&mut self.intervals);
+        let adaptive_wait_us = std::mem::take(&mut self.adaptive_wait_us);
         if times.len() >= 2 {
             let mut steps: Vec<u32> = times.windows(2).map(|w| w[0].abs_diff(w[1])).collect();
             times.sort_unstable();
@@ -17510,6 +17515,7 @@ impl Meter {
                 f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
             };
             tracing::info!(
+                adaptive_wait_us = (adaptive_wait_us != 0).then_some(adaptive_wait_us),
                 "times between presents over {} frames: shortest {:.1} ms, median {:.1}, 95th percentile {:.1}, 99th \
                  {:.1}, longest {:.1}; change from one to the next: median {:.1} ms, 95th percentile {:.1}, largest {:.1}; \
                  total interval {} us",
@@ -17557,6 +17563,7 @@ impl Meter {
             // The opt-in frame-times CSV (`crate::frametimes`): one row per
             // presented frame, for 1% lows the per-second average hides.
             crate::frametimes::note(now, now - before);
+            self.adaptive_wait_us += h_us[HITCH_ADAPTIVE_WAIT];
             crate::reflex::frame_load(crate::reflex::Load {
                 gpu_wait_us: h_us[HITCH_GPU_WAIT],
                 present_us: h_us[HITCH_PRESENT],
@@ -17575,6 +17582,7 @@ impl Meter {
                     thin_wait_ms = format_args!("{:.1}", h_us[HITCH_THIN_WAIT] as f64 / 1e3),
                     reflex_ms = format_args!("{:.1}", h_us[HITCH_REFLEX] as f64 / 1e3),
                     frame_wait_ms = format_args!("{:.1}", h_us[HITCH_FRAME_WAIT] as f64 / 1e3),
+                    pace_wait_ms = (h_us[HITCH_ADAPTIVE_WAIT] != 0).then_some(h_us[HITCH_ADAPTIVE_WAIT] as f64 / 1e3),
                     heapfeed_ms = format_args!("{:.1}", h_us[HITCH_HEAPFEED] as f64 / 1e3),
                     pso_wait_ms = format_args!("{:.1}", h_us[HITCH_PSO_WAIT] as f64 / 1e3),
                     copies_ms = format_args!("{:.1}", copies[0] as f64 / 1e3),

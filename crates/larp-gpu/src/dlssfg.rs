@@ -2064,6 +2064,14 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
     said
 }
 
+/// Whether frame generation is actively configured for this session
+/// (vodka's `dlssfg::live::OBSERVED.generating()` equivalent; the fork's
+/// only generators are DLSS-G and its Mvfg ring). The flip clock's pacer
+/// suspends base-flip holds while this holds.
+pub(crate) fn generating() -> bool {
+    GENERATED_EACH.load(Relaxed) >= 2 && RUNNING.load(Relaxed) != 0
+}
+
 /// Streamline's frame generation off, its resources kept.
 fn streamline_off() {
     crate::streamline::dlssg(false, 1);
