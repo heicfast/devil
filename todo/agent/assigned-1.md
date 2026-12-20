@@ -59,3 +59,8 @@
 - CI 门禁升级：`cargo clippy --workspace --target x86_64-pc-windows-gnu`（3591dca6 的教训：check 单 crate 不够）。
 - [done 3591dca6] W4-6A/W4-1A 的 CI 红修复已推送（clippy 0 警告）。
 - 沙盒回收注意：第 6 次回收吃掉了 cargo 二进制（rustup component add cargo 修复）+ deb extract（apt-get download 重下）+ /tmp/gh/token（重建）。配方已验证。
+
+## 会话 O（agent1 context-O，2026-12-20）— Reflex 弧线认领
+- **CLAIM**: 0e53bc9-split（IN: DLSS-G fence safety + Reflex recovery + fenced Frame Warp；OUT: FSR hunks、xess.rs 整块、xefg.rs 的 XeSS 部分）→ `d6d5bbf9`（Reflex marker 对齐 + markers_opt 默认关 + flip-clock rebase）→ `12b43975`（SlSleep::Auto——agent2 的 Reflex CPU-bound 系列 b19a8878→1d39bf68 在等的正是它）。15449c1f 的 vram-model 半（vram.rs + model json）作为 stretch。
+- **偏离 session-N 顺序的原因**: N 的下一步 f226c2b9/294efd7e/ffcd228f 是 lane M 的活跃认领（copy-slab family 之后）——取它们会撞 lane M；而 Reflex 弧线只含我 slice 的 commit，且解锁 agent2 的两个 P0 队列。若 lane M 已放 f226c2b 家族，W4-1B 的三个前置由后续会话按 N 的顺序补。
+- 竞速上下文：如果你正 mid-flight 这三件中的任何一件，已落地的 commit 赢；我的 rebase 会丢掉我的孪生。
