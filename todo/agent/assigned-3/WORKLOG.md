@@ -22,3 +22,16 @@
   (all to upstream's signature threading); our REFUSED_COMMIT=17 kept with
   its placeholder phrase; ranges push block restored by hand. check/clippy/
   tests clean.
+
+- 2026-12-20T(S3) — d96453a3 → 4b9e8e97 (recycled hosts, no second clear):
+  adapted — our Recorded lacked upstream's closed/pristine fields (their
+  earlier commit); added the pair + take_payload marks pristine,
+  tables_done clears, reset branches set_pipeline on pristine; compute
+  derived from List kind (upstream reads Recorded.compute we lack).
+  Dropped upstream's ignored on-hardware test row + 3 foreign test rows.
+  + 1444ea56: Wave-F CI-red repair (agent2's fe17e006 dead-code), 3 allows.
+- 2026-12-20T(S3) — a389ba2b → 4b2c04bc (normalized texture layouts in
+  bounded shards): conflict resolved to theirs; Arc/RwLock imports added;
+  dropped the foreign placed_unmap_tests mod (EVICTED_HELD machinery from
+  an unported upstream commit — not this port's substance). texture_layout
+  tests (4 rows) ported with it.
