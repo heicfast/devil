@@ -808,6 +808,10 @@ pub(crate) struct State {
     heap_use_notes: smallvec::SmallVec<[usize; 16]>,
     /// Environment draw flags, read once (vodka f50e8b76: cache DrawFlags on State).
     flags: DrawFlags,
+    /// Pinned indirect argument/count shadows, reused across consecutive
+    /// `execute_indirect` draws (vodka f50e8b76: pin Shadow Arcs on State).
+    indirect_args_pin: Option<IndirectPin>,
+    indirect_count_pin: Option<IndirectPin>,
 }
 
 const BUNDLE_KEY_INLINE: usize = 8;
@@ -1146,6 +1150,83 @@ impl Memo {
         // Index and indirect inputs already drop the draw on either miss.
         self.find_ref(address, len, asker).ok().flatten().cloned()
     }
+
+    /// The copy `crate::shadow::find` gives for an indirect input, pinned on
+    /// `State` across draws: a consecutive `execute_indirect` reading the
+    /// same span reuses the `Arc` without atomic refcount traffic
+    /// (vodka f50e8b76).
+    fn take_indirect(
+        &mut self,
+        pin: &mut Option<IndirectPin>,
+        address: u64,
+        len: u64,
+        asker: Asker,
+    ) -> Option<IndirectShadow> {
+        if let Some(fed) = crate::heapfeed::copy_holding(address, len) {
+            return Some(IndirectShadow::Fed(fed));
+        }
+        let end = address.checked_add(len.max(1))?;
+        let seq = crate::descriptor::stage::seq();
+        let frame = crate::frame::current();
+        if let Some(p) = pin.as_ref()
+            && p.matches(seq, frame, address, end)
+        {
+            p.shadow.used_again();
+            return Some(IndirectShadow::Pinned(pin.take().unwrap()));
+        }
+        let shadow = self.find_ref(address, len, asker).ok().flatten()?.clone();
+        // `find_ref` places real spans at MRU slot 0 (`self.range_bounds[0]`).
+        if self.range_count > 0
+            && self.seq == seq
+            && self.frame == frame
+            && let (from, until, entry_end) = self.range_bounds[0]
+            && from <= address
+            && address < until
+            && end <= entry_end
+        {
+            return Some(IndirectShadow::Pinned(IndirectPin { seq, frame, from, until, entry_end, shadow }));
+        }
+        Some(IndirectShadow::Owned(shadow))
+    }
+}
+
+/// Pinned `Shadow` span kept on [`State`] so consecutive `execute_indirect`
+/// draws reading the same indirect argument or count buffer reuse the `Arc`
+/// via `Option::take()` without atomic refcount increment/decrement traffic
+/// (vodka f50e8b76).
+struct IndirectPin {
+    seq: u64,
+    frame: u64,
+    from: u64,
+    until: u64,
+    entry_end: u64,
+    shadow: std::sync::Arc<crate::shadow::Shadow>,
+}
+
+impl IndirectPin {
+    #[inline]
+    fn matches(&self, seq: u64, frame: u64, address: u64, end: u64) -> bool {
+        self.seq == seq && self.frame == frame && self.from <= address && address < self.until && end <= self.entry_end
+    }
+}
+
+enum IndirectShadow {
+    Fed(&'static std::sync::Arc<crate::shadow::Shadow>),
+    Pinned(IndirectPin),
+    Owned(std::sync::Arc<crate::shadow::Shadow>),
+}
+
+impl std::ops::Deref for IndirectShadow {
+    type Target = std::sync::Arc<crate::shadow::Shadow>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Fed(s) => s,
+            Self::Pinned(p) => &p.shadow,
+            Self::Owned(s) => s,
+        }
+    }
 }
 
 /// Diagnostics builds: every kept answer
@@ -1391,7 +1472,7 @@ impl PromotedTableSlot {
     }
 }
 
-const PROMOTED_STAGE_SETS: usize = 64;
+const PROMOTED_STAGE_SETS: usize = 128;
 
 /// Why a promoted table view resolved to a null slot.
 ///
@@ -1465,7 +1546,12 @@ struct PendingStage {
     epoch: PromotedStageEpoch,
     tables: [PromotedTableSnapshot; PROMOTED_STAGE_MAX_TABLES],
     table_count: u8,
-    args: [PromotedStageArg; PROMOTED_STAGE_MAX_ARGS],
+    /// `MaybeUninit` so `new` costs no per-draw stack zero-fill
+    /// (vodka f50e8b76); `push` writes the live prefix.
+    args: [std::mem::MaybeUninit<PromotedStageArg>; PROMOTED_STAGE_MAX_ARGS],
+    /// Whether any argument reads indirect-epoch-protected state
+    /// (CBV/SRV); table-only stages survive indirect epoch bumps.
+    tracks_indirect_epoch: bool,
     srv_table_len: u8,
     total_len: u8,
     all_steady: bool,
@@ -1481,22 +1567,33 @@ impl PendingStage {
             epoch,
             tables,
             table_count,
-            args: [PromotedStageArg::default(); PROMOTED_STAGE_MAX_ARGS],
+            args: [const { std::mem::MaybeUninit::uninit() }; PROMOTED_STAGE_MAX_ARGS],
+            tracks_indirect_epoch: false,
             srv_table_len: 0,
             total_len: 0,
             all_steady: true,
         }
     }
 
+    /// The arguments resolved so far, as a plain slice; the fixed array is
+    /// `MaybeUninit`, so only the live prefix may be read.
+    #[inline]
+    fn args_slice(&self) -> &[PromotedStageArg] {
+        // SAFETY: `push` wrote every entry below `total_len`; nothing reads
+        // past it.
+        unsafe { self.args[..usize::from(self.total_len)].assume_init_ref() }
+    }
+
     /// Record the next argument. SRV and table arguments precede the CBVs.
     #[inline]
     fn push(&mut self, arg: PromotedStageArg, steady: bool) {
         self.all_steady &= steady;
-        self.args[usize::from(self.total_len)] = arg;
+        self.args[usize::from(self.total_len)].write(arg);
         self.total_len += 1;
         if arg.kind != Arg::Cbv {
             self.srv_table_len = self.total_len;
         }
+        self.tracks_indirect_epoch |= matches!(arg.kind, Arg::Cbv | Arg::Srv);
     }
 }
 
@@ -1547,6 +1644,10 @@ struct PromotedStageEntry {
     stage_ptr: usize,
     pso_raw: usize,
     compute: bool,
+    /// The indirect epoch this entry was cached under; only consulted when
+    /// `tracks_indirect_epoch` (vodka f50e8b76 decouples table-only entries).
+    indirect_epoch: u64,
+    tracks_indirect_epoch: bool,
     table_count: u8,
     srv_table_len: u8,
     total_len: u8,
@@ -1700,7 +1801,20 @@ impl PromotedStageCache {
 
     #[inline]
     fn sync_epoch(&mut self, epoch: PromotedStageEpoch) {
-        if self.epoch != epoch || self.generation == 0 {
+        // The indirect epoch moves for every storing draw; entries that read
+        // epoch-protected state compare against their own recorded epoch in
+        // `lookup`, so the other fields alone invalidate the cache here
+        // (vodka f50e8b76: table-only entries survive indirect epoch bumps).
+        if self.epoch.list_id != epoch.list_id
+            || self.epoch.refresh_epoch != epoch.refresh_epoch
+            || self.epoch.stage_seq != epoch.stage_seq
+            || self.epoch.stage_moved != epoch.stage_moved
+            || self.epoch.texture_writes != epoch.texture_writes
+            || self.epoch.objects_emptied != epoch.objects_emptied
+            || self.epoch.live_serial != epoch.live_serial
+            || self.epoch.heap_key != epoch.heap_key
+            || self.generation == 0
+        {
             self.epoch = epoch;
             self.bump_generation();
         }
@@ -1740,11 +1854,13 @@ impl PromotedStageCache {
         let set_idx = promoted_stage_set(stage_ptr);
         let set = &mut sets[set_idx];
         let generation = self.generation;
+        let indirect_epoch = self.epoch.indirect_epoch;
         for (way_idx, entry) in set.ways.iter().enumerate() {
             if entry.generation == generation
                 && entry.stage_ptr == stage_ptr
                 && entry.pso_raw == pso_raw
                 && entry.compute == compute
+                && (!entry.tracks_indirect_epoch || entry.indirect_epoch == indirect_epoch)
                 && entry.matches_tables(roots, table_slots)
             {
                 set.mru = way_idx as u8;
@@ -1780,6 +1896,14 @@ impl PromotedStageCache {
         {
             return false;
         }
+        // Copy the live argument prefix out first: the entry's plain array
+        // keeps the replay path a plain read (vodka f50e8b76's MaybeUninit
+        // stays on `PendingStage`, the per-draw accumulator).
+        let total = usize::from(pending.total_len);
+        let mut args = [PromotedStageArg::default(); PROMOTED_STAGE_MAX_ARGS];
+        args[..total].copy_from_slice(pending.args_slice());
+        let indirect_epoch = pending.epoch.indirect_epoch;
+        let tracks_indirect_epoch = pending.tracks_indirect_epoch;
         self.sync_epoch(pending.epoch);
         self.insert(PromotedStageEntry {
             generation: 0,
@@ -1787,11 +1911,13 @@ impl PromotedStageCache {
             stage_ptr,
             pso_raw,
             compute,
+            indirect_epoch,
+            tracks_indirect_epoch,
             table_count: pending.table_count,
             srv_table_len: pending.srv_table_len,
             total_len: pending.total_len,
             tables: pending.tables,
-            args: pending.args,
+            args,
         });
         true
     }
@@ -4705,6 +4831,8 @@ impl State {
             const_raw_srv,
             // Process-wide environment flags never change; no reset needed.
             flags: _,
+            indirect_args_pin,
+            indirect_count_pin,
         } = self;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
@@ -4819,6 +4947,8 @@ impl State {
         *heap_pass_owed = 0;
         *heap_pass_heap = 0;
         heap_use_notes.clear();
+        *indirect_args_pin = None;
+        *indirect_count_pin = None;
     }
 
     /// Flushes buffered COM holds into `list`'s deferred holds under one lock
@@ -11686,14 +11816,17 @@ impl State {
             return false;
         }
         let (arguments, len, count) = (records.address, records.bytes, records.counter);
-        let Some(args) = self.memo.find(arguments, len, Asker::Indirect) else {
+        let Some(args) = self.memo.take_indirect(&mut self.indirect_args_pin, arguments, len, Asker::Indirect) else {
             setup_failed("arguments outside title buffers");
             return false;
         };
         let counter = match count {
-            Some(at) => match self.memo.find(at, 4, Asker::Indirect) {
+            Some(at) => match self.memo.take_indirect(&mut self.indirect_count_pin, at, 4, Asker::Indirect) {
                 Some(s) => Some((s, at)),
                 None => {
+                    if let IndirectShadow::Pinned(pin) = args {
+                        self.indirect_args_pin = Some(pin);
+                    }
                     setup_failed("count outside title buffers");
                     return false;
                 }
@@ -11950,6 +12083,14 @@ impl State {
             inc_dispatched();
         } else {
             inc_drawn();
+        }
+        // Re-pin what take_indirect took: consecutive indirect draws on the
+        // same spans reuse the Arcs (vodka f50e8b76).
+        if let IndirectShadow::Pinned(pin) = args {
+            self.indirect_args_pin = Some(pin);
+        }
+        if let Some((IndirectShadow::Pinned(pin), _)) = counter {
+            self.indirect_count_pin = Some(pin);
         }
         true
     }
@@ -14725,6 +14866,8 @@ mod promoted_stage_cache_tests {
             stage_ptr,
             pso_raw,
             compute,
+            indirect_epoch: state.promoted_stage_cache.epoch.indirect_epoch,
+            tracks_indirect_epoch: true,
             table_count: 1,
             srv_table_len: 1,
             total_len: 2,
@@ -15079,6 +15222,58 @@ mod promoted_stage_cache_tests {
         crate::descriptor::create_cbv(std::ptr::null(), &[0x2000, 0, 256, 0], handle);
         assert!(!persistent_tables_unchanged(&entry.tables[..1]));
         assert!(!hit(&mut state));
+    }
+
+    #[test]
+    fn promoted_stage_cache_table_only_survives_indirect_epoch_while_cbv_srv_invalidates() {
+        // vodka f50e8b76: a stage whose only argument is a table reads
+        // nothing the indirect epoch protects, so a bump that invalidates
+        // CBV/SRV-tracking entries leaves it warm.
+        let mut state = State::default();
+        state.set_table_noted(false, 0, 0x2000, Some(0xAA));
+        let base = make_epoch();
+        state.promoted_stage_cache.sync_epoch(base);
+
+        let roots = &state.graphics;
+        let table_slots = &state.table_slots[0];
+        let snap = snapshot_table_slot(roots, table_slots, 0).expect("described table slot");
+        let mut tables = [PromotedTableSnapshot::default(); PROMOTED_STAGE_MAX_TABLES];
+        tables[0] = snap;
+        let mut args = [PromotedStageArg::default(); PROMOTED_STAGE_MAX_ARGS];
+        args[0] = PromotedStageArg { value: 0x2000, param: 1, kind: Arg::Table };
+        state.promoted_stage_cache.insert(PromotedStageEntry {
+            generation: 0,
+            promoted_srv_shifts: 0,
+            stage_ptr: 0x5000,
+            pso_raw: 0x9000,
+            compute: false,
+            indirect_epoch: base.indirect_epoch,
+            tracks_indirect_epoch: false,
+            table_count: 1,
+            srv_table_len: 1,
+            total_len: 1,
+            tables,
+            args,
+        });
+        let mut after_draw = base;
+        after_draw.indirect_epoch += 1;
+        state.promoted_stage_cache.sync_epoch(after_draw);
+        assert!(state
+            .promoted_stage_cache
+            .lookup(0x5000, 0x9000, false, roots, table_slots)
+            .is_some(), "table-only entry survives an indirect epoch bump");
+
+        // The same bump invalidates an entry that tracks (Srv + Cbv args).
+        state
+            .promoted_stage_cache
+            .insert(make_entry(&state, 0x6000, 0x9000, false, 0, 0, 0x1000, 0x2000));
+        let mut after_next = after_draw;
+        after_next.indirect_epoch += 1;
+        state.promoted_stage_cache.sync_epoch(after_next);
+        assert!(state
+            .promoted_stage_cache
+            .lookup(0x6000, 0x9000, false, roots, table_slots)
+            .is_none(), "tracking entry misses after a further bump");
     }
 
     #[test]
