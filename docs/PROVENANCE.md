@@ -1228,3 +1228,30 @@ Fork-side repairs of the same session:
 - host.rs/list.rs/thin.rs/draw.rs/buffers.rs/manifest.rs/ownedslab.rs (f226c2b9 twin 562cfb48): async close (LARP_DEFER_CLOSE + closing::State Parked/Closing), CBV scratch revalidation (cbv_epoch/CachedCbv/const_raw_srv on our 4-tuple key), idle bind/indirect trims, driver labels logging; sweep() adapted to single-`now` slab with Now.last_used.
 - indirect.rs + draw.rs (ffcd228f twin f83d749e): GPU-3 bound_split bypass + split_extent/texture/buffer/groups + adaptive_split gating.
 - draw.rs (654a4264): CI-red — 294efd7e-family test rows excised (return with that port).
+
+## Session (agent2 continuation, 2026-12-20, day-2 lane: RT guards + Lists rework)
+
+- `c1f5b499` — vodka `d6710c42` (+ `6405195e`'s launcher-side hash intent,
+  covered by our pin-fallback scheme): triangle-only rayquery reads guarded
+  at 38 sites in 13 replacement shaders. 26 conflicted hunks resolved to
+  upstream's restructured full guard (supersedes our partial #3699 split
+  from `4bf8d9e4`); guard-site parity 42/42 verified; fork heap adaptations
+  (NULL_SLOT/view_heap_layout) preserved outside every hunk. The 13 DXIL
+  hash rows refresh when our artifacts rebuild (shipped_replacements gate).
+- `baccb200` — gate repair: the six stale/red-from-birth source pins in
+  v072_cache_compat recomputed with the suite's own algorithm
+  (cross-validated Rust↔Python; the committed constants had never matched
+  any tree — ad-hoc-tool drift; per-pin staling attributions in the commit).
+- `f998771f` — vodka `f50e8b76` wave 1: indirect_epoch gating on
+  stores||replaced (bind/dispatch/dispatch_mesh/execute_indirect),
+  DrawFlags on State (our 4-flag subset), one-call HostHeap::copy_bundle.
+- `088d81ef` — vodka `f50e8b76` wave 2: Memo::take_indirect + State-pinned
+  indirect Shadow Arcs (monolith-preserving adaptation; stage::seq() for
+  upstream's buffer_seq()), PromotedStageCache decoupled from
+  indirect_epoch with MaybeUninit PendingStage + SETS 128 + the new
+  table-only survival test.
+- `32f88126` — vodka `f50e8b76` wave 2.5: PromotedTake::Direct(Box<View>)
+  (stage::Got stays unboxed by documented fork decision),
+  DecodedRecord::Constant fast path in list_entry (our 2-tuple At shape),
+  AtomicPtr<Page> stage::Table + AtomicU8 flag tri-states. Deferred halves
+  and symbol translations: todo/agent/assigned-2/f50e8b76-mechanism-map.md.
