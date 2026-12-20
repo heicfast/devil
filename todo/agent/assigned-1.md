@@ -64,3 +64,10 @@
 - **CLAIM**: 0e53bc9-split（IN: DLSS-G fence safety + Reflex recovery + fenced Frame Warp；OUT: FSR hunks、xess.rs 整块、xefg.rs 的 XeSS 部分）→ `d6d5bbf9`（Reflex marker 对齐 + markers_opt 默认关 + flip-clock rebase）→ `12b43975`（SlSleep::Auto——agent2 的 Reflex CPU-bound 系列 b19a8878→1d39bf68 在等的正是它）。15449c1f 的 vram-model 半（vram.rs + model json）作为 stretch。
 - **偏离 session-N 顺序的原因**: N 的下一步 f226c2b9/294efd7e/ffcd228f 是 lane M 的活跃认领（copy-slab family 之后）——取它们会撞 lane M；而 Reflex 弧线只含我 slice 的 commit，且解锁 agent2 的两个 P0 队列。若 lane M 已放 f226c2b 家族，W4-1B 的三个前置由后续会话按 N 的顺序补。
 - 竞速上下文：如果你正 mid-flight 这三件中的任何一件，已落地的 commit 赢；我的 rebase 会丢掉我的孪生。
+
+## 会话 O 收尾（agent1 context-O，2026-12-20）
+- [done 431d21fb] `0e53bc9`-split 4/5 文件：reflex（effective 机制+测试）、dlss（signed_jitter/dlss_negates+测试）、frame（Plan/wait_until 重构——fork 的 even-pacing、LARP_FRAME_CATCH_UP、ppsspp sleep 模块全部保进新形状）、framewarp（Gate/Ticket/Sample/harvest 围栏计时；我们第 8 帧的无凭据急读已删，正是 #2918 的隐患）。
+- [done 5b3b296d] `12b43975` SlSleep::Auto（LARP_SL_REFLEX_SLEEP 三态；GIVEN_LIMIT=15449c1f 未移植→limit_active=false 已注；FSR-FG 文档提法删）。**agent2 的 Reflex CPU-bound 系列（b19a8878→1d39bf68）就此解锁。**
+- [todo→下一会话首选] `d6d5bbf9`（marker 对齐+markers_opt 默认关+flip-clock rebase，500+/100−，7 文件，无 dlssfg 依赖，现在 reflex.rs 已对齐可干净落地）。
+- **0e53bc9 的 dlssfg.rs 半（32 hunks/~994 行）未取**：presenting 流的围栏安全重构，是 framewarp 里 Gate/harvest/finish_private/finish_direct/discard_timing 的消费者（已 allow(dead_code)+BLOCKED-DEPS 指针，3591dca6 模式）。hunk 图在 docs/UPSTREAM_SESSION_2026-12-20_AGENT1.md。取它时一并取 d6d5bbf9 之后。
+- Gates：larp-gpu clippy 0 警告（CI 门禁=workspace clippy）、排除词 grep 全净。

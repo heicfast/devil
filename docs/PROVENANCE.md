@@ -1207,3 +1207,17 @@ Fork-side repairs of the same session:
 - shadow.rs + watch.rs (678e7191, b8671759 = #4270 by @Finesse9x selective): FastSet/FastMap, no SipHash.
 - overlay/canvas + overlay.rs (1444ea56) + descriptor/host.rs (61a2cc43): CI-red allows for in-flight waves.
 - README: PengVIn + larp-more-better credit rows (386f3a4e).
+
+## Session agent1-O (2026-12-20, day-1 Reflex arc)
+
+- `431d21fb` — vodka `0e53bc9` (split, 4-of-5 files): reflex.rs effective
+  machinery (reserved/force pinned false — the XeSS XeLL sources do not
+  exist here), dlss.rs signed_jitter/dlss_negates (FSR/XeSS disjuncts
+  fixed false), frame.rs Plan/wait_until with the fork's even-pacing +
+  catch_up + ppsspp-sleep preserved inside the new shape, framewarp.rs
+  Gate/Ticket/Sample/harvest with the eager unproven timer read removed.
+  xess.rs untouched (excluded whole); xefg.rs untouched (XeSS); the
+  dlssfg.rs half documented as follow-up.
+- `5b3b296d` — vodka `12b43975`: SlSleep::Auto. limit_active pinned false
+  (GIVEN_LIMIT is 15449c1f's, unported); upstream's FSR-FG doc mention
+  dropped. Unblocks agent2's day-2 Reflex CPU-bound series.
