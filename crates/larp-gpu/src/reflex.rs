@@ -150,7 +150,14 @@ pub fn set(mode: Mode) {
 
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
-    let wanted = WANTED.load(Relaxed);
+    let (wanted, paused) = effective_now();
+    if paused {
+        return if WANTED.load(Relaxed) != Mode::Off as u8 {
+            "Paused while another latency owner runs its own pacer.".to_owned()
+        } else {
+            String::new()
+        };
+    }
     if GIVEN.load(Relaxed) != wanted {
         return "Given to the driver at the title's next frame.".to_owned();
     }
@@ -173,13 +180,30 @@ enum Backend {
 /// Effective Reflex mode: while NVIDIA DLSS Frame Generation through
 /// Streamline is enabled, promote `Off` to `On` because DLSS-G requires
 /// Reflex.
-fn wanted_now() -> u8 {
-    let wanted = WANTED.load(Relaxed);
-    if wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted() {
-        Mode::On as u8
+fn effective(wanted: u8, reserved: bool, force: bool, dlss: bool) -> (u8, bool) {
+    if reserved && !force {
+        (Mode::Off as u8, true)
+    } else if wanted == Mode::Off as u8 && dlss {
+        (Mode::On as u8, false)
     } else {
-        wanted
+        (wanted, false)
     }
+}
+
+fn effective_now() -> (u8, bool) {
+    let wanted = WANTED.load(Relaxed);
+    // Upstream's `reserved` source is Intel XeSS FG's XeLL pacer
+    // (`crate::xefg::reserves_latency()`), with `LARP_REFLEX_WITH_XEFG` as
+    // the override — both excluded here: this fork carries no XeSS frame
+    // generator, and DLSS-G goes through Streamline, which is Reflex's own
+    // backend, so nothing else ever reserves latency. The pair stays in the
+    // signature so the pause machinery (kept for shape) cannot lie.
+    effective(wanted, false, false,
+        wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted())
+}
+
+fn wanted_now() -> u8 {
+    effective_now().0
 }
 
 /// The calls while the mode is on. A change of what is asked for is given
@@ -570,4 +594,21 @@ pub(crate) fn line() {
         NOT_RUN.swap(0, Relaxed),
         REFUSED.swap(0, Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_applies_the_pause_and_the_streamline_promotion() {
+        for mode in [Mode::Off, Mode::On, Mode::Boost] {
+            let wanted = mode as u8;
+            assert_eq!(effective(wanted, true, false, false), (Mode::Off as u8, true));
+            assert_eq!(effective(wanted, true, true, false), (wanted, false));
+            assert_eq!(effective(wanted, false, false, true), (wanted, false));
+        }
+        assert_eq!(effective(Mode::Off as u8, false, false, true), (Mode::On as u8, false));
+        assert_eq!(effective(Mode::Off as u8, false, false, false), (Mode::Off as u8, false));
+    }
 }

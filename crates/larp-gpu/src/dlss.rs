@@ -948,6 +948,19 @@ fn preset_name(preset: u32) -> String {
     }
 }
 
+/// Whether the DLSS backend negates its jitter: NGX says so and no other
+/// upscaler was dispatched for this pass. (Upstream also consults FSR and
+/// XeSS dispatch here — neither exists in this fork, so their disjuncts
+/// are fixed `false`.)
+fn dlss_negates(ngx: Option<bool>) -> bool {
+    ngx == Some(true)
+}
+
+/// The jitter, negated when `negate`.
+pub(crate) fn signed_jitter(jitter: [f32; 2], negate: bool) -> [f32; 2] {
+    if negate { [-jitter[0], -jitter[1]] } else { jitter }
+}
+
 /// `LARP_DLSS_JITTER=negate`, trimmed and case-insensitive (Legend
 /// 7f1a213: whitespace or CRLF around the word used to disable it).
 fn parse_negate_jitter(value: Option<&str>) -> bool {
@@ -2135,10 +2148,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let (color, depth, vectors, exposure, out) =
         (resource(0x18), resource(0x48), resource(0x78), resource(0xA8), resource(0x138));
     let title_mask = resource(MASK_OFFSET);
-    let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
-    if NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
-        jitter = [-jitter[0], -jitter[1]];
-    }
+    let jitter = signed_jitter(
+        [read(desc, 0x168), read(desc, 0x16C)],
+        dlss_negates(NGX.get().map(|ngx| ngx.negate_jitter)),
+    );
     let scale: [f32; 2] = [read(desc, 0x170), read(desc, 0x174)];
     let render: [u32; 2] = [read(desc, 0x178), read(desc, 0x17C)];
     let upscale: [u32; 2] = [read(desc, 0x180), read(desc, 0x184)];
@@ -2463,6 +2476,18 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jitter_overrides_apply_only_to_the_selected_backend() {
+        let j = [0.25, -0.5];
+        for ngx in [None, Some(false), Some(true)] {
+            // (Upstream walks the FSR/XeSS dispatch combinations too; this
+            // fork has only DLSS, so the pair is fixed.)
+            let parsed = super::signed_jitter(j, super::dlss_negates(ngx));
+            let flip = ngx == Some(true);
+            assert_eq!(parsed, if flip { [-0.25, 0.5] } else { j });
+        }
+    }
+
     use super::{
         Console, DLSS, OWN, QUALITY, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,

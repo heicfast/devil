@@ -1589,7 +1589,7 @@ fn skip_new(p: &Pending, frame: u64) {
 /// Pipelines new to the cache whose draws were skipped while a worker made
 /// them ([`skips_new`]), and those made since.
 static SKIPPED_NEW: AtomicU64 = AtomicU64::new(0);
-#[allow(dead_code)]#[allow(dead_code)] // W4-1B / skip-new callers land with their commits
+#[allow(dead_code)] // W4-1B / skip-new callers land with their commits
 static SKIPPED_NEW_MADE: AtomicU64 = AtomicU64::new(0);
 
 /// Says, for the first 16 and then at each power of two, how long draws
