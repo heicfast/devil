@@ -16,3 +16,9 @@
   lane (skuzadev commits a0a9777c/137c7448/b4fa0828, clean cherry-picks with
   trailers) — their day-2 Wave-D roadmap claimed the trio in their push window
   before my roadmap landed. Struck from my queue; no double-port. My 20 → 17.
+
+- 2026-12-20T(S3) — c21b51c3 → e95bc2b5 (pager slots out of reuse during
+  storage writes, port of #4232): cherry-pick + 7 conflict resolutions
+  (all to upstream's signature threading); our REFUSED_COMMIT=17 kept with
+  its placeholder phrase; ranges push block restored by hand. check/clippy/
+  tests clean.
