@@ -806,6 +806,8 @@ pub(crate) struct State {
     heap_pass_heap: usize,
     /// Indices in the current pass's spans requiring notes outside the batch lock.
     heap_use_notes: smallvec::SmallVec<[usize; 16]>,
+    /// Environment draw flags, read once (vodka f50e8b76: cache DrawFlags on State).
+    flags: DrawFlags,
 }
 
 const BUNDLE_KEY_INLINE: usize = 8;
@@ -1831,9 +1833,27 @@ impl PromotedStageCache {
     }
 }
 
-fn promoted_stage_cache_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| opt_flag("LARP_PROMOTED_STAGE_CACHE"))
+/// Process-wide draw flags: environment OnceLocks, cached once on `State`,
+/// so per-draw hot paths read plain bools (vodka f50e8b76's `DrawFlags`,
+/// the four members this fork carries — the rest of the upstream set rides
+/// unported chains and follows them in).
+#[derive(Clone, Copy)]
+struct DrawFlags {
+    promoted_stage_cache: bool,
+    bundle_runs: bool,
+    bundle_subranges: bool,
+    array_views: bool,
+}
+
+impl Default for DrawFlags {
+    fn default() -> Self {
+        Self {
+            promoted_stage_cache: opt_flag("LARP_PROMOTED_STAGE_CACHE"),
+            bundle_runs: opt_flag("LARP_BUNDLE_RUNS"),
+            bundle_subranges: opt_flag("LARP_BUNDLE_SUBRANGES"),
+            array_views: opt_flag("LARP_ARRAY_VIEWS"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4683,6 +4703,8 @@ impl State {
             heap_pass_heap,
             heap_use_notes,
             const_raw_srv,
+            // Process-wide environment flags never change; no reset needed.
+            flags: _,
         } = self;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
@@ -6042,11 +6064,11 @@ impl State {
             None
         };
         #[cfg(feature = "diagnostics")]
-        let promoted_cache_on = promoted_stage_cache_enabled() && !crate::shows::stale_any();
+        let promoted_cache_on = self.flags.promoted_stage_cache && !crate::shows::stale_any();
         #[cfg(not(feature = "diagnostics"))]
-        let promoted_cache_on = promoted_stage_cache_enabled();
+        let promoted_cache_on = self.flags.promoted_stage_cache;
         let pso_raw = p.pso.as_raw() as usize;
-        let mut writes_buffers = false;
+        let mut writes_or_replaced = false;
         for stage in &p.stages {
             let t = stage.translated();
             let plan = &stage.plan;
@@ -6106,7 +6128,7 @@ impl State {
             // What the shader stores through root views and raw addresses is
             // copied back into title memory afterwards.
             let writes = t.stores;
-            writes_buffers |= writes;
+            writes_or_replaced |= writes || t.replaced;
             // Title memory by address: what the shader finds it by.
             let memory = if plan.memory {
                 // A shader that stores only through its views declares no copy of title memory
@@ -6568,7 +6590,7 @@ impl State {
         // Every stage binds snapshots from before this draw's writes. Only
         // advance after the last CBV/SRV lookup, so none survive into the
         // next draw. Dispatch advances its epoch when recorded.
-        if writes_buffers && !compute {
+        if writes_or_replaced && !compute {
             list.bump_indirect_epoch();
         }
         #[cfg(feature = "diagnostics")]
@@ -7207,7 +7229,6 @@ impl State {
     /// (`DispatchX` with the hardware's `USE_THREAD_DIMENSIONS`), else
     /// thread groups.
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
-        self.rect_indirect_cache = None;
         self.weather_count_seen(list);
         if crate::pipeline::is_skipped(self.pipeline as This) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
@@ -7281,7 +7302,13 @@ impl State {
                 }
             })
         });
-        list.bump_indirect_epoch();
+        if p.stages.iter().any(|s| {
+            let t = s.translated();
+            t.stores || t.replaced
+        }) {
+            self.rect_indirect_cache = None;
+            list.bump_indirect_epoch();
+        }
         match p.group_base {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -8090,7 +8117,6 @@ impl State {
     /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
     /// programs are one-dimensional).
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
-        self.rect_indirect_cache = None;
         if self.masked_out() {
             return;
         }
@@ -8118,7 +8144,6 @@ impl State {
             #[cfg(feature = "diagnostics")]
             let recorded = self.record_before(list, false, || format!("mesh {x}"));
             list.note_gpu_work();
-            list.bump_indirect_epoch();
             // SAFETY: an open list with everything set. List7 inherits DispatchMesh.
             unsafe { list.list7.DispatchMesh(x, 1, 1) };
             #[cfg(feature = "diagnostics")]
@@ -8996,10 +9021,9 @@ impl State {
                 format!("promoted table on pipeline {:#x}", self.pipeline)
             });
         }
-        static RUNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         // Each slot already has the same list lifetime as an individual
         // promoted table. All readability/ownership work above still runs.
-        if all && *RUNS.get_or_init(|| opt_flag("LARP_BUNDLE_RUNS"))
+        if all && self.flags.bundle_runs
             && let Some(first) = contiguous_bundle(&slots)
         {
             self.bundle_scratch = slots;
@@ -9012,10 +9036,9 @@ impl State {
             // A shorter table may start in the middle of an earlier
             // immutable copy. Match the full heap/kind tag and every slot
             // (including holes). Bound the scan even after a busy list.
-            static SUBRANGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let cached = self.bundle_cache.get(&BundleKey::from_slice(&slots)).copied().or_else(|| {
                 if count == 0 || self.bundle_cache.capacity() > 32
-                    || !*SUBRANGES.get_or_init(|| opt_flag("LARP_BUNDLE_SUBRANGES"))
+                    || !self.flags.bundle_subranges
                 {
                     return None;
                 }
@@ -9368,9 +9391,8 @@ impl State {
             return self.promoted_null(heap_key, host, encoded_shape, kind, PromotedNull::Missed, steady_out);
         }
 
-        static ARRAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let adapt = |actual| matches!((base_shape, actual), (7, 2) | (0x47, 0x42))
-            && *ARRAYS.get_or_init(|| opt_flag("LARP_ARRAY_VIEWS"));
+            && self.flags.array_views;
         // Fast path 2: staged descriptor in `HostHeap` (`stage::quick` 1-load check).
         if let Some((base, slots)) = staged_here
             && let Some(q) = stage::quick(&r)
@@ -11850,9 +11872,19 @@ impl State {
             self.observe_rr_dispatch(p);
             order_after(list, p);
         }
-        // Any dispatch/mesh or storing draw could modify indirect buffers read later.
-        if matches!(kind, DISPATCH | MESH) || p.stages.iter().any(|s| s.translated().stores) {
-            list.bump_indirect_epoch();
+        // Only buffer-storing or replaced pipelines can modify buffers read by
+        // subsequent draws. For graphics/mesh draws `bind` already bumped
+        // `indirect_epoch` when `writes_or_replaced` is true; compute dispatches
+        // bump here. Read-only mesh draws leave `indirect_epoch` intact so
+        // `PromotedStageCache`, `Sent`, and CBV caches stay warm.
+        let writes_buffers = p.stages.iter().any(|s| {
+            let t = s.translated();
+            t.stores || t.replaced
+        });
+        if writes_buffers {
+            if kind == DISPATCH {
+                list.bump_indirect_epoch();
+            }
             self.rect_indirect_cache = None;
         }
         list.note_gpu_work();
