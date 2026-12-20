@@ -421,7 +421,7 @@ mod tests {
             (16000, 10000, 0, S_OK), (3000, 1000, 2000, TIMEOUT), (3000, 9000, 0, TIMEOUT),
             (8000, 0, 8000, S_OK),
         ] {
-            let p = plan(us(8000), us(16000), 0, 0, us(limit), false).unwrap();
+            let p = plan(us(8000), us(16000), 0, 0, us(limit), false, false).unwrap();
             assert_eq!(p.hr, hr);
             let now = std::cell::Cell::new(epoch + us(8000 + delay));
             let (actual, late) = wait_until(epoch + p.target, || {
@@ -441,7 +441,7 @@ mod tests {
     fn polls_catch_up_replay_and_tokens() {
         let ms = Duration::from_millis;
         let check = |t, last, limit, replay| {
-            let p = plan(ms(t), ms(10), 0, last, ms(limit), replay).unwrap();
+            let p = plan(ms(t), ms(10), 0, last, ms(limit), replay, false).unwrap();
             (p.tick, p.hr, p.poll, p.planned)
         };
         assert_eq!(check(19, 0, 0, true), (2, TIMEOUT, true, ms(0)));
@@ -454,8 +454,8 @@ mod tests {
         assert!(!issues_token(ORIGIN, TIMEOUT, 0));
         assert!(issues_token(ORIGIN, TIMEOUT, TOKEN_ON_TIMEOUT));
         assert!(!issues_token(1, S_OK, TOKEN_ON_TIMEOUT));
-        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1), false).is_none());
-        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1), false).is_none());
+        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1), false, false).is_none());
+        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1), false, false).is_none());
     }
 
     #[test]
@@ -463,7 +463,7 @@ mod tests {
         for hz in [30, 40, 60, 120, 240] {
             let interval = Duration::from_micros((1_000_000 + hz / 2) / hz);
             for i in 0..500 {
-                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, false).unwrap();
+                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, false, false).unwrap();
                 assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
             }
         }
