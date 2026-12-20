@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
@@ -248,23 +249,115 @@ pub(crate) fn settle(resource: &ID3D12Resource) {
 
 fn wait_for(fence: &ID3D12Fence, value: u64) {
     let started = std::time::Instant::now();
-    // SAFETY: a null event waits synchronously. On failure, poll until
-    // completion or device removal (GetCompletedValue returns u64::MAX).
-    unsafe {
-        if fence
-            .SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default())
-            .is_err()
-        {
-            while fence.GetCompletedValue() < value {
-                std::thread::yield_now();
-            }
+    wait_for_untimed(fence, value);
+    TIMING[T_CPU_WAIT_US].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+}
+
+/// How long one wait for a paging fence lasts before it looks again. A
+/// null event would wait with no end, a spin would burn a core, both while
+/// the caller may hold a lock.
+const BEAT: Duration = Duration::from_millis(50);
+
+/// A wait past this is said (once).
+const SLOW: Duration = Duration::from_secs(1);
+
+#[derive(Debug, PartialEq)]
+enum Beat {
+    Done,
+    Retry,
+}
+
+/// One bounded wait: `wait` is given at most [`BEAT`] in milliseconds.
+/// [`Beat::Retry`] where the fence is still short of its value.
+fn beat(done: impl Fn() -> bool, wait: impl FnOnce(u32)) -> Beat {
+    if done() {
+        return Beat::Done;
+    }
+    wait(BEAT.as_millis() as u32);
+    if done() { Beat::Done } else { Beat::Retry }
+}
+
+/// An auto-reset event of this thread's for [`wait_for_untimed`], made once
+/// and kept for the thread's life.
+fn beat_event() -> Option<windows::Win32::Foundation::HANDLE> {
+    thread_local! {
+        // SAFETY: a plain creation.
+        static EVENT: Option<windows::Win32::Foundation::HANDLE> =
+            unsafe { windows::Win32::System::Threading::CreateEventW(None, false, false, None) }.ok();
+    }
+    EVENT.with(|e| *e)
+}
+
+fn wait_for_untimed(fence: &ID3D12Fence, value: u64) {
+    // SAFETY: a plain query (`u64::MAX` once the device is removed).
+    let done = || unsafe { fence.GetCompletedValue() } >= value;
+    if done() {
+        return;
+    }
+    let event = beat_event();
+    // SAFETY: a fence of ours and this thread's event.
+    let armed = event.filter(|&e| unsafe { fence.SetEventOnCompletion(value, e) }.is_ok());
+    let started = std::time::Instant::now();
+    let mut said = false;
+    while beat(done, |ms| match armed {
+        // SAFETY: this thread's event, waited a beat at most.
+        Some(e) => unsafe {
+            let _ = windows::Win32::System::Threading::WaitForSingleObject(e, ms);
+        },
+        None => std::thread::sleep(Duration::from_millis(1)),
+    }) == Beat::Retry
+    {
+        if !said && started.elapsed() >= SLOW {
+            said = true;
+            tracing::warn!(
+                value,
+                "residency: a texture's paging is past a second, still waiting (said once)"
+            );
         }
     }
-    TIMING[T_CPU_WAIT_US].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
 /// For the line of `crate::made`: textures made resident asynchronously,
 /// enqueues refused, views that waited, queue waits.
 pub(crate) fn async_counts() -> [u64; 4] {
     ASYNC_COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paging_wait_is_bounded_and_retries_on_a_never_signalled_fence() {
+        const INFINITE: u32 = u32::MAX;
+        // Never signalled (a null or lost event): one bounded wait, then retry.
+        let mut waits = Vec::new();
+        assert_eq!(beat(|| false, |ms| waits.push(ms)), Beat::Retry);
+        assert_eq!(waits, [BEAT.as_millis() as u32]);
+        assert!(waits.iter().all(|&ms| ms != INFINITE && ms <= 1000));
+        // Signalled during the beat.
+        let signalled = std::cell::Cell::new(false);
+        assert_eq!(
+            beat(|| signalled.get(), |_| signalled.set(true)),
+            Beat::Done
+        );
+        // Already complete: no wait at all.
+        waits.clear();
+        assert_eq!(beat(|| true, |ms| waits.push(ms)), Beat::Done);
+        assert!(waits.is_empty());
+    }
+
+    #[test]
+    fn failed_queue_wait_keeps_fallback_and_only_deduplicates_success() {
+        let mut waited = Vec::new();
+        let mut fallback = Vec::new();
+        let mut submit = |key, result| wait_once(&mut waited, key, &42, 7, &mut fallback, || result);
+        assert_eq!(submit(1, Err(-1)), Err(-1));
+        assert_eq!(submit(1, Ok(())), Ok(true));
+        assert_eq!(submit(1, Err(-2)), Ok(false));
+        assert_eq!(submit(2, Ok(())), Ok(true));
+        assert_eq!(waited, [1, 2]);
+        assert_eq!(fallback, [(42, 7)]);
+    }
+
 }
