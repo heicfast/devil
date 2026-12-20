@@ -377,6 +377,7 @@ pub fn run(
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::gi_lighting_grid(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
+    crate::gamefixes::install(&hash, image.base());
     crate::hooks::population(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());

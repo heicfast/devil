@@ -8,6 +8,7 @@ mod census;
 mod copyback;
 mod evidence;
 mod first_person_fov;
+mod gamefixes;
 mod heap_events;
 mod hooks;
 mod inspect;
