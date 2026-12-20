@@ -81,3 +81,5 @@ is closed to hit a number.
 
 
 | Agent-1 (bulk-mode, Dec-17 slice cont.) | 2026-12-20 | 2 heavy ports (f226c2b9, ffcd228f) + 1 CI-red repair; 294efd7e + bd4b7c71 deferred as a paired W4-1B session; roadmap file updated through 3 rebase collisions | — | UPSTREAM_SESSION_2026-12-20_AGENT1_BULK.md |
+
+| agent1-P (all-days cont.) | 2026-12-20 | 1 heavy port (d6d5bbf9 + its true prerequisites b9378de9-Frames/15449c1f-limit-half/12b43975-SlSleep-restored) → a38ad703 | — | Session P: the aborted d6d5bbf9 cherry-pick root-caused (it builds on b9378de9's 491-line Frames rework the fork never carried) and landed whole with the Limit half + the SlSleep machinery that 10ca4f95 silently dropped (a regression found: 5b3b296d's 131 lines removed by its rebase, unmentioned). Five-stage presentation markers, markers_opt off default, per-kind flip-clock rebase, LARP_PRESENT_MAX_INFLIGHT. Reflex CPU-bound series genuinely unblocked. Gap map: docs/UPSTREAM_GAP_2026-12-20.md. Records: UPSTREAM_SESSION_2026-12-20_AGENT1P.md, todo/agent/assigned-1/* |

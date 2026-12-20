@@ -1255,3 +1255,21 @@ Fork-side repairs of the same session:
   DecodedRecord::Constant fast path in list_entry (our 2-tuple At shape),
   AtomicPtr<Page> stage::Table + AtomicU8 flag tri-states. Deferred halves
   and symbol translations: todo/agent/assigned-2/f50e8b76-mechanism-map.md.
+
+## Agent-1 session P (2026-12-20, all-days continuation)
+
+- `a38ad703` — vodka `d6d5bbf9` with its true prerequisites: `b9378de9`'s
+  reflex.rs Frames half (491 lines the fork never carried — the
+  session-O "already carried" verdict covered that commit's other
+  halves only), `15449c1f`'s Streamline Reflex limit half
+  (LARP_SL_REFLEX_LIMIT/GIVEN_LIMIT/frame::interval_us), and `12b43975`'s
+  SlSleep machinery RESTORED (10ca4f95's rebase reconciliation silently
+  dropped 5b3b296d's 131 lines). Five-stage presentation markers
+  (pace-point SubmitEnd, title-DXGI-only PresentStart/End via
+  reflex_present_frame, present_finish retirement), markers_opt
+  default-off (tequila 0704de8a7e), per-kind event clocks + flip-clock
+  rebase LARP_FLIP_REBASE (tequila cbae3eddce), LARP_PRESENT_MAX_INFLIGHT.
+  Upstream's Script test suite + 6 rebase tests ride along. Excluded:
+  all crate::xefg/XeSS-XeLL arms (pure-shape reserved/force kept), FSR
+  presenting hunks. Gates: workspace win-gnu check 0, larp-gpu clippy -D
+  0 (default + diagnostics), tests build 0, exclusion grep 0 functional.
