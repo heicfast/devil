@@ -1176,3 +1176,21 @@ Fork-side repairs of the same session:
   fixture, MSRV-safe cpu_mip0 writes, the translator pin follow).
 - Baseline: the FP16 CI-red repair chain (session/wide-heap-fixes,
   9 commits 6a5d5722…2d023151) absorbed into main before the ports.
+
+## Session (agent2 context-B, 2026-12-20, overlay arc)
+
+- `3f1fd375` — vodka `fe17e006` (larp-overlay crate's interfaces): the
+  whole crate (canvas/geometry/notice/perf/settings/text/theme/widgets,
+  ab_glyph 0.2 + rasterizer + owned_ttf_parser in Cargo.lock), the
+  workspace member row, the larp-gpu dependency and overlay.rs glue.
+  Vendor-neutral by design ("No D3D12 or Windows"); exclusion grep clean.
+- `99a7ff86` — vodka `781a3c44` (shader cache identity): the overlay
+  dependency moved out of the workspace manifest (direct path with
+  upstream's identity comment). Our translator pin hashes
+  larp_shader::sources() + shader_cache.rs, not the manifest, so no pin
+  recompute was needed; the larp-hle row lands with the F9 v3 chain.
+- `fff9d818` (branch `session/overlay-v2-wip`) — vodka `47fa12ac`
+  (engine half; the v5 restyle excluded per fork-divergence): 90%
+  spliced, parked with the prerequisite map (Dec-16 `75aada96`
+  input machinery + `8792e784`'s default_scale) in the worklog. FSR,
+  XeSS and the day-1 vram-model paths stayed out of every splice.
