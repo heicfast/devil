@@ -188,6 +188,16 @@ struct Look {
     placed: u64,
 }
 
+/// Looks taken since the start. Separate from [`LOOKS`], which the log line
+/// resets.
+static SAMPLE: AtomicU64 = AtomicU64::new(0);
+
+/// The id of the last shared look: tells a new one apart without taking
+/// [`LOOK`] on every texture release.
+pub(crate) fn sample_id() -> u64 {
+    SAMPLE.load(Relaxed)
+}
+
 static LOOK: Mutex<Look> = Mutex::new(Look {
     frame: 0,
     at: None,
@@ -201,9 +211,14 @@ static LOOK: Mutex<Look> = Mutex::new(Look {
 /// look that gave them, plus copies admitted since. Ask the system on the
 /// first call of a frame and after [`HELD`] where none begins.
 fn look() -> (Option<Figures>, u64, u64) {
+    let l = locked_look();
+    (l.figures, l.heaps, l.placed)
+}
+
+fn locked_look() -> std::sync::MutexGuard<'static, Look> {
     let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     refresh_look(&mut l);
-    (l.figures, l.heaps, l.placed)
+    l
 }
 
 fn refresh_look(l: &mut Look) {
@@ -217,6 +232,7 @@ fn refresh_look(l: &mut Look) {
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     (l.frame, l.at) = (frame, Some(Instant::now()));
+    SAMPLE.fetch_add(1, Relaxed);
     add(LOOKS, 1);
     if usable_figures(l.figures).is_some_and(|f| f.used > f.target()) || non_local_tight(l.non_local) {
         add(LOOKS_OVER, 1);
@@ -260,6 +276,13 @@ pub(crate) fn fresh_sample() -> (Option<Figures>, Option<(u64, u64)>) {
 /// RAM twice as an integrated adapter would. (larp #6911, adapted.)
 fn non_local_tight(non_local: Option<(u64, u64)>) -> bool {
     non_local.is_some_and(|(budget, used)| budget != 0 && used >= budget - budget / 20)
+}
+
+/// The figures with the id of the look that gave them, paired under
+/// [`LOOK`]. Includes a look taken by this call.
+pub(crate) fn sampled_figures() -> (u64, Option<Figures>) {
+    let l = locked_look();
+    (sample_id(), l.figures)
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the

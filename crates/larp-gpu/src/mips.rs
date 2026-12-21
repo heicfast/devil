@@ -171,10 +171,10 @@
 //! use does not fall at once, and dropping while it is above a limit
 //! emptied the store (in a driven run with a limit of 15 GB, 3.4 GB of kept
 //! textures went in six seconds with the use unchanged, and nothing was
-//! kept after). Looked
-//! at once a frame, where a texture is kept or a submission is sent
-//! ([`submission`]); the bytes dropped count as free until their textures
-//! can have gone. Nothing a user holds is dropped. The title's pool count never holds a kept texture: the release
+//! kept after). Looked at where a texture is kept or a submission is sent
+//! ([`submission`]), once a frame and again when the shared card sample
+//! changed within a long one. The bytes dropped count as free until their
+//! textures can have gone. Nothing a user holds is dropped. The title's pool count never holds a kept texture: the release
 //! counts as before.
 //!
 //! **Loaded handles.** A third kind beside the two above: a loaded
@@ -2656,8 +2656,8 @@ struct Store {
     /// Bytes dropped that the system may count still: submissions started
     /// and the frame at the drop, the bytes.
     going: VecDeque<(u64, u64, u64)>,
-    /// The frame of the last look at the card's memory ([`Store::trim`]).
-    looked: Option<u64>,
+    /// The frame and the shared card sample [`Store::trim`] last went by.
+    looked: Option<(u64, u64)>,
     /// The kept-side ceiling at that look (zero without a budget).
     limit: u64,
     /// The two-queue protection (lmb, [`crate::keptagain`]): a texture
@@ -2755,45 +2755,64 @@ impl Store {
     /// textures' heaps have the free space the card's budget asks for
     /// (module comment, "The limit"; the bytes dropped whose textures may
     /// not have gone yet count as free). With no budget reported, nothing
-    /// is kept. The card is queried once a frame. The ceiling is enforced
-    /// at every keep because a frame can release tens of textures.
+    /// is kept. The limit holds until the frame or the shared card sample
+    /// changes. It is enforced at every keep because a frame can release
+    /// tens of textures.
     fn trim(&mut self) {
         if self.kept.is_empty() {
             return;
         }
-        let frame = crate::frame::current();
         if self.again.active() {
             self.hold_share();
             crate::keptagain::HOLDING.store(self.again.holding() as u64, Relaxed);
         }
-        if self.looked == Some(frame) {
+        self.trim_at(
+            crate::frame::current(),
+            crate::cardmem::sample_id(),
+            crate::host::host().map_or(0, |h| h.adapter_memory()),
+            crate::cardmem::sampled_figures,
+        );
+    }
+
+    /// [`Store::trim`] at `frame`, with `sample` the shared look's id now
+    /// and `dedicated` the card's own memory bytes (the fork's sized
+    /// ceiling, `kept_limit`). `read` gives the figures and the id they
+    /// were taken under, which may be newer than `sample`.
+    fn trim_at(
+        &mut self,
+        frame: u64,
+        sample: u64,
+        dedicated: u64,
+        read: impl FnOnce() -> (u64, Option<crate::cardmem::Figures>),
+    ) {
+        if self.looked == Some((frame, sample)) {
             self.trim_to_limit(frame);
             return;
         }
-        self.looked = Some(frame);
+        let (sample, figures) = read();
+        self.looked = Some((frame, sample));
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
-        let Some(f) = crate::cardmem::figures() else {
+        let cap = kept_cap();
+        let Some((limit, asked)) = kept_budget(figures, cap, dedicated) else {
             premise(KEPT_NO_BUDGET, || "the system reports no budget for the card's memory: nothing is kept".into());
             self.limit = 0;
             self.trim_to_limit(frame);
             return;
         };
-        let dedicated = crate::host::host().map_or(0, |h| h.adapter_memory());
-        let cap = kept_cap();
-        self.limit = kept_limit(f.target(), cap, dedicated >= 19_968 << 20, dedicated);
+        self.limit = limit;
         // Keep explicit limits intact. Only zero-user entries can be
         // retired by trim_to_limit, using the existing oldest-first path.
+        // (kept_budget's Some: the figures carry a real budget.)
         if cap.is_none() && self.releases.observe(
             frame,
             crate::streamed::released_bytes(),
-            f.budget != 0 && f.used.saturating_add(f.reserve()) >= f.target(),
+            crate::cardmem::usable_figures(figures).is_some_and(|f| f.used.saturating_add(f.reserve()) >= f.target()),
         ) {
             self.limit /= 2;
         }
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
-        let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
         if asked == 0 {
             return;
         }
@@ -2918,6 +2937,19 @@ fn credits_holes(_dedicated: u64, setting: Option<&str>) -> bool {
     // (`matches!` form: the fork's clippy gate rejects the upstream match's
     // two-arm bool shape; same truth table — only a trimmed "0" refuses.)
     !matches!(setting.map(str::trim), Some("0"))
+}
+
+/// The kept-side ceiling and the free space to leave in the heaps; `None`
+/// without a usable budget, whatever the launch limit. (The fork's
+/// `kept_limit` is sized by the card's own memory, so it is given here.)
+fn kept_budget(
+    figures: Option<crate::cardmem::Figures>,
+    cap: Option<u64>,
+    dedicated: u64,
+) -> Option<(u64, u64)> {
+    let f = crate::cardmem::usable_figures(figures)?;
+    let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
+    Some((kept_limit(f.target(), cap, dedicated >= 19_968 << 20, dedicated), asked))
 }
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
@@ -5228,9 +5260,99 @@ mod row_tests {
 mod kept_limit_tests {
     use super::{
         AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, credits_holes,
-        kept_limit, try_trim,
+        kept_budget, kept_cap, kept_limit, try_trim,
     };
     use crate::cardmem::{Figures, compaction_threshold_for};
+
+    /// Seeds a kept texture without a device: the tested path only reads the
+    /// store's byte count and the hosted reference. (The fork's two-queue
+    /// protection is forced off so no test asks the host for its card.)
+    fn keep(store: &mut super::Store, tick: u64, bytes: u64) {
+        store.again = crate::keptagain::Guard::forced(false);
+        let name = super::Name { path: 1, index: tick as u32, first: 0 };
+        store.by_name.insert(name, super::Stored {
+            hosted: super::Hosted::for_compaction_test(1),
+            key: [0; 14],
+            users: 0,
+            since: tick,
+            bytes,
+            hashes: None,
+        });
+        store.kept.insert(tick, name);
+        store.kept_bytes += bytes;
+    }
+
+    #[test]
+    fn a_zero_card_budget_is_missing_even_with_a_kept_limit() {
+        let invalid = Figures { budget: 0, system: 0, used: 4 << 30 };
+        for cap in [None, Some(1024 << 20)] {
+            assert_eq!(kept_budget(None, cap, 0), None);
+            assert_eq!(kept_budget(Some(invalid), cap, 0), None);
+        }
+        // A real budget below the margin still has a valid (zero) target.
+        let small = Figures { budget: 128 << 20, system: 8 << 30, used: 64 << 20 };
+        assert_eq!(kept_budget(Some(small), None, 0), Some((128 << 20, 320 << 20)));
+        assert_eq!(kept_budget(Some(small), Some(0), 0), Some((0, 320 << 20)));
+    }
+
+    #[test]
+    fn a_zero_budget_drops_kept_textures_and_enforces_zero_on_later_releases() {
+        let mut store = super::Store::default();
+        let bytes = 1 << 20;
+        keep(&mut store, 1, bytes);
+        store.limit = 2 * bytes;
+        store.trim_at(10, 1, 0, || (1, Some(Figures { budget: 0, system: 0, used: 4 << 30 })));
+        assert_eq!(store.limit, 0);
+        assert!(store.kept.is_empty() && store.by_name.is_empty());
+        keep(&mut store, 2, bytes);
+        store.trim_at(10, 1, 0, || panic!("must reuse this sample's zero limit"));
+        assert!(store.kept.is_empty() && store.by_name.is_empty());
+        assert_eq!(store.kept_bytes, 0);
+        assert_eq!(store.going.iter().map(|g| g.2).sum::<u64>(), 2 * bytes);
+    }
+
+    #[test]
+    fn a_new_card_sample_rechecks_the_kept_limit_during_a_long_frame() {
+        let mut store = super::Store::default();
+        let card = |budget| Figures { budget, system: budget, used: 0 };
+        let limit = |budget| kept_limit(card(budget).target(), kept_cap(), false, 0);
+
+        // Reading the card can itself refresh the sample.
+        store.trim_at(10, 1, 0, || (2, Some(card(16 << 30))));
+        assert_eq!(store.looked, Some((10, 2)));
+        assert_eq!(store.limit, limit(16 << 30));
+        store.trim_at(10, 2, 0, || panic!("the same sample should reuse the limit"));
+        store.trim_at(10, 3, 0, || (3, Some(card(3 << 30))));
+        assert_eq!(store.looked, Some((10, 3)));
+        assert_eq!(store.limit, limit(3 << 30));
+        // A zero budget and a recovery, still in the same frame.
+        store.trim_at(10, 4, 0, || (4, Some(card(0))));
+        assert_eq!(store.limit, 0);
+        store.trim_at(10, 5, 0, || (5, Some(card(16 << 30))));
+        assert_eq!(store.limit, limit(16 << 30));
+        // A new frame looks again even with the sample unchanged.
+        store.trim_at(11, 5, 0, || (6, Some(card(3 << 30))));
+        assert_eq!(store.looked, Some((11, 6)));
+        assert_eq!(store.limit, limit(3 << 30));
+    }
+
+    #[test]
+    fn a_refreshed_missing_budget_evicts_kept_textures_in_the_same_frame() {
+        for lost in [None, Some(Figures { budget: 0, system: 0, used: 0 })] {
+            let mut store = super::Store::default();
+            let bytes = 1 << 20;
+            keep(&mut store, 1, bytes);
+            store.looked = Some((10, 1));
+            store.limit = 2 * bytes;
+            store.trim_at(10, 1, 0, || panic!("sample unchanged"));
+            assert_eq!(store.kept_bytes, bytes);
+            store.trim_at(10, 2, 0, || (2, lost));
+            assert_eq!(store.limit, 0);
+            assert!(store.kept.is_empty() && store.by_name.is_empty());
+            assert_eq!(store.kept_bytes, 0);
+            assert_eq!(store.going.back().unwrap().2, bytes);
+        }
+    }
 
     #[test]
     fn contended_trim_leaves_the_frame_available_for_a_split_submission() {
