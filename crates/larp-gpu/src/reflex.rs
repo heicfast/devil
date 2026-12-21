@@ -105,8 +105,6 @@ struct Marker {
     reserved: [u8; 56],
 }
 
-const _: () = assert!(size_of::<SleepMode>() == 44 && size_of::<Marker>() == 88);
-
 /// `NV_LATENCY_RESULT_PARAMS_V1::FrameReport`: what the driver saw of one
 /// frame, by the number its markers carried.
 #[repr(C)]
@@ -157,6 +155,7 @@ struct LatencyResults {
 
 const REPORTS: usize = 64;
 
+const _: () = assert!(size_of::<SleepMode>() == 44 && size_of::<Marker>() == 88);
 // The sizes and places a C++ compiler gives NVIDIA's `nvapi.h`.
 const _: () = {
     use std::mem::offset_of;
@@ -333,18 +332,15 @@ fn limit_now(wanted: u8) -> u32 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlSleep {
-    /// Skip `slReflexSleep` while Streamline DLSS-G owns presentation
-    /// (including paused menu/loading frames) unless an explicit Reflex frame
-    /// limit (`LARP_SL_REFLEX_LIMIT`) is active, keeping `slReflexSetOptions`
-    /// and every Reflex frame marker. When DLSS-G is off (Reflex alone or FSR
-    /// FG), sleep runs normally.
+    /// Call `slReflexSleep` normally on native RTX 40/50 DLSS-G (and whenever
+    /// DLSS-G is off or `LARP_SL_REFLEX_LIMIT` is active), and skip
+    /// `slReflexSleep` only while a non-native DLSS-G unlocker (MFG Unlocker or
+    /// DLSS INT8 FG proxy) owns presentation. Keeps `slReflexSetOptions` and
+    /// every Reflex frame marker in all cases.
     ///
-    /// VODKA's title runs a three-stage pipeline (update -> render -> submit)
-    /// while DLSS-G adds GPU-side pacing delay. Sleeping on the update thread
-    /// against that delayed completion stalls 18-22 ms/frame and induces
-    /// sawtooth pacing below cap and GPU-bound (focused VIrage A/B: 30 FPS +
-    /// RR 58.3 -> 60.0 fps, p99 22.8 -> 17.9 ms, dp95 6.5 -> 0.4 ms; 60 FPS +
-    /// RR 62.3 -> 66.8 fps, p99 22.6 -> 17.5 ms, dp95 14.8 -> 0.3 ms).
+    /// The RTX 4090 native 2x ABBA test measured 17-20 stutters per lap
+    /// without sleep and 3.5-4 with sleep. In the RTX 3070 unlocker VIrage
+    /// A/B, skipping sleep improved frame pacing.
     Auto,
     Always,
     Off,
@@ -362,9 +358,14 @@ fn parse_sl_sleep(value: &str) -> SlSleep {
     }
 }
 
-const fn should_sl_sleep(policy: SlSleep, dlss_fg_running: bool, limit_active: bool) -> bool {
+const fn should_sl_sleep(
+    policy: SlSleep,
+    dlss_fg_running: bool,
+    dlss_fg_unlocker: bool,
+    limit_active: bool,
+) -> bool {
     match policy {
-        SlSleep::Auto => !dlss_fg_running || limit_active,
+        SlSleep::Auto => !(dlss_fg_running && dlss_fg_unlocker) || limit_active,
         SlSleep::Always => true,
         SlSleep::Off => false,
     }
@@ -377,7 +378,7 @@ fn sl_sleep_policy() -> SlSleep {
         match policy {
             SlSleep::Auto => {}
             SlSleep::Always => {
-                tracing::info!("LARP_SL_REFLEX_SLEEP=1 forces slReflexSleep even while DLSS Frame Generation is active");
+                tracing::info!("LARP_SL_REFLEX_SLEEP=1 forces slReflexSleep even while an unlocked DLSS Frame Generation stack is active");
             }
             SlSleep::Off => {
                 tracing::info!("LARP_SL_REFLEX_SLEEP=0 disables slReflexSleep through Streamline, keeping frame markers");
@@ -391,6 +392,7 @@ fn sl_sleep_now() -> bool {
     should_sl_sleep(
         sl_sleep_policy(),
         matches!(crate::dlssfg::running(), Some(crate::dlssfg::Generator::Dlss)),
+        crate::streamline::dlss_fg_unlocker_active(),
         GIVEN_LIMIT.load(Relaxed) != 0,
     )
 }
@@ -424,8 +426,8 @@ fn cpu_sleep_policy() -> CpuSleep {
     *POLICY.get_or_init(|| parse_cpu_sleep(&std::env::var("LARP_REFLEX_CPU_SLEEP").unwrap_or_default()))
 }
 
-/// Whether a tick sleeps through NVAPI. `held`: frame generation or a
-/// limit paces the frames by this sleep, so it stays in every policy.
+/// Whether a tick sleeps through NVAPI. `held`: frame generation or a limit
+/// paces the frames by this sleep, so it stays in every policy.
 const fn should_sleep(policy: CpuSleep, cpu_bound: bool, held: bool) -> bool {
     held || match policy {
         CpuSleep::Auto => !cpu_bound,
@@ -478,8 +480,20 @@ pub(crate) struct Load {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reading {
     busy: u64,
-    /// The newest report's frame is this many numbers behind the last given.
+    /// The newest report's frame, and how many numbers it is behind the last
+    /// one presented: counted again at every frame ([`Reading::at`]).
+    newest: u64,
     behind: u64,
+}
+
+impl Reading {
+    /// This reading with `presented` as the last frame presented, while it
+    /// still says something of the card.
+    fn at(self, presented: u64) -> Result<Self, Unread> {
+        // A number never presented wraps to a large distance.
+        let behind = presented.wrapping_sub(self.newest);
+        if behind > STALE { Err(Unread::Stale(behind)) } else { Ok(Self { behind, ..self }) }
+    }
 }
 
 /// Why there is no [`Reading`]. The card counts as busy then.
@@ -494,11 +508,16 @@ enum Unread {
     Few,
     /// The newest report is this many frame numbers behind.
     Stale(u64),
+    /// The newest report is still this frame's, as at the reading before.
+    Frozen(u64),
+    /// Reports out of order, twice for one frame, or of a frame that was not
+    /// presented yet.
+    Disordered,
     /// A report without the card's times.
     Untimed,
 }
 
-/// How far the newest report may be behind the last number given. The
+/// How far the newest report may be behind the last frame presented. The
 /// driver's header wants some 90 frames for its 64 reports, which leaves
 /// about this many on their way.
 const STALE: u64 = 32;
@@ -509,24 +528,25 @@ const STALE: u64 = 32;
 /// (`LARP_SEND_AS_PREPARED`) keeps something on the queues nearly all the
 /// time, so the queues' fences show a busy card where this does not.
 ///
-/// `since` is the last frame number from before the mode was turned on, and
-/// `last` the last one given.
-fn gpu_busy(reports: &[FrameReport; REPORTS], since: u64, last: u64) -> Result<Reading, Unread> {
+/// `since` is the last frame number from before the mode was given, and
+/// `presented` the last frame presented.
+fn gpu_busy(reports: &[FrameReport; REPORTS], since: u64, presented: u64) -> Result<Reading, Unread> {
     let newest = &reports[REPORTS - WINDOW..];
     if newest.iter().any(|r| r.frame <= since) {
         return Err(Unread::Few);
     }
-    // A number never given wraps to a large distance.
-    let behind = last.wrapping_sub(newest[WINDOW - 1].frame);
-    if behind > STALE {
-        return Err(Unread::Stale(behind));
+    // Numbers may be left out (a frame that was never presented), not more.
+    if newest.windows(2).any(|pair| pair[0].frame >= pair[1].frame) || newest.iter().any(|r| r.frame > presented) {
+        return Err(Unread::Disordered);
     }
-    if newest.iter().any(|r| r.gpu_active_us == 0 || r.gpu_frame_us == 0 || r.gpu_end <= r.gpu_start) {
+    let untimed =
+        |r: &FrameReport| r.gpu_start == 0 || r.gpu_end <= r.gpu_start || r.gpu_active_us == 0 || r.gpu_frame_us == 0;
+    if newest.iter().any(untimed) {
         return Err(Unread::Untimed);
     }
     let sum = |of: fn(&FrameReport) -> u32| newest.iter().map(|r| u64::from(of(r))).sum::<u64>();
     let busy = sum(|r| r.gpu_active_us) * 100 / sum(|r| r.gpu_frame_us);
-    Ok(Reading { busy: busy.min(100), behind })
+    Reading { busy: busy.min(100), newest: newest[WINDOW - 1].frame, behind: 0 }.at(presented)
 }
 
 /// Why the sleep stays, or comes back.
@@ -588,9 +608,9 @@ const CALM_FRAMES: u32 = 16;
 const SHORT_STRETCH: u32 = 240;
 const CALM_MOST: u32 = 512;
 /// The card's busy share in percent, and a wait in microseconds: below the
-/// first a stretch may begin, at or above the second the sleep returns.
+/// first a stretch may begin, from the second on it ends.
 const BUSY_PERCENT: [u64; 2] = [80, 88];
-const WAIT_US: [u64; 2] = [1_000, 2_000];
+const WAIT_US: [u64; 2] = [500, 2_000];
 const PRESENT_US: [u64; 2] = [1_000, 2_000];
 
 impl CpuBound {
@@ -655,14 +675,33 @@ impl CpuBound {
     }
 }
 
-/// [`CpuBound`] with the driver's reports it goes by.
+/// What the driver's reports are held against, kept with [`Frames`].
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Stamp {
+    /// Counts each time a mode was given to the driver: on, off, or on with
+    /// another boost. 0 before the first. Nothing read or concluded in one
+    /// generation counts in another.
+    generation: u64,
+    /// The last frame number given before this generation.
+    since: u64,
+    /// The highest frame number whose present has begun.
+    presented: u64,
+}
+
+/// [`CpuBound`] with the driver's reports it goes by, for one generation of
+/// the mode ([`Stamp`]).
 struct Watch {
+    generation: u64,
     bound: CpuBound,
+    /// As of the last frame: too old a reading is none, also between two
+    /// calls.
     reading: Result<Reading, Unread>,
+    /// The newest report's frame at the last usable call.
+    seen: u64,
     /// Frames until the reports are read again: one call returns the last
     /// [`REPORTS`], so every [`WINDOW`] frames is enough.
     next: usize,
-    /// The last frame number from before the mode was turned on.
+    /// Reports up to this frame number are from before the generation.
     since: u64,
     /// Since the last line: readings, those that gave a busy share, the sum
     /// of these shares, and the calls' microseconds and the longest.
@@ -680,8 +719,10 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
 impl Watch {
     const fn new() -> Self {
         Self {
+            generation: 0,
             bound: CpuBound::new(),
             reading: Err(Unread::Not),
+            seen: 0,
             next: 0,
             since: 0,
             readings: 0,
@@ -693,12 +734,36 @@ impl Watch {
         }
     }
 
-    /// The mode is off: nothing measured before it is on again counts then.
-    fn reset(&mut self, last: u64) {
+    /// Starts anew for `generation` (0: for none, with nothing to follow):
+    /// nothing measured before, and no report up to `since`, counts in it.
+    fn reset(&mut self, generation: u64, since: u64) {
+        self.generation = generation;
         self.bound = CpuBound::new();
         self.reading = Err(Unread::Not);
+        self.seen = 0;
         self.next = 0;
-        self.since = last;
+        self.since = self.since.max(since);
+    }
+
+    /// One presented frame: whether a stretch began or ended with it, in
+    /// [`Watch::generation`]. `stamp` gives [`Frames`]' stamp as it is when
+    /// asked. The mode can change during the driver's call, so it is asked
+    /// again after it, and a reading from across a change is dropped.
+    fn frame(&mut self, api: &Api, load: Load, held: bool, stamp: impl Fn() -> Stamp) -> Option<Change> {
+        let now = stamp();
+        if self.generation != now.generation {
+            self.reset(now.generation, now.since);
+        }
+        if self.due() {
+            self.read(api, now.presented);
+            let after = stamp();
+            if self.generation != after.generation {
+                self.reset(after.generation, after.since);
+                return None;
+            }
+        }
+        self.reading = self.reading.and_then(|r| r.at(now.presented));
+        self.bound.frame(load, self.reading.ok().map(|r| r.busy), held)
     }
 
     /// One more frame. Whether the reports are read at it.
@@ -708,7 +773,8 @@ impl Watch {
         due
     }
 
-    fn read(&mut self, api: &Api) {
+    /// Reads the reports, with `presented` as the last frame presented.
+    fn read(&mut self, api: &Api, presented: u64) {
         let Some(latency) = api.latency else {
             self.reading = Err(Unread::NoFunction);
             return;
@@ -724,24 +790,35 @@ impl Watch {
         self.read_longest_us = self.read_longest_us.max(us);
         self.readings += 1;
         self.reading = if status == 0 {
-            gpu_busy(&self.results.reports, self.since, LAST.load(Relaxed))
+            gpu_busy(&self.results.reports, self.since, presented)
         } else {
             Err(Unread::Refused(status))
         };
-        if let Ok(reading) = self.reading {
-            self.usable += 1;
-            self.busy_sum += reading.busy;
+        let Ok(reading) = self.reading else { return };
+        // A stretch begins only with reports that go on. One under way may
+        // outlast a call without a new report, until the last is too old.
+        if reading.newest <= self.seen && self.bound.without.is_none() {
+            self.reading = Err(Unread::Frozen(reading.newest));
+            return;
         }
+        self.seen = self.seen.max(reading.newest);
+        self.usable += 1;
+        self.busy_sum += reading.busy;
     }
 }
 
-/// Whether the ticks go without the driver's sleep ([`CpuBound`]).
-static CPU_BOUND: AtomicBool = AtomicBool::new(false);
+/// The generation ([`Stamp`]) whose ticks go without the driver's sleep
+/// ([`CpuBound`]), 0 for none. It says nothing in any other generation, so a
+/// verdict stored late, after the mode changed, has no effect.
+static CPU_BOUND: AtomicU64 = AtomicU64::new(0);
+
+/// Whether `verdict` ([`CPU_BOUND`]) is of `generation`.
+const fn cpu_bound_in(verdict: u64, generation: u64) -> bool {
+    generation != 0 && verdict == generation
+}
 
 /// Whether [`CpuBound`] has a say in the sleep: with the mode on, through
-/// NVAPI and in the automatic policy. The fork's card clock runs
-/// unconditionally (made at the first send, decision in our port of
-/// b19a8878), so this gates only the verdict, never the measurement.
+/// NVAPI and in the automatic policy.
 const fn follows_cpu_bound(active: bool, streamline: bool, policy: CpuSleep) -> bool {
     active && !streamline && matches!(policy, CpuSleep::Auto)
 }
@@ -758,16 +835,14 @@ pub(crate) fn frame_load(load: Load) {
     let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
     let api = if follows_cpu_bound_now() { API.get().and_then(|api| api.as_ref().ok()) } else { None };
     let Some(api) = api else {
-        CPU_BOUND.store(false, Relaxed);
-        watch.reset(LAST.load(Relaxed));
+        CPU_BOUND.store(0, Relaxed);
+        watch.reset(0, LAST.load(Relaxed));
         return;
     };
-    if watch.due() {
-        watch.read(api);
-    }
+    // Lock order: [`WATCH`], then [`Frames`].
+    let Some(change) = watch.frame(api, load, sleep_held(), || frames().stamp) else { return };
+    CPU_BOUND.store(if change == Change::Begins { watch.generation } else { 0 }, Relaxed);
     let reading = watch.reading;
-    let Some(change) = watch.bound.frame(load, reading.ok().map(|r| r.busy), sleep_held()) else { return };
-    CPU_BOUND.store(change == Change::Begins, Relaxed);
     let present_us = watch.bound.present_us();
     match change {
         Change::Begins => tracing::info!(
@@ -802,7 +877,10 @@ fn auto_line(unslept: u64) {
     tracing::info!(
         last = ?watch.reading,
         next = watch.bound.need,
-        "Reflex auto since the last line: the GPU {gpu_busy}% busy by the driver's reports ({usable} of {readings} readings usable, {read_us} us each, the longest {longest_us} us); ticks without a sleep {unslept}; frames that kept the sleep: frame generation or a limit {pacing}, no reading {unread}, a busy GPU {busy}, waits for the GPU {wait}, a blocked present {present}, the frame cap {cap}"
+        "Reflex auto since the last line: the GPU {gpu_busy}% busy by the driver's reports ({usable} of {readings} readings usable, \
+         {read_us} us each, the longest {longest_us} us); ticks without a sleep {unslept}; frames that kept the sleep: frame \
+         generation or a limit {pacing}, no reading {unread}, a busy GPU {busy}, waits for the GPU {wait}, a blocked present \
+         {present}, the frame cap {cap}"
     );
 }
 
@@ -855,10 +933,14 @@ fn give(wanted: u8, limit: u32) {
         if !given {
             tracing::warn!(limit_us = limit, "Reflex: Streamline refused the mode; no sleep and no markers");
         } else if on {
+            let unlocker = crate::streamline::dlss_fg_unlocker_active();
+            let sleep = sl_sleep_policy();
             tracing::info!(
                 mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
                 limit_us = limit,
-                sleep = ?sl_sleep_policy(),
+                ?sleep,
+                unlocker,
+                sleep_with_dlss_fg = should_sl_sleep(sleep, true, unlocker, limit != 0),
                 markers_opt = crate::streamline::markers_to_optimize(),
                 "Reflex: through Streamline"
             );
@@ -928,9 +1010,12 @@ fn active_after(wanted: u8, given: bool) -> bool {
 /// Records whether the driver has the mode on, under the [`Frames`] lock
 /// [`give`] holds across its call to the driver; a change either way starts
 /// a new activation and forgets every frame on its way ([`Frames::change`]).
-/// [`ACTIVE`] changes only under that lock.
+/// Any mode given, also another boost, starts a new generation ([`Stamp`]),
+/// and with it [`WATCH`] and [`CPU_BOUND`] anew. [`ACTIVE`] changes only
+/// under that lock.
 fn set_active(frames: &mut Frames, active: bool) {
     frames.change(active);
+    frames.given(LAST.load(Relaxed));
     ACTIVE.store(active, Relaxed);
 }
 
@@ -1030,6 +1115,8 @@ struct Frames {
     /// without the lock), and the activation's number.
     active: bool,
     activation: u64,
+    /// For the automatic policy's readings; outlives an activation.
+    stamp: Stamp,
     /// The frame of the tick being run (only the update thread ticks), and
     /// the last one whose heaps flipped.
     tick: Option<u64>,
@@ -1054,8 +1141,17 @@ impl Frames {
     /// The mode turned on or off: a new activation, with nothing in it.
     fn change(&mut self, active: bool) {
         if self.active != active {
-            *self = Frames { active, activation: self.activation.wrapping_add(1), ..Frames::default() };
+            let activation = self.activation.wrapping_add(1);
+            *self = Frames { active, activation, stamp: self.stamp, ..Frames::default() };
         }
+    }
+
+    /// A mode was given to the driver, with `last` the last number given
+    /// to a frame. Frames on their way stay ([`Frames::change`] forgets
+    /// them), but their reports do not count.
+    fn given(&mut self, last: u64) {
+        self.stamp.generation += 1;
+        self.stamp.since = last;
     }
 
     /// The activation a tick about to sleep belongs to, `None` with the
@@ -1160,6 +1256,7 @@ impl Frames {
         {
             mark(frame, Kind::PresentStart);
             self.present_marked = Some(frame);
+            self.stamp.presented = self.stamp.presented.max(frame);
         }
     }
 
@@ -1225,12 +1322,18 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
     let Some(api) = api() else { return };
-    let Some(activation) = frames().tick_activation() else { return };
+    let (activation, generation) = {
+        let frames = frames();
+        (frames.tick_activation(), frames.stamp.generation)
+    };
+    let Some(activation) = activation else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
     let sleeps = match api {
         Backend::Streamline => sl_sleep_now(),
-        Backend::Nvapi(_) => should_sleep(cpu_sleep_policy(), CPU_BOUND.load(Relaxed), sleep_held()),
+        Backend::Nvapi(_) => {
+            should_sleep(cpu_sleep_policy(), cpu_bound_in(CPU_BOUND.load(Relaxed), generation), sleep_held())
+        }
     };
     if !sleeps {
         UNSLEPT.fetch_add(1, Relaxed);
@@ -1402,21 +1505,40 @@ mod tests {
     }
 
     #[test]
-    fn should_sl_sleep_skips_only_while_dlss_fg_runs_in_auto_mode() {
-        assert!(should_sl_sleep(SlSleep::Auto, false, false));
-        assert!(!should_sl_sleep(SlSleep::Auto, true, false));
-        assert!(should_sl_sleep(SlSleep::Auto, true, true));
-        assert!(should_sl_sleep(SlSleep::Always, false, false));
-        assert!(should_sl_sleep(SlSleep::Always, true, false));
-        assert!(!should_sl_sleep(SlSleep::Off, false, false));
-        assert!(!should_sl_sleep(SlSleep::Off, true, true));
+    fn should_sl_sleep_skips_only_while_unlocked_dlss_fg_runs_in_auto_mode() {
+        // Native DLSS-G (unlocker = false): sleep runs in Auto mode.
+        assert!(should_sl_sleep(SlSleep::Auto, false, false, false));
+        assert!(should_sl_sleep(SlSleep::Auto, true, false, false));
+        // Unlocker active + DLSS-G running: sleep skipped unless limit is active.
+        assert!(should_sl_sleep(SlSleep::Auto, false, true, false));
+        assert!(!should_sl_sleep(SlSleep::Auto, true, true, false));
+        assert!(should_sl_sleep(SlSleep::Auto, true, true, true));
+        // Explicit overrides.
+        assert!(should_sl_sleep(SlSleep::Always, false, false, false));
+        assert!(should_sl_sleep(SlSleep::Always, true, true, false));
+        assert!(!should_sl_sleep(SlSleep::Off, false, false, false));
+        assert!(!should_sl_sleep(SlSleep::Off, true, false, true));
+    }
+
+    #[test]
+    fn cpu_sleep_policy_never_takes_the_sleep_from_generation_or_a_limit() {
+        for (value, policy) in
+            [("", CpuSleep::Auto), (" AUTO ", CpuSleep::Auto), ("0", CpuSleep::Auto), ("Always", CpuSleep::Always), ("never", CpuSleep::Never)]
+        {
+            assert_eq!(parse_cpu_sleep(value), policy, "{value}");
+        }
+        for policy in [CpuSleep::Auto, CpuSleep::Always, CpuSleep::Never] {
+            assert!(should_sleep(policy, true, true) && should_sleep(policy, false, true));
+        }
+        assert!(should_sleep(CpuSleep::Auto, false, false) && !should_sleep(CpuSleep::Auto, true, false));
+        assert!(should_sleep(CpuSleep::Always, true, false) && !should_sleep(CpuSleep::Never, false, false));
     }
 
     #[test]
     fn only_nvapi_in_the_automatic_policy_follows_the_cpu_limit() {
         assert!(follows_cpu_bound(true, false, CpuSleep::Auto));
         for policy in [CpuSleep::Auto, CpuSleep::Always, CpuSleep::Never] {
-            // Streamline needs its sleep on every frame, and no card clock.
+            // Streamline needs its sleep on every frame.
             assert!(!follows_cpu_bound(true, true, policy));
             assert!(!follows_cpu_bound(false, false, policy));
         }
@@ -1437,20 +1559,6 @@ mod tests {
             assert!(should_sleep(CpuSleep::Auto, true, pacing.holds()));
             assert!(should_sleep(CpuSleep::Never, true, pacing.holds()));
         }
-    }
-
-    #[test]
-    fn cpu_sleep_policy_never_takes_the_sleep_from_generation_or_a_limit() {
-        for (value, policy) in
-            [("", CpuSleep::Auto), (" AUTO ", CpuSleep::Auto), ("0", CpuSleep::Auto), ("Always", CpuSleep::Always), ("never", CpuSleep::Never)]
-        {
-            assert_eq!(parse_cpu_sleep(value), policy, "{value}");
-        }
-        for policy in [CpuSleep::Auto, CpuSleep::Always, CpuSleep::Never] {
-            assert!(should_sleep(policy, true, true) && should_sleep(policy, false, true));
-        }
-        assert!(should_sleep(CpuSleep::Auto, false, false) && !should_sleep(CpuSleep::Auto, true, false));
-        assert!(should_sleep(CpuSleep::Always, true, false) && !should_sleep(CpuSleep::Never, false, false));
     }
 
     /// A frame that waits for nothing.
@@ -1502,8 +1610,8 @@ mod tests {
     #[test]
     fn busy_share_is_active_time_whatever_the_span_of_a_split_frame() {
         // 98 % of the frame lies between the first and the last piece.
-        assert_eq!(gpu_busy(&reports(200, 8_750), 0, 203), Ok(Reading { busy: 35, behind: 3 }));
-        assert_eq!(gpu_busy(&reports(200, 24_250), 0, 200), Ok(Reading { busy: 97, behind: 0 }));
+        assert_eq!(gpu_busy(&reports(200, 8_750), 0, 203), Ok(Reading { busy: 35, newest: 200, behind: 3 }));
+        assert_eq!(gpu_busy(&reports(200, 24_250), 0, 200), Ok(Reading { busy: 97, newest: 200, behind: 0 }));
         // Overlapping frames never give more than a whole card.
         assert_eq!(gpu_busy(&reports(200, 40_000), 0, 200).map(|r| r.busy), Ok(100));
         // Only the newest reports count, each by its length.
@@ -1520,12 +1628,12 @@ mod tests {
         assert_eq!(gpu_busy(&[FrameReport::ZERO; REPORTS], 0, 200), Err(Unread::Few));
         assert!(gpu_busy(&good, 0, 200 + STALE).is_ok());
         assert_eq!(gpu_busy(&good, 0, 201 + STALE), Err(Unread::Stale(STALE + 1)));
-        // A frame number never given.
-        assert!(matches!(gpu_busy(&good, 0, 199), Err(Unread::Stale(_))));
         // Frames from before the mode was turned on again.
         assert_eq!(gpu_busy(&good, 197, 201), Err(Unread::Few));
         assert!(gpu_busy(&good, 196, 201).is_ok());
-        let spoils: [fn(&mut FrameReport); 4] = [
+        let spoils: [fn(&mut FrameReport); 5] = [
+            // An end alone is no time on the card.
+            |r| r.gpu_start = 0,
             |r| r.gpu_active_us = 0,
             |r| r.gpu_frame_us = 0,
             |r| r.gpu_end = r.gpu_start,
@@ -1553,10 +1661,191 @@ mod tests {
         let mut w = Watch::new();
         let due: Vec<bool> = (0..9).map(|_| w.due()).collect();
         assert_eq!(due, [true, false, false, false, true, false, false, false, true]);
-        w.reading = Ok(Reading { busy: 10, behind: 1 });
-        w.reset(77);
+        w.reading = Ok(Reading { busy: 10, newest: 70, behind: 1 });
+        w.reset(3, 77);
         assert!(w.due());
-        assert_eq!((w.reading, w.since), (Err(Unread::Not), 77));
+        assert_eq!((w.generation, w.reading, w.since), (3, Err(Unread::Not), 77));
+    }
+
+    #[test]
+    fn reports_out_of_order_twice_or_of_the_future_give_no_busy_share() {
+        let good = reports(200, 5_000);
+        let window = |frames: [u64; WINDOW], presented| {
+            let mut reports = good;
+            for (r, frame) in reports[REPORTS - WINDOW..].iter_mut().zip(frames) {
+                r.frame = frame;
+            }
+            gpu_busy(&reports, 0, presented)
+        };
+        // A frame that was never presented leaves its number out.
+        assert!(window([195, 197, 198, 200], 201).is_ok());
+        for frames in [[200, 199, 198, 197], [197, 199, 198, 200], [197, 198, 198, 200], [200; 4], [201, 198, 199, 200]] {
+            assert_eq!(window(frames, 201), Err(Unread::Disordered), "{frames:?}");
+        }
+        // Reports of frames not presented yet, the newest or all of them.
+        assert_eq!(window([197, 198, 199, 200], 199), Err(Unread::Disordered));
+        assert_eq!(window([197, 198, 199, u64::MAX], 200), Err(Unread::Disordered));
+        assert_eq!(gpu_busy(&good, 0, 100), Err(Unread::Disordered));
+    }
+
+    thread_local! {
+        /// What [`told`] answers: the newest report's frame, and each
+        /// frame's active microseconds of 25,000.
+        static TELLS: std::cell::Cell<(u64, u32)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    /// A driver whose reports are [`TELLS`].
+    fn told() -> Api {
+        unsafe extern "C" fn mode(_: *mut c_void, _: *mut SleepMode) -> i32 {
+            0
+        }
+        unsafe extern "C" fn sleep(_: *mut c_void) -> i32 {
+            0
+        }
+        unsafe extern "C" fn marker(_: *mut c_void, _: *mut Marker) -> i32 {
+            0
+        }
+        unsafe extern "C" fn latency(_: *mut c_void, results: *mut LatencyResults) -> i32 {
+            let (newest, active) = TELLS.get();
+            // SAFETY: the caller's structure.
+            unsafe { (*results).reports = reports(newest, active) };
+            0
+        }
+        Api { device: 0, set_sleep_mode: mode, sleep, marker, latency: Some(latency) }
+    }
+
+    /// Presents frame `n` of `stamp`'s generation, with a driver whose
+    /// newest report is `newest`, at a fifth of the card's time.
+    fn present(w: &mut Watch, stamp: Stamp, n: u64, newest: u64) -> Option<Change> {
+        TELLS.set((newest, 5_000));
+        w.frame(&told(), FREE, false, || Stamp { presented: n, ..stamp })
+    }
+
+    /// A watch in a stretch without the sleep, at its frame 216.
+    fn without_sleep(stamp: Stamp) -> Watch {
+        let mut w = Watch::new();
+        let begins: Vec<u64> = (201..=216).filter(|&n| present(&mut w, stamp, n, n - 1).is_some()).collect();
+        assert_eq!(begins, [216]);
+        assert!(w.bound.without.is_some());
+        w
+    }
+
+    const FIRST: Stamp = Stamp { generation: 1, since: 0, presented: 0 };
+
+    #[test]
+    fn a_mode_given_again_between_two_presents_starts_the_watch_anew() {
+        // Off and on, or another boost: both only show in the generation.
+        let mut w = without_sleep(FIRST);
+        let again = Stamp { generation: 3, since: 217, presented: 0 };
+        // The driver's reports still end with a frame from before.
+        assert_eq!(present(&mut w, again, 218, 217), None);
+        assert_eq!((w.generation, w.since, w.reading), (3, 217, Err(Unread::Few)));
+        assert!(w.bound.without.is_none() && w.bound.calm == 0);
+        // Only a whole window of frames from after counts.
+        for n in 219..=222 {
+            assert_eq!(present(&mut w, again, n, n - 1), None);
+        }
+        assert_eq!((w.reading, w.bound.calm), (Ok(Reading { busy: 20, newest: 221, behind: 1 }), 1));
+        // A mode given with the same numbers is a generation of its own.
+        assert_eq!(present(&mut w, Stamp { generation: 4, ..again }, 223, 222), None);
+        assert_eq!((w.generation, w.bound.calm), (4, 1));
+    }
+
+    #[test]
+    fn a_reading_under_way_while_the_mode_changes_is_dropped() {
+        let mut w = without_sleep(FIRST);
+        TELLS.set((216, 5_000));
+        // The first frame at which the reports are read again.
+        assert_eq!(w.next, 0);
+        let asked = std::cell::Cell::new(0);
+        let change = w.frame(&told(), FREE, false, || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 1 {
+                Stamp { presented: 217, ..FIRST }
+            } else {
+                Stamp { generation: 3, since: 218, presented: 217 }
+            }
+        });
+        assert_eq!((change, asked.get()), (None, 2));
+        assert_eq!((w.generation, w.since, w.reading), (3, 218, Err(Unread::Not)));
+        assert!(w.bound.without.is_none() && w.bound.calm == 0 && w.due());
+    }
+
+    #[test]
+    fn a_verdict_stored_after_the_mode_changed_has_no_effect() {
+        // Before the first mode is given nothing is CPU-bound.
+        assert!(!cpu_bound_in(0, 0));
+        assert!(cpu_bound_in(1, 1) && !cpu_bound_in(0, 1));
+        let mut f = Frames::default();
+        f.change(true);
+        f.given(0);
+        let verdict = f.stamp.generation;
+        assert!(cpu_bound_in(verdict, f.stamp.generation));
+        // Another boost: the frames on their way stay, the verdict does not.
+        f.posted.push_back((7, true));
+        f.change(true);
+        f.given(9);
+        assert_eq!((f.posted.len(), f.stamp.since), (1, 9));
+        assert!(!cpu_bound_in(verdict, f.stamp.generation));
+        // Off and on again: no earlier generation comes back.
+        for (active, last) in [(false, 12), (true, 14)] {
+            f.change(active);
+            f.given(last);
+            assert!(!cpu_bound_in(verdict, f.stamp.generation));
+        }
+        assert_eq!((f.stamp.generation, f.stamp.since), (4, 14));
+    }
+
+    #[test]
+    fn only_a_begun_present_counts_as_presented() {
+        let mut s = Script::run(&["submit", "present_prepare"]);
+        assert_eq!(s.f.stamp.presented, 0);
+        s.step("present_call_begin");
+        assert_eq!(s.f.stamp.presented, 1);
+        // Prepared, but with no call: the frame was not presented.
+        for step in ["present_call_end", "present_finish", "submit", "present_prepare", "present_finish"] {
+            s.step(step);
+        }
+        assert_eq!((s.last, s.f.stamp.presented), (2, 1));
+    }
+
+    #[test]
+    fn a_cached_reading_ages_at_every_frame_between_two_calls() {
+        let mut w = without_sleep(FIRST);
+        // The driver answers with the same frame from here on. The stretch
+        // outlasts that only up to the limit, also between two calls.
+        let newest = w.seen;
+        let ends: Vec<_> = (217..=300).filter_map(|n| present(&mut w, FIRST, n, newest).map(|to| (n, to))).collect();
+        assert_eq!(ends, [(newest + STALE + 1, Change::Ends(Keeps::Unread))]);
+        // One call, then frame numbers that run ahead before the next.
+        let mut w = Watch::new();
+        present(&mut w, FIRST, 201, 200);
+        assert_eq!((w.reading.map(|r| r.behind), w.bound.calm), (Ok(1), 1));
+        present(&mut w, FIRST, 201 + STALE, 200);
+        assert_eq!((w.next, w.reading, w.bound.calm), (2, Err(Unread::Stale(STALE + 1)), 0));
+    }
+
+    #[test]
+    fn reports_that_do_not_go_on_never_begin_a_stretch() {
+        let mut w = Watch::new();
+        for n in 201..=400 {
+            assert_eq!(present(&mut w, FIRST, n, 200), None, "{n}");
+            assert!(w.bound.calm <= WINDOW as u32, "{n}");
+        }
+        // Nor do reports that go back.
+        let mut w = Watch::new();
+        for n in 201..=300 {
+            assert_eq!(present(&mut w, FIRST, n, 400 - n), None, "{n}");
+        }
+        // The first call counts, the second finds the same frame.
+        let mut w = Watch::new();
+        for n in 201..=205 {
+            present(&mut w, FIRST, n, 200);
+        }
+        assert_eq!((w.reading, w.bound.calm), (Err(Unread::Frozen(200)), 0));
+        // With new reports it begins after the usual count.
+        let begins: Vec<u64> = (206..=230).filter(|&n| present(&mut w, FIRST, n, n - 1).is_some()).collect();
+        assert_eq!(begins, [208 + u64::from(CALM_FRAMES)]);
     }
 
     #[test]
@@ -1581,14 +1870,14 @@ mod tests {
         }
         let mut api = Api { device: 0, set_sleep_mode: mode, sleep, marker, latency: None };
         let mut w = Watch::new();
-        w.read(&api);
+        w.read(&api, 200);
         assert_eq!((w.reading, w.readings), (Err(Unread::NoFunction), 0));
         api.latency = Some(refuses);
-        w.read(&api);
+        w.read(&api, 200);
         assert_eq!(w.reading, Err(Unread::Refused(-9)));
         // What the refused call left is not taken for the next one's.
         api.latency = Some(empty);
-        w.read(&api);
+        w.read(&api, 200);
         assert_eq!(w.reading, Err(Unread::Few));
         assert_eq!((w.readings, w.usable), (2, 0));
     }
@@ -1732,9 +2021,13 @@ mod tests {
         // on, so its markers go; when it stops, off stops them again.
         assert!(runs(off, false, false, true, true));
         assert!(!runs(off, false, false, false, true));
-        // XeSS frame generation (excluded from the fork) reserves Intel
-        // XeLL upstream; the fork keeps the pure-shape arm only, exercised
-        // in `fallback_applies_latest_request_and_keeps_streamline_promotion`.
+        // XeSS frame generation reserves latency for XeLL: paused whatever
+        // was asked, unless forced; back when it returns the reservation.
+        for wanted in [off, on, boost] {
+            assert!(!runs(wanted, true, false, false, true));
+            assert!(!runs(wanted, true, false, true, true));
+            assert_eq!(runs(wanted, true, true, false, true), wanted != off);
+        }
         assert!(runs(on, false, false, false, true));
         // Refused by the backend: nothing in any case.
         for (wanted, dlss) in [(off, true), (on, false), (boost, true)] {
