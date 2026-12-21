@@ -290,6 +290,41 @@ mod lighting_a1_sync_tests {
         light_signal_part_a_done();
         light_signal_part_b_done();
     }
+
+    #[test]
+    fn sets_without_an_a1_never_wait_for_one() {
+        // (vodka a3d61e3, adapted) Below four-way the reset leaves A1 ready.
+        let _guard = LIGHT_A1_TEST_LOCK.lock().unwrap();
+        TLS_LIGHT_EPOCH.with(|c| c.set(light_sync_reset(false)));
+        assert!(A1_READY.load(Ordering::Acquire));
+        assert!(light_wait_a1_for(std::time::Duration::ZERO));
+    }
+
+    #[test]
+    fn c_pick_is_redirected_to_a_queued_a1_and_other_picks_are_kept() {
+        // (vodka a3d61e3, adapted)
+        assert_eq!(redirect_c_to_queued_a1(0, true, Some(3)), 3);
+        assert_eq!(redirect_c_to_queued_a1(4, true, Some(0)), 0);
+        assert_eq!(redirect_c_to_queued_a1(4, true, None), 4);
+        assert_eq!(redirect_c_to_queued_a1(4, false, Some(3)), 4);
+        assert_eq!(redirect_c_to_queued_a1(2, false, None), 2);
+    }
+
+    #[test]
+    fn wave_starts_a1_first_and_keeps_the_rest_in_order() {
+        // (vodka a3d61e3, adapted)
+        let mut tasks = [44, 99, 33, 22, 11, 77];
+        order_lighting_a1_first(&mut tasks, 11);
+        assert_eq!(tasks, [11, 44, 99, 33, 22, 77]);
+        order_lighting_a1_first(&mut tasks, 11);
+        assert_eq!(tasks, [11, 44, 99, 33, 22, 77]);
+        let mut late = [44, 22, 11];
+        order_lighting_a1_first(&mut late, 11);
+        assert_eq!(late, [11, 44, 22]);
+        let mut missing = [33, 22];
+        order_lighting_a1_first(&mut missing, 11);
+        assert_eq!(missing, [33, 22]);
+    }
 }
 
 #[cfg(test)]
@@ -578,6 +613,24 @@ mod tests {
 
     // Both this test and the lighting injection fixture reset LIGHT_SYNC.
     static LIGHT_SPLIT_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a1_wait_ends_at_its_cap_when_a1_never_signals() {
+        // (vodka a3d61e3, adapted) A set whose A1 never runs there costs
+        // one late frame and no hang.
+        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
+        TLS_LIGHT_EPOCH.set(light_sync_reset(true));
+        let timeouts = A1_WAIT_TIMEOUTS.load(Ordering::Relaxed);
+        let cap = std::time::Duration::from_millis(30);
+        let began = std::time::Instant::now();
+        assert!(!light_wait_a1_for(cap));
+        assert!(began.elapsed() >= cap);
+        assert_eq!(A1_WAIT_TIMEOUTS.load(Ordering::Relaxed), timeouts + 1);
+        // A late A1 exit still settles the set.
+        light_signal_a1();
+        assert!(light_wait_a1_for(std::time::Duration::ZERO));
+        assert_eq!(A1_WAIT_TIMEOUTS.load(Ordering::Relaxed), timeouts + 1);
+    }
 
     #[test]
     fn mirror_weights_survive_an_unsplit_frame_while_b_is_pending() {
@@ -1905,6 +1958,26 @@ fn order_lighting_producer(tasks: &mut [usize], a2: usize, b: usize) {
     }
 }
 
+/// (vodka a3d61e3, adapted) The four-way wave's Part A1 is started first:
+/// Part C waits for A1's exit (`LARP_LIGHTING_A1_SYNC`), so a queued A1
+/// is never left behind Part C in the ring.
+fn order_lighting_a1_first(tasks: &mut [usize], a1: usize) {
+    if let Some(at) = tasks.iter().position(|&task| task == a1) {
+        tasks[..=at].rotate_right(1);
+    }
+}
+
+/// (vodka a3d61e3, adapted) The pop would start Part C while its Part A1
+/// is still queued at `a1_at` (the head, `Some(0)`, or a scanned
+/// position): C waits for A1's exit, so the queued A1 goes first.
+/// Every other pick is kept as it was.
+fn redirect_c_to_queued_a1(pick: usize, picks_c: bool, a1_at: Option<usize>) -> usize {
+    match a1_at {
+        Some(j) if picks_c => j,
+        _ => pick,
+    }
+}
+
 fn hoist_room(workers: u32, active: u32) -> usize {
     workers.saturating_sub(2).saturating_sub(active) as usize
 }
@@ -2322,7 +2395,13 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
     }
 
     let mode = lpt_mode();
-    if mode != LptMode::Off && (room > 0 || a2_first_enabled()) {
+    // (vodka a3d61e3, adapted) a1_sync frames reorder their waves even
+    // without hoist credits, mirroring upstream's order liveness.
+    if mode != LptMode::Off
+        && (room > 0
+            || a2_first_enabled()
+            || (lighting_a1_sync_enabled() && SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire)))
+    {
         // SAFETY: we exclusively hold `queue_mutex` and workers have not yet been woken.
         unsafe {
             let ring = (base + 0x9C3_BA30) as *mut usize;
@@ -2435,6 +2514,19 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
                     }
                     if let (Some(a2), Some(b)) = (a2, b) {
                         order_lighting_producer(&mut out[..count], a2, b);
+                    }
+                }
+                // (vodka a3d61e3, adapted) The four-way wave starts its
+                // Part A1 first: Part C waits for A1's exit, so a ready
+                // A1 is never left behind Part C in the ring.
+                if split_4way && lighting_a1_sync_enabled() {
+                    let a1_src = LIGHT_SRC_PHASE.load(Ordering::Acquire);
+                    if a1_src != 0
+                        && let Some(&a1) = tasks[..count]
+                            .iter()
+                            .find(|t| t.0 != 0 && t.1 != 0 && (t.0 as *const usize).read() == a1_src)
+                    {
+                        order_lighting_a1_first(&mut out[..count], a1.0);
                     }
                 }
                 grant_initial_credits(&ACTIVE_DYN_HOISTED, &INITIAL_HOISTS, initial as u32, credit_tracking);
@@ -2551,6 +2643,12 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         // it is skipped, not whether it could itself have been hoisted.
         let (head_ready, _, head_w) = lpt_eval_phase(head_phase, base, use_ema, fast, allow_dep);
         let favor_a2 = a2_first_enabled() && SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
+        // (vodka a3d61e3, adapted) In the four-way split Part C waits
+        // for Part A1's exit (`LARP_LIGHTING_A1_SYNC`): the queued A1
+        // -- the source instance until a worker takes it -- is started
+        // ahead of C.
+        let favor_a1 = SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire) && lighting_a1_sync_enabled();
+        let a1_src = if favor_a1 { LIGHT_SRC_PHASE.load(Ordering::Acquire) } else { 0 };
         let a2 = PART_A2_PHASE.addr();
         let b = PART_B_PHASE.addr();
         let write_idx = ((base + 0x9C3_BE48) as *const u32).read_volatile() as u64 & 127;
@@ -2559,6 +2657,7 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         if stable_bound
             && head_ready
             && !favor_a2
+            && !(favor_a1 && a1_src != 0)
             && let Some(bound) = segment_prefix_bound(SEGMENT_BOUND.load(Ordering::Relaxed), stamp, slot0)
             && (bound < DYN_HEAVY_US || bound <= head_w)
             && revision == WEIGHT_REVISION.load(Ordering::Acquire)
@@ -2571,6 +2670,7 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         let mut bound = 0u32;
         let mut segment_end = (slot0 + count) & 127;
         let (mut a2_pick, mut b_pick) = (None, None);
+        let mut a1_j = None;
         for j in 1..count {
             let ptr = ring.add((read_idx + 1 + j) & 127).read();
             if ptr == 0 {
@@ -2588,6 +2688,9 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
                     if phase == b {
                         b_pick = Some(j);
                     }
+                }
+                if favor_a1 && phase == a1_src {
+                    a1_j = Some(j);
                 }
                 if w > best_w {
                     best_w = w;
@@ -2616,8 +2719,24 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         } else if favor_a2 && head_ready && head_phase == a2 && b_pick == Some(best_j) {
             return res;
         }
-        let should_hoist = best_j > 0
-            && (prioritize_producer || !head_ready || (best_w >= DYN_HEAVY_US && best_w > head_w));
+        // (vodka a3d61e3, adapted) Never start Part C ahead of a queued
+        // Part A1: Part C waits for A1's exit, so the queued A1 goes
+        // first, whether it is the head or still in line.
+        let a1_at = if favor_a1 && a1_src != 0 {
+            if head_ready && head_phase == a1_src { Some(0usize) } else { a1_j }
+        } else {
+            None
+        };
+        let picked_phase = if best_j == 0 {
+            head_phase
+        } else {
+            (ring.add((read_idx + 1 + best_j) & 127).read() as *const usize).read()
+        };
+        best_j = redirect_c_to_queued_a1(best_j, picked_phase == PART_C_PHASE.addr(), a1_at);
+        let forced_a1 = a1_at.is_some_and(|j| j > 0) && picked_phase == PART_C_PHASE.addr();
+        let should_hoist = forced_a1
+            || (best_j > 0
+                && (prioritize_producer || !head_ready || (best_w >= DYN_HEAVY_US && best_w > head_w)));
         if should_hoist {
             let best_ptr = ring.add((read_idx + 1 + best_j) & 127).read();
             // Rotate ring[0..=best_j] right by 1 so all remaining tasks preserve exact FIFO order.
@@ -2756,7 +2875,10 @@ fn lighting_prof_enabled() -> bool {
 // Phase 11 (`phase=11`, `0x1258ad0`/`0x1258ae0`)
 // ============================================================================
 // Splits `0x15b4ab0` at exact RT-depth=0, crossing-branches=0 boundaries:
-//   - Part A1 (`0x3e..0x15b511b`): depth copy + `UnlockRT`, signals A2, jumps to Epilog.
+//   - Part A1 (`0x3e..0x15b511b`): depth copy + `UnlockRT`, signals A2, jumps
+//     to Epilog. Started first in its wave; no pop starts Part C ahead of a
+//     queued A1, and A2's wait for its exit is capped (vodka a3d61e3,
+//     adapted to the fork's A1 -> A2 handoff edge).
 //   - Part A2 (`0x15b5120..0x48`): waits for A1 unless `LARP_LIGHTING_A1_SYNC=0`,
 //     binds per-thread `gctx` globals, signals
 //     `PAST_46` at `0x47`, `PAST_47` at `0x48`, `PART_A_DONE` at `0x49`, then
@@ -2903,6 +3025,11 @@ static P11_PROF_B_US: AtomicU64 = AtomicU64::new(0);
 static SPLIT_EPOCH: AtomicU64 = AtomicU64::new(0);
 static PAST_46_FAST: AtomicBool = AtomicBool::new(true);
 static A1_READY: AtomicBool = AtomicBool::new(true);
+/// The longest a split part waits for Part A1's exit alone. A1 signals
+/// when it leaves the exec wrapper, so the cap only ends a wait whose A1
+/// never runs there (vodka a3d61e3, adapted): one late frame, no hang.
+const A1_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(100);
+static A1_WAIT_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
 static A2_WAITS: AtomicU64 = AtomicU64::new(0);
 static A2_WAIT_US: AtomicU64 = AtomicU64::new(0);
 static PAST_47_FAST: AtomicBool = AtomicBool::new(true);
@@ -2994,19 +3121,44 @@ fn light_signal_a1() {
     LIGHT_SYNC.1.notify_all();
 }
 
-fn light_wait_a1() {
+fn light_wait_a1() -> bool {
+    light_wait_a1_for(A1_WAIT_CAP)
+}
+
+/// Waits for Part A1's exit for at most `a1_cap` (vodka a3d61e3, adapted
+/// to the fork's A1 -> A2 handoff edge): a set whose A1 never runs there
+/// costs one late frame and no hang. Returns false on that timeout; a
+/// late signal still settles the set for later waiters.
+fn light_wait_a1_for(a1_cap: std::time::Duration) -> bool {
     if A1_READY.load(Ordering::Acquire) {
-        return;
+        return true;
     }
     let start = light_prof_now_us();
     let epoch = TLS_LIGHT_EPOCH.with(Cell::get);
+    let deadline = std::time::Instant::now() + a1_cap;
+    let mut timed_out = false;
     let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
     while g.0 == epoch && !A1_READY.load(Ordering::Acquire) {
-        g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            timed_out = true;
+            break;
+        }
+        g = LIGHT_SYNC.1.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
     }
     drop(g);
     A2_WAIT_US.fetch_add(light_prof_now_us().saturating_sub(start), Ordering::Relaxed);
     A2_WAITS.fetch_add(1, Ordering::Relaxed);
+    if timed_out {
+        let n = A1_WAIT_TIMEOUTS.fetch_add(1, Ordering::Relaxed) + 1;
+        if n == 1 || (n >= 64 && n.is_power_of_two()) {
+            tracing::warn!(
+                "lighting split: Part A2 went on after {} ms without Part A1's exit (timeouts={n})",
+                a1_cap.as_millis(),
+            );
+        }
+    }
+    !timed_out
 }
 
 fn light_sync_reset(wait_for_a1: bool) -> u64 {
