@@ -212,3 +212,26 @@ all lanes: this box now OOM-kills 2-job cargo runs and a supervisor SIGKILLs
 cargo's direct rustc children — use --jobs 1 and the setsid RUSTC wrappers
 in work/env.sh + scripts/rustc-setsid.sh / clippy-setsid.sh (CLIPPY_ARGS=
 -Dwarnings with its own CARGO_TARGET_DIR).
+## Session P-3 (2026-12-21, post-recycle continuation)
+
+Environment rebuilt per recipe: rustup 1.98.1 (.rustup/.cargo), mingw trixie
+debs (gcc/g++-posix + unsuffixed symlinks, mingw-w64-common headers!), DXC
+1.10.2611 (linux_dxc_2026_11_25 tarball name), work/env.sh. Baseline GREEN.
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| 86f9bf32 | 7d012e1a | W4-3B: BoostOnly pressure ladder (fork collapsed-Critical arm kept), LIVE_WORKERS, claim_pending/steal-smallest, Prefix cursor + ThinBatch/send_late, queue order mutex; mark_empty_done gated allow(dead_code) until agent4's b96831a |
+| ab4dbab6 | 83dc838d | W4-6B: Recording Single/Split + HostListSession grouped locks, UsedSet two-way cache, ID-based pipelines, tracks_twins(); fork's texlevels Drop row kept; single_card_list helper added |
+
+WAVE4B COMPLETE on main. Races honored: agent4 landed a88725f8+658fe2e9
+(freed 82200c5's RT-slab prereq), agent6 landed PR trio + registered lane.
+
+82200c5 IN FLIGHT on branch port/82200c5 (pushed): all 36 conflicts
+resolved across 8 files; 16 compile errors remain — full fix list in the
+branch's WIP commit message. Key adaptations: usable_figures (fork name)
+in pressure_tick, #6911 shared-segment floor folded into Option<u32>
+card_floor, vramtrace guards preserved, kept_raw stripped (upstream
+KeptResource::matches replaces it).
+
+Next session: finish 82200c5 from branch (fix list in WIP commit) →
+a093b0d4 SILK → Wave C submit chain → batches B–E → launcher audit.
