@@ -94,8 +94,12 @@ impl Heap {
     /// Made late because a host view heap the size of the title's
     /// costs over 100 MB of commit, which its boot needs for its page pool.
     pub(crate) fn host(&self) -> Option<&host::HostHeap> {
+        self.shared_host().map(Arc::as_ref)
+    }
+
+    pub(crate) fn shared_host(&self) -> Option<&Arc<host::HostHeap>> {
         if let Some(h) = self.host.get() {
-            return h.as_deref();
+            return h.as_ref();
         }
         if !self.desc.shader_visible() {
             return None;
@@ -118,7 +122,7 @@ impl Heap {
                 }
                 Some(h)
             })
-            .as_deref()
+            .as_ref()
     }
 
     /// The handle of descriptor `index` of this heap.
@@ -475,11 +479,10 @@ impl Drop for Heap {
             let at = std::ptr::from_ref::<Heap>(self) as usize;
             SHADER_HEAPS.change(|heaps| heaps.retain(|&(_, _, h)| h != at));
         }
-        // Both caches are keyed by the HostHeap's address, which a later
-        // Box<Heap> may reuse. Drop them before this heap's fields go.
+        // The draw cache is keyed by address. The shared memory directory
+        // follows the host heap itself, including lists still using it.
         if let Some(Some(host)) = self.host.get() {
             crate::draw::forget_heap(host);
-            crate::memory::forget_heap(host);
         }
     }
 }

@@ -6037,7 +6037,7 @@ impl State {
     ) -> Option<crate::memory::Ready> {
         let heap = match self.heaps[0] {
             0 => None,
-            h => crate::descriptor::heap(h as This).host(),
+            h => crate::descriptor::heap(h as This).shared_host(),
         }?;
         let mut addresses = std::mem::take(&mut self.scratch.addresses);
         let mut constants = std::mem::take(&mut self.scratch.constants);

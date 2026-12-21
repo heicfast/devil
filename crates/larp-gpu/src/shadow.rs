@@ -2734,6 +2734,11 @@ impl Shadow {
         Some(shadow)
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_directory_test() -> Arc<Self> {
+        Arc::new(Self::owned_copy(0x30000, 65536, false).unwrap())
+    }
+
     /// Whether the memory is the GPU's (`crate::regions::owned`): the
     /// copy is the only holder of its bytes, in the card's memory. Not a
     /// buffer object's copy ([`Shadow::uploaded_copy`]) nor the fed heap

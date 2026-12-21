@@ -67,6 +67,8 @@ struct Memory {
     /// not through the mapping (shaders never write the directory, and a
     /// directory in the card's memory is slow to read from the CPU).
     entries: Vec<u32>,
+    /// CPU entries awaiting descriptor publication in every registered heap.
+    pending_pages: Vec<u32>,
     faults: (ID3D12Resource, *mut u32, u64),
     /// Copy `n` is `copies[n - 1]`; None: a number given back
     /// ([`Memory::give_back`]), free for the next copy.
@@ -119,6 +121,9 @@ impl Numbered {
 }
 
 struct HeapRun {
+    // A Weak keeps this address unique until dead runs are pruned without
+    // retaining the heap. Lists can outlive the original title heap.
+    heap: std::sync::Weak<HostHeap>,
     base: u32,
     shown: Vec<u64>,
     handed: u64,
@@ -238,6 +243,7 @@ impl Memory {
         Some(Memory {
             directory,
             entries: vec![0; dwords as usize],
+            pending_pages: Vec::new(),
             faults,
             copies: Vec::new(),
             by_shadow: HashMap::new(),
@@ -362,20 +368,27 @@ impl Memory {
         (self.entries[at], self.entries[at + 1])
     }
 
-    /// Fills directory entry `page`: the offset first, then the number, so
-    /// that a shader that sees the number sees the offset too (the fence
-    /// keeps the order for a directory in the card's memory, whose mapping
-    /// combines writes).
+    /// Make the page visible to CPU lookups immediately. GPU readers use
+    /// one shared directory, even on lists previously recorded with a
+    /// different view heap. Publish the number only after all slots exist.
     fn fill(&mut self, page: u64, n: u32, offset: u32) {
         let at = page as usize * 2;
         self.entries[at + 1] = offset;
         self.entries[at] = n;
-        // SAFETY: inside the directory's mapping.
-        unsafe {
-            let entry = self.directory.1.add(at);
-            entry.add(1).write_volatile(offset);
-            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            entry.write_volatile(n);
+        self.pending_pages.push(page as u32);
+    }
+
+    fn publish_pages(&mut self) {
+        for page in self.pending_pages.drain(..) {
+            let at = page as usize * 2;
+            // SAFETY: a mapped directory entry. Order descriptor writes and
+            // the offset before publishing the copy number on WC mappings.
+            unsafe {
+                let entry = self.directory.1.add(at);
+                entry.add(1).write_volatile(self.entries[at + 1]);
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                entry.write_volatile(self.entries[at]);
+            }
         }
     }
 
@@ -486,16 +499,6 @@ fn memory() -> std::sync::MutexGuard<'static, Option<Memory>> {
     MEMORY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Drops the per-heap run record when a title descriptor heap's `HostHeap`
-/// is destroyed (`crate::descriptor::Heap::drop`). Rare enough that the
-/// lock is fine even when `MEMORY` was never made.
-pub(crate) fn forget_heap(host: &HostHeap) {
-    let gone = memory()
-        .as_mut()
-        .and_then(|m| m.heaps.remove(&(std::ptr::from_ref(host) as usize)));
-    drop(gone);
-}
-
 /// Where the directory is (diagnostics): 0 not made yet, 1 the PC's
 /// memory, 2 the card's.
 #[cfg(feature = "diagnostics")]
@@ -600,7 +603,7 @@ pub(crate) fn report(frames: f64) {
 /// cannot hold it; the draw is then dropped.
 pub(crate) fn ready(
     list: &HostList,
-    heap: &HostHeap,
+    heap: &Arc<HostHeap>,
     addresses: &[u64],
     constants: &[u32],
     writes: bool,
@@ -610,6 +613,15 @@ pub(crate) fn ready(
         *guard = Memory::new();
     }
     let m = guard.as_mut()?;
+    // Reserve first. Allocation failure must not expose a new number.
+    let key = Arc::as_ptr(heap) as usize;
+    let new_heap = !m.heaps.contains_key(&key);
+    if new_heap {
+        let base = heap.dynamic(COPIES + 1)?;
+        heap.null_raw_uav_at(base);
+        m.heaps.retain(|_, run| run.heap.strong_count() != 0);
+        m.heaps.insert(key, HeapRun { heap: Arc::downgrade(heap), base, shown: Vec::new(), handed: 0 });
+    }
     let frame = crate::frame::current();
     m.now = frame;
     if m.frame != frame {
@@ -634,37 +646,38 @@ pub(crate) fn ready(
             m.name(u64::from(c) << 8);
         }
     }
-    let key = std::ptr::from_ref(heap) as usize;
-    if let std::collections::hash_map::Entry::Vacant(e) = m.heaps.entry(key) {
-        // Held for the heap's life: not given back with a list's slots.
-        let base = heap.dynamic(COPIES + 1)?;
-        heap.null_raw_uav_at(base);
-        e.insert(HeapRun { base, shown: Vec::new(), handed: 0 });
-    }
-    let (handed, copies) = (m.handed, &m.copies);
-    let run = m.heaps.get_mut(&key)?;
-    if run.handed != handed {
-        // Slots of numbers handed out (or given back) since: the copy that
-        // has the number now, or the null view.
-        run.shown.resize(copies.len(), 0);
-        for (n, c) in copies.iter().enumerate() {
-            let id = c.as_ref().map_or(0, |c| c.id);
-            if run.shown[n] == id {
+    // Each recorded heap can see a new directory entry. Keep the steady
+    // path O(1) when there are no new copies or view heaps.
+    let base = m.heaps.get(&key)?.base;
+    if new_heap || !m.pending_pages.is_empty() {
+        let (handed, copies) = (m.handed, &m.copies);
+        for run in m.heaps.values_mut() {
+            if run.handed == handed {
                 continue;
             }
-            match c {
-                Some(c) => {
-                    let (_, len) = c.span();
-                    let at = c.section.map_or(0, |s| s.0);
-                    heap.raw_uav_at(run.base + 1 + n as u32, &c.shadow.buffer, at, len);
+            let Some(heap) = run.heap.upgrade() else { continue };
+            // Slots of numbers handed out (or given back) since: the copy that
+            // has the number now, or the null view.
+            run.shown.resize(copies.len(), 0);
+            for (n, c) in copies.iter().enumerate() {
+                let id = c.as_ref().map_or(0, |c| c.id);
+                if run.shown[n] == id {
+                    continue;
                 }
-                None => heap.null_raw_uav_at(run.base + 1 + n as u32),
+                match c {
+                    Some(c) => {
+                        let (_, len) = c.span();
+                        let at = c.section.map_or(0, |s| s.0);
+                        heap.raw_uav_at(run.base + 1 + n as u32, &c.shadow.buffer, at, len);
+                    }
+                    None => heap.null_raw_uav_at(run.base + 1 + n as u32),
+                }
+                run.shown[n] = id;
             }
-            run.shown[n] = id;
+            run.handed = handed;
         }
-        run.handed = handed;
+        m.publish_pages();
     }
-    let base = run.base;
     const READ: usize = usize::MAX - 0x6d;
     let first_read = list.first_use(READ);
     // Each copy once per list, whichever list numbered it. The title records
@@ -688,6 +701,11 @@ pub(crate) fn ready(
     // copy) reads it as it stands; the copy is brought up to date again once
     // something names it.
     let key = |kind: usize, value: u64| 3 << 62 | kind << 59 | (value as usize & ((1 << 59) - 1));
+    // Keep the descriptor set and its backing buffers alive through replay.
+    // Distinct tag from the four per-copy/epoch keys below.
+    if list.first_use(key(4, Arc::as_ptr(heap) as u64)) {
+        list.hold(Box::new(Arc::clone(heap)));
+    }
     let looks = [(0, 2, true), (1, 3, writes)];
     let now = m.now;
     for (epoch, each, wanted) in looks {
@@ -739,7 +757,7 @@ pub(crate) fn ready(
 /// during it leaves the entry already behind.
 pub(crate) fn ready_cached(
     list: &HostList,
-    heap: &HostHeap,
+    heap: &Arc<HostHeap>,
     addresses: &[u64],
     constants: &[u32],
     writes: bool,
@@ -771,4 +789,54 @@ pub(crate) fn ready_cached(
         ready: r.clone(),
     });
     Some(r)
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "isolated D3D12 device and global title directory"]
+fn directory_updates_both_recorded_heaps_before_exposing_a_page() {
+    let device = host().unwrap();
+    let a = device.new_list().unwrap();
+    let b = device.new_list().unwrap();
+    let ah = crate::descriptor::test_view_heap();
+    let bh = crate::descriptor::test_view_heap();
+    let first = ah.shared_host().unwrap();
+    let second = bh.shared_host().unwrap();
+    ready(&a, first, &[], &[], false).unwrap();
+    let recorded = Arc::downgrade(first);
+    drop(ah);
+    let shadow = Shadow::for_directory_test();
+    {
+        let mut guard = memory();
+        let m = guard.as_mut().unwrap();
+        assert_eq!(m.number(), Some(0));
+        m.handed += 1;
+        m.copies[0] = Some(Numbered {
+            shadow, id: m.handed, used: std::cell::Cell::new(m.now),
+            pages: vec![3], section: None,
+        });
+        m.fill(3, 1, 0);
+        assert_eq!(m.entry(3), (1, 0));
+        // SAFETY: the mapped directory is idle in this isolated fixture.
+        assert_eq!(unsafe { m.directory.1.add(6).read_volatile() }, 0);
+    }
+    ready(&b, second, &[], &[], false).unwrap();
+    {
+        let first = recorded.upgrade().expect("the first recording holds the heap");
+        let first = first.as_ref();
+        let guard = memory();
+        let m = guard.as_ref().unwrap();
+        let shown = |heap: &HostHeap| m.heaps[&(std::ptr::from_ref(heap) as usize)].shown.first().copied();
+        // SAFETY: this allocated test page is CPU mapped and no work was submitted.
+        let page = unsafe { m.directory.1.add(6).read_volatile() };
+        println!("directory={page}, first={:?} second={:?}", shown(first), shown(second));
+        assert_eq!(page, 1);
+        assert_eq!(shown(second), Some(1));
+        assert_eq!(shown(first), Some(1));
+    }
+    a.close();
+    b.close();
+    a.release();
+    b.release();
+    assert!(recorded.upgrade().is_none(), "directory must not pin the retired heap");
 }
