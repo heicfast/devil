@@ -50,6 +50,11 @@ First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings
 ### HDR
 
 Turn on HDR in Windows, enable **HDR10** in **Settings → Graphics**, then restart the game. Adjust the four sliders there or use **F10 → HDR & FX** for live changes. **Default** keeps the game's own picture settings. Other values override the game's HDR menu each time it applies settings.
+
+### Smooth frame pacing
+
+**Smooth frame pacing** keeps frames evenly spaced when the game runs below the frame rate limit. It is on by default and may add a little input delay. Change it under **F10 → Picture** or **Settings → Graphics → Smooth frame pacing** in the launcher. Direct `larp.exe` launches also accept `LARP_FRAME_PACING=0`, which overrides `frame_pacing` in `settings.ini`. The launcher clears this variable.
+
 ### Linux launcher
 
 Windows and Linux use the same Tauri launcher. On Linux, install GTK 3 and WebKitGTK 4.1, extract `vodka-linux-x86_64.tar.gz` on a Linux filesystem and run `./vodka-launcher` inside the extracted `vodka` directory. In **System**, choose Proton with umu or an initialized Wine prefix for the Windows runtime, then select **Check setup**. Linux support is experimental. See the [Linux guide](linux/README.md) for dependencies, manual updates and command-line helpers.

@@ -1378,4 +1378,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "خيارات الشاشة فائقة العرض (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "دقة الشاشة الأصلية مع خيارات مجال الرؤية وواجهة اللعب من uw-options.ini. تُطبّق عند ضبط الدقة على «تلقائي».",
   "No effect while {0} is on.": "لا تأثير له أثناء تشغيل {0}.",
+  "Smooth frame pacing": "انتظام عرض الإطارات",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "يحافظ على تباعد منتظم بين الإطارات عندما تعمل اللعبة دون الحد الأقصى لمعدل الإطارات. قد يزيد تأخر الإدخال قليلًا.",
 } satisfies Record<string, string>

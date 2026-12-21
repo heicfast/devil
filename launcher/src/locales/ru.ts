@@ -1634,4 +1634,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "Настройки сверхширокого экрана (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Родное разрешение экрана с настройками угла обзора и интерфейса из uw-options.ini. Применяется при автоматическом выборе разрешения.",
   "No effect while {0} is on.": "Не действует, пока включён параметр «{0}».",
+  "Smooth frame pacing": "Равномерная подача кадров",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Выравнивает интервалы между кадрами, когда игра не достигает предела частоты кадров. Может немного увеличить задержку ввода.",
 } satisfies Record<string, string>

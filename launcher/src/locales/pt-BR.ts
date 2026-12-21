@@ -1378,4 +1378,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "Opções de tela ultrawide (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Resolução nativa da tela com opções de campo de visão e HUD de uw-options.ini. Aplica-se quando a resolução está no modo automático.",
   "No effect while {0} is on.": "Sem efeito enquanto {0} estiver ativado.",
+  "Smooth frame pacing": "Ritmo de quadros estável",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Mantém os quadros em intervalos regulares quando o jogo roda abaixo do limite de quadros por segundo. Pode aumentar um pouco o atraso de entrada.",
 } satisfies Record<string, string>

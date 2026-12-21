@@ -156,6 +156,18 @@ test('Graphics groups the F9 size with its switch and translates both the label 
   }
 })
 
+test('frame pacing sits under the frame rate limit and translates its label and hint', async () => {
+  assert.equal(graphicsTabFields[graphicsTabFields.indexOf('frame_rate') + 1], 'frame_pacing')
+  assert.equal(friendlyDescriptions.frame_pacing, 'Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.')
+  for (const code of languages) {
+    await setLanguage(code, null)
+    for (const text of ['Smooth frame pacing', friendlyDescriptions.frame_pacing]) {
+      assert.notEqual(t(text), text, `${code} ${text}`)
+    }
+  }
+  await setLanguage('en', null)
+})
+
 test('Frame Warp and reach stay localized for the F10-facing strings and runtime catalog', async () => {
   // This fork keeps frame_warp an unmanaged [picture] experiment (F10 /
   // settings.ini, see the settings.rs contract), so there is no launcher

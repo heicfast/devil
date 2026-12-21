@@ -181,7 +181,12 @@ mod tests {
     fn a_full_pool_gives_the_record_for_none_and_memory_of_ours() {
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn VirtualAlloc(at: *const u8, bytes: usize, how: u32, protect: u32) -> *mut u8;
+            fn VirtualAlloc(
+                at: *const std::ffi::c_void,
+                bytes: usize,
+                how: u32,
+                protect: u32,
+            ) -> *mut std::ffi::c_void;
         }
         static NONE: u32 = 77;
         let stub = taken_stub(full as *const () as usize, &raw const NONE as usize);
@@ -194,6 +199,7 @@ mod tests {
         let run: extern "system" fn(*mut u32, usize, u32) -> usize = unsafe {
             let page = VirtualAlloc(std::ptr::null(), 4096, 0x3000, 0x40); // reserve and commit, executable and writable
             assert!(!page.is_null());
+            let page = page.cast::<u8>();
             std::ptr::copy_nonoverlapping(code.as_ptr(), page, code.len());
             std::mem::transmute(page)
         };

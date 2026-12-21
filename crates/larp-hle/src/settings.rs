@@ -304,7 +304,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
+        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr | Target::FramePacing => {
             match text.trim().to_ascii_lowercase().as_str() {
                 "0" | "off" | "false" | "no" => Some(0.0),
                 "1" | "on" | "true" | "yes" => Some(1.0),
@@ -359,6 +359,7 @@ fn ours(target: Target, value: Option<f64>) {
             value.unwrap_or(0.0) as u8,
         )),
         Target::FrameWarpReach => larp_gpu::framewarp::set_reach(value.map(|v| v as f32)),
+        Target::FramePacing => larp_gpu::frame::set_frame_pacing(value.is_none_or(|v| v != 0.0)),
         Target::FrameGeneration => {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
@@ -435,6 +436,7 @@ fn ours_status(def: &Setting) -> String {
         Target::PerfAlerts => larp_gpu::overlay::advisor::status(),
         Target::FirstPerson
         | Target::FirstPersonFov
+        | Target::FramePacing
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
@@ -836,6 +838,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Reflex
             | Target::FrameWarp
             | Target::FrameWarpReach
+            | Target::FramePacing
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -880,6 +883,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Reflex
             | Target::FrameWarp
             | Target::FrameWarpReach
+            | Target::FramePacing
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -1736,6 +1740,36 @@ mod tests {
         let opt = opts.iter_mut().find(|o| o.def.target == Target::FrameWarpReach).unwrap();
         opt.env = None;
         assert_eq!(opt.written(), Some(3.0));
+    }
+
+
+    #[test]
+    fn frame_pacing_is_a_live_switch_and_its_environment_locks_it() {
+        let picture: Vec<_> = SETTINGS
+            .iter()
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .map(|s| s.key)
+            .collect();
+        assert!(picture.contains(&"frame_pacing"));
+        assert!(file::default_text().contains("frame_pacing = default\n"));
+        let def = SETTINGS.iter().find(|d| d.target == Target::FramePacing).unwrap();
+        assert_eq!(def.when, When::Now);
+        assert_eq!(parse(def, "default"), Some(None));
+        assert_eq!(parse(def, "off"), Some(Some(0)));
+        assert_eq!(parse(def, "on"), Some(Some(1)));
+        assert_eq!(parse(def, "2"), None);
+        // The environment value wins over the file and locks the row (the
+        // launcher clears LARP_FRAME_PACING so only direct launches set it).
+        let file = file::File::parse("[picture]\nframe_pacing = on\n");
+        let mut opts = options(Path::new("settings.ini"), &file);
+        let opt = opts.iter_mut().find(|o| o.def.key == "frame_pacing").unwrap();
+        opt.env = Some(("0".to_owned(), 0.0));
+        assert_eq!(opt.written(), Some(0.0));
+        // Applied live: the next blocking flip sees the new policy.
+        larp_gpu::frame::set_frame_pacing(false);
+        assert!(!larp_gpu::frame::frame_pacing());
+        larp_gpu::frame::set_frame_pacing(true);
+        assert!(larp_gpu::frame::frame_pacing());
     }
 
     #[test]

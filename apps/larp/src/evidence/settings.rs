@@ -56,7 +56,7 @@ fn override_value(s: &Setting, text: &str) -> Option<f64> {
         {
             num()
         }
-        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
+        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr | Target::FramePacing => {
             match t.to_ascii_lowercase().as_str() {
                 "0" | "off" | "false" | "no" => Some(0.0),
                 "1" | "on" | "true" | "yes" => Some(1.0),
@@ -292,5 +292,25 @@ impl Settings {
             .map(|(k, v)| format!("\"{k}\":{v}"))
             .collect::<Vec<_>>();
         Ok(format!("{{{}}}", fields.join(",")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_pacing_is_recorded_only_when_it_is_set() {
+        let overrides = |ini: &str, env: Option<&str>| {
+            Settings::resolve(ini, Console::SeriesX, |key| {
+                env.filter(|_| key == "LARP_FRAME_PACING").map(str::to_owned)
+            })
+            .unwrap()
+            .fields["overrides"]
+                .clone()
+        };
+        assert_eq!(overrides("", None), "[]");
+        assert_eq!(overrides("frame_pacing=off", None), r#"["frame_pacing=off"]"#);
+        assert_eq!(overrides("frame_pacing=on", Some("0")), r#"["frame_pacing=off"]"#);
     }
 }

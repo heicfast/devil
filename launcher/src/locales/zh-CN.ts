@@ -1578,4 +1578,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "超宽屏选项 (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "使用显示器原生分辨率及 uw-options.ini 中的视野和 HUD 选项。仅在分辨率设为“自动”时生效。",
   "No effect while {0} is on.": "开启「{0}」时此项无效。",
+  "Smooth frame pacing": "平滑帧间隔",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "当游戏帧率低于上限时，让每帧的间隔保持均匀。可能会略微增加输入延迟。",
 } satisfies Record<string, string>

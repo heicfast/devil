@@ -1378,4 +1378,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "Ultra geniş ekran seçenekleri (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Ekranın doğal çözünürlüğünü ve uw-options.ini dosyasındaki görüş alanı ve HUD seçeneklerini kullanır. Çözünürlük Otomatik olarak ayarlandığında geçerlidir.",
   "No effect while {0} is on.": "{0} açıkken etkisi yoktur.",
+  "Smooth frame pacing": "Düzenli kare aralığı",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Oyun kare hızı sınırının altında çalışırken kareler arasındaki süreyi eşit tutar. Giriş gecikmesini biraz artırabilir.",
 } satisfies Record<string, string>

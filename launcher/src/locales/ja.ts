@@ -1558,4 +1558,6 @@ export default {
   "Ultrawide options (uw-options.ini)": "ウルトラワイド設定 (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "画面のネイティブ解像度で、uw-options.ini の視野角と HUD の設定を使用します。解像度が「自動」の場合に適用されます。",
   "No effect while {0} is on.": "「{0}」がオンの間は効果がありません。",
+  "Smooth frame pacing": "フレーム間隔の安定化",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "フレームレートが上限に届かないとき、フレームの間隔を均等に保ちます。入力遅延がわずかに増えることがあります。",
 } satisfies Record<string, string>
