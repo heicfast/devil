@@ -1391,5 +1391,7 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   hitch::note(Prepared) repair.
 - `2cb9d7f8` — upstream issue #4921 (fork-authored): re-armable
   dedicated raw-input thread (RIDEV_REMOVE handback + take-back).
+- `168181ab` — vodka PR #4944 (fresh 04:11Z window): MB4/MB5/Bksp
+  aliases in bindings.ini's key parser + round-trip test.
 - Pushed-red repairs: `88c23069` (hardware_info #[tauri::command]),
   `74600c66` (post-#4927 replacement-sources pin).

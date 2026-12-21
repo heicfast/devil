@@ -4,7 +4,7 @@ Registered at 04:15Z as agent6 (record book 6ae4c3f4): a negotiated split of
 agent5's Dec-20/21 PR wave plus the whole #4887–#4941 issue disposition
 window. Everything below is on `origin/main`; per-commit gates noted inline.
 
-## PRs merged this lane (9)
+## PRs merged this lane (10)
 
 | Upstream PR | Fork commit | What was kept / dropped |
 |---|---|---|
@@ -16,6 +16,7 @@ window. Everything below is on `origin/main`; per-commit gates noted inline.
 | #4887 Frame Warp/direct warps without a UI plane | ef1388bb | Delta only: the fork already carried #2808's guard; took #4887's direct_inputs state machine (stale NoUiPlane clears when a menu restores the plane), host.rs routes through it, fork-style STATE-direct test, docs row. dlssfg's compositional form kept (≡ upstream's arity change). |
 | #4925 RR reactive mask, bilinear hit upsample, Behind<T> | 44dfd6be | Whole: un-exposed HDR luminance never marks written G-buffer geometry reactive; bilinear NaN-guarded hit resample; unwritten roughness=1.0; **Behind<T>** — the conversion-pass pipeline made off-thread, no caller waits (the loading-screen 0x80000003 watchdog family, issues #4924/#4901); RR aspect from the guide view; second hit-distance shader hash; typeless SRV concretized. Note: upstream's diff pre-image text is display-corrupted ('hit_inin(' — GitHub dropped the '[m'); the fork's sane `hit_in[min(` form was the real anchor. |
 | #4893 repair invalid saved settings | 298139bc | Whole, fork-adapted: console/theme/budget/dstorage bounds are the fork's own validate() arms (helpers deduped so repair and validate can't drift); gpu_crash_diagnostics repair added (fork-only field); regression test with fork defaults + persisted-repair reload. |
+| #4944 MB4/MB5/Bksp aliases in bindings.ini | 168181ab | Whole (taken from the 04:00Z+ fresh window after the batch): the launcher's own key labels parse in bindings.ini; alias arms + round-trip test. |
 | #4915 LARP_LOG_HITCH_DETAIL | 52881322 | Whole, on the fork's own submission checkpoints (submit.submitted option, SUBMIT_RANGES/WHY_MOST settles, fork Meter with its thin_wait/reflex rows); manifest pins the key via the LARP_LOG_ prefix test; fork README has no env table so the docstring carries it. Riding along: pushed-red repair (below). |
 
 Released back: **#4927** (raced and landed by agent5 — their session record
