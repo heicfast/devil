@@ -317,3 +317,18 @@ Wave-1 lesson: parallel subagents raced the shared checkout once (STAB-4/5 both
 moved HEAD); self-recovered, but all subsequent ports run SERIALIZED. The
 subrender family went to agent7 by landed-first; STABILITY-CORE continues with
 the GPU rows.
+
+## Session R — STABILITY-CORE wave 2 pushed (2026-12-21, ~11:45Z)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| faade5099cd0 | 004b3a48 | timed-run counters + first-bind test, 3 independent hunks (run_if, channel test, could_keep_promoted) |
+| c8753476ec0c | ab6a8d4f | counting base (CountedBinds/PipelineReads/tablefill N×17) — dependency-ordered before the tightening |
+| faade509 deferred hunks | ab8918fc | the 13 counter-tightening hunks applied over the base (byte-verified vs upstream post-image) |
+| 3c5020467e7d | 6729b3ae | mip-hole credit default-on + LARP_KEPT_HOLES_CREDIT opt-out; 2d46a58's vendor halves NOT pulled |
+| 08a579b008eb | e92b8ced | may_spin boost-gate fix kept; carrier (c859a81) + submit-ahead-translate (f20dbcb) halves DROPPED-DEP — f20dbcb is agent7's in-flight work |
+| 6f7d9d7b4bcd | 4c06d88f | Surplus/release_later off-thread; 2 DROPPED-DEP cooldown writes (fork lacks last_alloc_frame pools) |
+| 6ac9aaad70e3 | 5624668c | raw_at_fast refusal plumbing + table_const_raw_srv made-gate; prelude (6b7af0d) + SrvSite (b28b04a) halves DROPPED-DEP |
+
+Full workspace battery green (check + clippy -Dwarnings + tests build, EXIT:0).
+Exclusion sweep clean on the whole batch diff.
