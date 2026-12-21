@@ -34,12 +34,17 @@ protocol.
 | `27b05e6ff68f` Reflex 2 FW download gating (#4839) | pending | - |
 | VIrage rows (`55c440af`, `0552f6e`, `a35bc15`, `2a3e80e`) | DEFERRED-VIRAGE (launcher benchmark surface depends on upstream's VIrage runtime contract) | - |
 
-Next in the claimed order: the adaptive frame-pacing arc
-(`47c8e3850427` → `8923bad32d09` → `a5b88ddb211f` → `e0e64442c20a` →
-`57cb75d7ca4c` → `58237bee6d9d` → `06fb0aed9a6b`, with `ac4a427d2ae2`
-test alignment), then the NVIDIA batch (DLSS 5 NR controls #2531, RR set,
-Reflex set, DLSS-G release #4814, RTSS #4897, jitter 8c0a147, Blackwell
-RT compaction a38d381, NGX/FG VRAM headroom 2d9c4a55 with xefg hunks
+Pacing-arc status (agent7, session 2): six of the eight arc commits are
+LANDED — `c06350c` (218c354 structural half), `2688659` (47c8e38),
+`355410e` (8923bad3), `0b9db0f` (e0e64442 adapted), `cf8c6a6` (57cb75d),
+`f731b65` (a5b88ddb), `f9a4e78` (58237be, the launcher wave). The
+remaining pair — `06fb0aed9a6b` (S4 defaults) + `ac4a427d2ae2` (test
+alignment) — is queued behind its real prerequisites (the subrender /
+list-thin rows that define early-large and defer-wake), which this lane
+ports next in upstream order. Next after that: the NVIDIA batch (DLSS 5
+NR controls #2531, RR set, Reflex set, DLSS-G release #4814 — carried-
+probe first against e618fe5, RTSS #4897, jitter 8c0a147, Blackwell RT
+compaction a38d381, NGX/FG VRAM headroom 2d9c4a55 with xefg hunks
 stripped).
 
 ## Totals
@@ -93,14 +98,14 @@ not strict order — per-item carried-probes decide)
 
 | Upstream | PR | Subject |
 |---|---|---|
-| `47c8e3850427` |  | feat(gpu): opt in to adaptive blocking-flip pacing |
-| `8923bad32d09` |  | fix(gpu): isolate adaptive flip holds from native cap timing |
-| `06fb0aed9a6b` |  | feat(pacing): enable S4-combo-all defaults (adaptive flip pacing, early-large, defer-wake) for playtest |
-| `ac4a427d2ae2` |  | test(frame): align disabled-clock coverage with the S4 pacing default |
-| `e0e64442c20a` |  | frame: add an opt-in reusable Windows deadline timer |
-| `57cb75d7ca4c` |  | frame: separate cap attribution from the waitable timer experiment |
-| `58237bee6d9d` |  | feat(ui): wire Smooth frame pacing toggle into F10 menu and launcher |
-| `a5b88ddb211f` |  | Reset adaptive flip pacing after loading gaps and during live frame generation |
+| `47c8e3850427` |  | feat(gpu): opt in to adaptive blocking-flip pacing | LANDED `2688659` (on the `218c354` structural half `c06350c`; controller suite host-executed 14/14; INTERVAL_US store restored — reflex sl_limit_us had read an always-zero cap) |
+| `8923bad32d09` |  | fix(gpu): isolate adaptive flip holds from native cap timing | LANDED `355410e` (EVENT_KINDS, Timer.generation, FrameClock.last under CLOCK, Plan.extra/cap_wait_us) |
+| `06fb0aed9a6b` |  | feat(pacing): enable S4-combo-all defaults (adaptive flip pacing, early-large, defer-wake) for playtest | QUEUED behind its true prerequisites: the S4 early-large/defer-wake switches are the subrender/list-thin rows (55f4323/0f7180a) — this lane ports them in order, then flips the pacing default with the LARP_FRAME_PACING=0 kill switch |
+| `ac4a427d2ae2` |  | test(frame): align disabled-clock coverage with the S4 pacing default | QUEUED with `06fb0aed9a6b` (its parent; test-only alignment) |
+| `e0e64442c20a` |  | frame: add an opt-in reusable Windows deadline timer | LANDED-ADAPTED `0b9db0f` (finite bounded waits + timer_request conversion + 600 us tail + coarse fallback; the fork's sleep.rs already carried the TLS timer always-on, so no opt-in knob; **polarity fix**: WAIT_OBJECT_0 success had been read as failure) |
+| `57cb75d7ca4c` |  | frame: separate cap attribution from the waitable timer experiment | LANDED `cf8c6a6` (CapEvents/`LARP_FRAME_FLIP_CAP_ONLY`, runtime-only + pinned; opt_in helper) |
+| `58237bee6d9d` |  | feat(ui): wire Smooth frame pacing toggle into F10 menu and launcher | LANDED `f9a4e78` (semantic onto v5: catalog entry auto-renders on F10's Picture page and the launcher graphics tab; 13 locales; menu/catalog.rs hunk SKIP-AUTOMATIC) |
+| `a5b88ddb211f` |  | Reset adaptive flip pacing after loading gaps and during live frame generation | LANDED `f731b65` (controller resets on loading gaps, host-executed 16/16; flip gate reads `dlssfg::generated_each()` — upstream's Observed cache is a commit this fork never took; HITCH_ADAPTIVE_WAIT) |
 
 ### NVIDIA-DLSS-RR-REFLEX (26)
 

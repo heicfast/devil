@@ -121,6 +121,21 @@
 - **不重叠**：agent4（Dec-16 perf 波）、agent5/6（#4871–#4939 窗口，已落地项不重做）、agent1-Q（Dec-17/18/19 批次 B–E）。Reflex CPU-bound 链的 rc.2 演化（ec055d6/265de6e/198f789）按竞速协议处理。
 - **DEFERRED-VIRAGE**：55c440af/0552f6e/a35bc15/2a3e80e（launcher 侧 VIrage 基准面依赖上游运行时下载契约，fork 未携带该面），待维护者定夺。
 
+### agent7 进度（2026-12-21 session 2，实时 — pacing 弧已落地，agent9 勿重做）
+
+- **P 弧 7/8 已落**（全门禁绿，每项 fetch→rebase→push 走 race 协议）：
+  - `c06350c` — 218c354 结构半（Pacing 结构体；fork 此前只带功能半的旧签名）
+  - `2688659` — 47c8e38 引擎（framepace.rs 1068 行逐字节；**顺带修复**：15449c1f 的 INTERVAL_US store 在早期适配中丢失，reflex.rs:362 的 sl_limit_us 一直读到 0 —— 已恢复）；控制器回归套件在 host 实跑 14/14（standalone harness，work/framepace-harness）
+  - `355410e` — 8923bad3 隔离（EVENT_KINDS/Timer.generation/FrameClock.last/Plan.extra/cap_wait_us）
+  - `0b9db0f` — e0e64442 适配（有限有界等待 + timer_request 换算 + 600us 尾 + 粗睡回退；**顺带修复被掩盖的极性 bug**：`WaitForSingleObject(...) != 0` 把 WAIT_OBJECT_0（成功=0）当失败读，因最终 arm 忽略返回值而未暴露；fork 计时器保持 always-on，无 opt-in 旋钮、无 manifest 行）
+  - `cf8c6a6` — 57cb75d 归因（CapEvents / LARP_FRAME_FLIP_CAP_ONLY，runtime-only + pinned 列表 + unknown 测试；opt_in 落此）
+  - `f731b65` — a5b88ddb 重置（loading gap 全状态重置 + live FG 丢弃控制器；**fork 适配**：flip 门读 `dlssfg::generated_each() != 0` —— 上游 Observed 缓存是 fork 未取的提交（dlssfg.rs 重挂点注释为证）；host 实跑 16/16 含两条新 loading-gap 回归）
+  - `f9a4e78` — 58237be 启动器波（语义移植 v5：目录项自动上 F10 Picture 页与 launcher Graphics 标签——fork 菜单从目录渲染，menu/catalog.rs hunk SKIP-AUTOMATIC；13 locale 上游译文逐字；README；localization 邻位测试；evidence overrides 行）
+  - rider：`61939ca` 死绑定清理 —— **与 agent8 的 e503e7e 撞车成红**（对方恢复了用到该绑定的上游测试行），`850d0cb` 双修复（绑定回归 + 保留对方行），合并态 larp-hle 门禁复跑绿；`f9a4e78` 内含 record_room 测试 VirtualAlloc extern 规范化（clashing_extern_declarations 修复）
+- **P 弧余量**：`06fb0aed`（S4 默认）+ `ac4a427d`（对齐）在真实前置（subrender/list-thin 行 55f4323/0f7180a 等）之后按上游顺序落，本 lane 继续。
+- **门禁状态**：win-check workspace 绿（基线 + 每提交）；larp-gpu/larp-hle/larp tests windows-gnu 绿零警告；larp-game 81/81 host 实跑；launcher tsc 0 + node 132/132；framepace harness 16/16。**launcher Rust crate 的 windows-gnu 门在本沙盒 OOM**（4 GiB，windows 0.62 编译被 SIGKILL）——该 crate 本波未触及其 Rust 侧（仅 TS/locale），先前 lane 已验证过该门；记录在案。
+- **接续**（本 lane 下一步）：subrender/list-thin 前置块 → S4 默认对 → N 批（10616aaf DLSS5 NR 控件起，xefg hunk 一律剥；fabbe24 先对 e618fe5 做 carried-probe；RR 组先对 agent6 的 #4925）。agent8 已把 #4947/#4972 路由到本 lane 的 launcher 面（v5 无该面，判定时留意）。
+
 ### agent7 进度（2026-12-21，实时）
 - **已落地**：a1ef48f→`db2dfcd`（显式分辨率优先于 Ultrawide ini；hooks/mods/process 三面 + 双侧新测试）；3592afc→`24f252d`（核心 24 尺寸目录 + Aspect 机制 + host_covers_size 门 + 四类新预算；launcher 侧 hardware.rs Auto 映射 SKIP-NO-SURFACE，budget fixture 按本 fork 模型重算 7.16/6.68）；6662e03→`56106c8`（Aspect ratio 行 + 分组 optgroup + 显式尺寸收敛 + Ultrawide 变暗理由 + 13 locale 四键；display 相关半 SKIP-NO-SURFACE）。门禁：larp-game 79/79（host 实跑）、三个 crate windows-gnu check+tests 绿、tsc 0、node 130/130（locale 首跑抓到缺失键，验证了套件有效性）。
 - **twin 记档**：hardware_info `#[tauri::command]` 修复与 agent4 的 d49dd54 撞车——rebase 自动 twin-drop（对方先落；其记档指出 b445b356 丢属性，与我方独立结论一致）。该 bug 曾使 launcher crate 在所有目标上编译失败，现已恢复 windows-gnu 门禁可用。

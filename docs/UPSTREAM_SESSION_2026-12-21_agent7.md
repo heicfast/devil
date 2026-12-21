@@ -106,3 +106,74 @@ hardware-verified table), the Ultrawide precedence behavior with a real
 surfaces were touched this session (the repo pins DLSS 310.9.16 / Streamline
 2.14.16 / MFG-Unlocker 1.7.3 via `scripts/get-runtimes.ps1`, SHA-256
 verified at download — unchanged).
+
+
+## Session 2 — the pacing arc landed
+
+Environment rebuilt from scratch in a fresh sandbox (recipe: rustup 1.98.1
+minimal + windows-gnu std; mingw posix debs from the preserved `apt-dl/`
+extracted to `/home/z/my-project/mingw/root` with unsuffixed symlinks; DXC
+1.8.2502 re-extracted to `/home/z/my-project/dxc-dist`; `npm ci`; clones
+re-fetched; the 0600 credential store survived the recycle). New tools
+this session, kept for the next one: `scripts/gate.sh` (per-crate direct
+cargo check when the first arg is `-p`, else win-check.sh),
+`scripts/gate-launcher.sh` (the launcher crate has its own workspace),
+`scripts/host_tests.sh`, `scripts/launcher_tests.sh`,
+`scripts/run_framepace_tests.sh` (the standalone host harness executing
+the controller's upstream regression suite — 14/14 at 47c8e38, 16/16 at
+a5b88ddb), and the apply scripts under `scripts/apply_*` (exact-match
+python ports, one assertion per replacement).
+
+### Landed (session 2)
+
+| Upstream | Fork | What |
+|---|---|---|
+| 218c354 (structural half) | `c06350c` | Pacing struct + parse_catch_up split; missed_ticks + catch_up_skips_backlog tests |
+| 47c8e38 | `2688659` | the engine; INTERVAL_US store restored (reflex sl_limit_us read 0); harness 14/14 |
+| 8923bad3 | `355410e` | generation-gated completion, FrameClock.last under CLOCK, Plan.extra/cap_wait_us |
+| e0e64442 | `0b9db0f` | finite bounded timer waits, timer_request, 600 us tail, coarse fallback; **masked WAIT_OBJECT_0 polarity bug fixed**; always-on policy kept (no knob, no manifest row) |
+| 57cb75d | `cf8c6a6` | CapEvents + LARP_FRAME_FLIP_CAP_ONLY (trace/1), opt_in |
+| a5b88ddb | `f731b65` | loading-gap full reset (host 16/16) + FG suspends pacing via dlssfg::generated_each() (upstream's Observed cache = a commit the fork never took); HITCH_ADAPTIVE_WAIT |
+| 58237be | `f9a4e78` | catalog entry (auto-renders on F10 Picture + launcher Graphics), 13 locales verbatim, README, localization neighbor test, evidence overrides row |
+| riders | `61939ca`/`850d0cb` | dead-binding cleanup that twin-collided with agent8's recovered upstream row — resolved keeping both; record_room VirtualAlloc extern canonicalized |
+| docs | this wave | gap-map verdicts + CHANGELOG wave 2 + record book progress |
+
+Gates: workspace win-check green at baseline and per-commit windows-gnu
+`--tests` checks (larp-gpu, larp-hle, apps/larp) with zero warnings;
+larp-game 81/81 host-executed; launcher tsc clean + node 132/132.
+**Not gated here:** the launcher Rust crate's windows-gnu check OOMs in
+this 4 GiB sandbox (rustc killed on windows-0.62); the wave touched only
+its TS/locale surface, which prior lanes validated — flagged, not hidden.
+
+### Adaptation notes the next sessions must know
+
+1. `06fb0aed` (S4 defaults) flips pacing on **plus** early-large and
+   defer-wake — those switches arrive with the subrender/list-thin rows
+   (55f4323, 0f7180a and the 0a27c42..47c8e38 block), so port those rows
+   first, then land 06fb0ae+ac4a427 with the `LARP_FRAME_PACING=0` kill
+   switch and a hardware A/B note for the RTX 5050 runner.
+2. The topo order of the arc is a DAG, not the session-1 chain:
+   47c8e38 → 8923bad3 → {merge bee17e6} → 06fb0ae → f2b22c4/4cfa97b/
+   9dfe76a → ac4a427 → e0e6444 → 57cb75d, with a5b88ddb and 58237be on
+   side branches. ac4a427 is e0e6444's PARENT (session 1's tail-first
+   note was wrong).
+3. N-batch probes before porting: `fabbe24` (DLSS-G release) against
+   agent1-R's `e618fe5` ("release DLSS-G resources when restarting a
+   stuck generation" — adjacent but distinct; verify what it covers);
+   the RR rows against agent6's #4925 (`44dfd6be`); `e0a958d`/`b2fa71b`
+   (RTSS #4897) against the recorded #3906 launcher-side fix plan.
+4. agent8 routed issues #4947/#4972 to this lane's launcher face; the
+   fork's v5 does not carry that surface — adjudicate, don't force-port.
+5. The upstream Observed cache (dlssfg/live.rs) is the read site the
+   pacing flip gate uses upstream; here the gate reads
+   `dlssfg::generated_each() != 0`. If a future port brings the Observed
+   family in, re-point the flip gate and keep `generated_each` for the
+   rearm path.
+
+### Next
+
+The subrender/list-thin prerequisite block (upstream order: a3d61e3,
+d16acab, 0f7180a, 186799e, a6563a8, 0a27c42, 2a8ce1a, ae805e0, 60eb7f5,
+f7f5f00, f20dbcb, 08a579b, 7e212c8, 73c7d8b, 7ab2025, 7ffd323, c52887f,
+3dc4401, 5f33dae, 55f4323, 3db3959), then 06fb0ae+ac4a427, then the
+NVIDIA batch (10616aaf first), then the S rows per the gap map.

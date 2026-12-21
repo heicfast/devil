@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased - v0.9.0-rc.2 port wave 2: adaptive frame pacing (the v0.9.0 headline)
+
+The v0.9.0 upstream headline, ported end to end and off by default until
+the S4-combo default lands with its prerequisites:
+
+- **Adaptive blocking-flip pacing (vodka 47c8e38, from #2566):** a
+  controller that learns the title's own release cadence and, only where
+  the game runs below its frame-rate limit, extends successful blocking
+  flips so frames reach the screen evenly — engaging only past a 6%
+  median-gap slack, rising in bounded steps on sustained misses, easing
+  back down by measured slack, letting go at once on menu-class frame
+  times, and surviving hitches and spikes without distortion. Gated by
+  `LARP_FRAME_PACING`; **this port also restores the effective-interval
+  store the Reflex Streamline limit reads** (a lost adaptation had it
+  reading an always-zero cap).
+- **Holds isolated from the native cap (vodka 8923bad3):** the adaptive
+  extension is measured separately (`Plan::extra`), Reflex and the hitch
+  counter see only the native blocking, and a cap restart can never
+  publish a stale in-flight flip into the new clock (generations).
+- **Reset on loading gaps and during live frame generation (vodka
+  a5b88ddb):** a loading-length arrival ends the scene and relearns;
+  while DLSS-G generates, the controller is discarded and native pacing
+  serves the flip.
+- **Hardened pacing timer (vodka e0e64442, adapted):** the frame clock's
+  waitable-timer waits are finite and bounded, a failed arm falls back
+  to the coarse sleep for the remaining slack (never a full spin), the
+  spin tail targets 600 us, and a masked polarity bug that read every
+  successful timer wait as a failure is fixed.
+- **Cap-attribution switch (vodka 57cb75d):** `LARP_FRAME_FLIP_CAP_ONLY`
+  — `trace` attributes each frame-wait contribution, `1` lets only
+  successful blocking flips feed Reflex's cap evidence.
+- **Smooth frame pacing setting (vodka 58237be, onto the v5 layout):**
+  a live, default-on toggle on F10's Picture page and the launcher's
+  Graphics tab under the frame-rate limit, localized in all 13 languages;
+  `LARP_FRAME_PACING=0` overrides it for direct launches and the launcher
+  clears the variable.
+- Riders: a dead test binding removed and re-restored after a twin
+  collision (the recovered upstream row kept), and a clashing test-only
+  `VirtualAlloc` extern corrected to the canonical signature.
+
 ## Unreleased - v0.9.0-rc.2 port wave 1: 24 aspect-grouped output sizes, the aspect picker, Ultrawide precedence
 
 **Source window:** upstream `da4549a7..1066fa2` (vodka v0.8.1 → the
