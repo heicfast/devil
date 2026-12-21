@@ -718,9 +718,11 @@ fn prepare_command_for_adapter(
         },
         _ => None,
     };
+    // Only Auto can delegate the display size and other options to uw-options.ini.
+    let ultrawide = launch.ultrawide && launch.resolution == DEFAULT;
     child
         .env("LARP_RT", rt.unwrap_or("hardware"))
-        .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
+        .env("LARP_ULTRAWIDE", if ultrawide { "1" } else { "0" });
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.
     if launch.disable_native_mods {
@@ -3617,6 +3619,23 @@ mod tests {
             ],
         );
         assert!(root.join(MFG_UI_INI).is_file());
+    }
+
+    #[test]
+    fn explicit_resolution_takes_precedence_over_the_ultrawide_toggle() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        cfg.launch.resolution = "1920x1080".into();
+        cfg.launch.ultrawide = true;
+        let play = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(child_env(&play, "LARP_RESOLUTION"), Some(std::ffi::OsStr::new("1920x1080")));
+        assert_eq!(child_env(&play, "LARP_ULTRAWIDE"), Some(std::ffi::OsStr::new("0")));
+        // Back to Auto ("default"): the toggle now reaches the core.
+        cfg.launch.resolution = "default".into();
+        let play = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(child_env(&play, "LARP_RESOLUTION"), None);
+        assert_eq!(child_env(&play, "LARP_ULTRAWIDE"), Some(std::ffi::OsStr::new("1")));
     }
 
     #[test]
