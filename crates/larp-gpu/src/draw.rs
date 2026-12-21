@@ -9533,16 +9533,18 @@ impl State {
 
         let adapt = |actual| matches!((base_shape, actual), (7, 2) | (0x47, 0x42))
             && self.flags.array_views;
-        // Fast path 2: staged descriptor in `HostHeap` (`stage::quick` 1-load check).
+        // Fast path 2: reuse a named slot and its metadata from one
+        // snapshot (vodka fcdd0d9e: stage::quick_meta carries the shape
+        // and shift, so the host's per-slot tables are not read here).
         if let Some((base, slots)) = staged_here
-            && let Some(q) = stage::quick(&r)
+            && let Some(q) = stage::quick_meta(&r)
             && let Some(n) = stage::numbered_in(base, slots, q.index)
             && self.seen.named.test(n)
             && self.seen.ready(list, n, kind, q.texture).is_some()
         {
-            let actual = host.slot_shape(q.index);
+            let actual = q.shape;
             if actual == base_shape {
-                let bias = if is_raw_view { u32::from(host.slot_shift(q.index)) } else { 0 };
+                let bias = if is_raw_view { u32::from(q.shift) } else { 0 };
                 inc_promoted_table_srv(if is_raw_srv { 2 } else { 4 });
                 return Some((q.index, bias));
             }
@@ -10644,7 +10646,7 @@ impl State {
                 was_bytes,
                 own = Own::of(old) as u32,
                 record = ?record.map(|r| format!("i {:#x} generation {:#x} carried {:x?}", r.i, r.generation, r.carried)),
-                quick = ?record.as_ref().and_then(crate::descriptor::stage::quick).map(|q| format!("{:#x} carried {}", q.index, q.carried)),
+                quick = ?record.as_ref().and_then(crate::descriptor::stage::quick_meta).map(|q| format!("{:#x} carried {}", q.index, q.carried)),
                 "table lists: a list carries for a record another word than a build finds (the first 8 are said)"
             );
         }
@@ -10669,7 +10671,7 @@ impl State {
     ) -> Lookup<Lasts> {
         use crate::descriptor::stage;
         if let Some(DecodedRecord::Staged(r)) = record
-            && let Some(q) = stage::quick(&r)
+            && let Some(q) = stage::quick_meta(&r)
             && q.index == word
             && let Some((base, slots)) = staged_here
             && let Some(n) = stage::numbered_in(base, slots, word)
@@ -10854,7 +10856,7 @@ impl State {
     /// A staged slot the list named already whose view the list made
     /// readable with nothing left to do ([`Seen`]) is named with no more
     /// work: its record's slot is found with one load
-    /// (`crate::descriptor::stage::quick`). Otherwise the view is taken
+    /// (`crate::descriptor::stage::quick_meta`). Otherwise the view is taken
     /// (found, or made now; nothing is held for it, [`State::live`]) and
     /// made readable.
     #[allow(clippy::too_many_arguments)]
@@ -10951,7 +10953,7 @@ impl State {
         // nothing to make readable now: the stage does not read it).
         if let Some((base, slots)) = staged_here
             && let Some(r) = &record
-            && let Some(q) = stage::quick(r)
+            && let Some(q) = stage::quick_meta(r)
             && let Some(n) = stage::numbered_in(base, slots, q.index)
             && self.seen.named.test(n)
         {

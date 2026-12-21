@@ -1502,57 +1502,9 @@ fn within(runs: &[(u64, u64)], start: u64, end: u64) -> bool {
     runs.iter().any(|&(from, to)| start >= from && end <= to)
 }
 
-/// What a record's slot is, found with no lookup: its heap slot, whether
-/// it views a texture.
+/// A slot's identity and shape found with no lookup: for a slot a live
+/// list already named (the caller checked `numbered_in` and `seen`).
 #[derive(Clone, Copy)]
-pub(crate) struct Quick {
-    pub(crate) index: u32,
-    pub(crate) texture: bool,
-    /// The slot was carried in the record (else the table answered).
-    pub(crate) carried: bool,
-}
-
-/// The slot of the view record `r` names, if a kept view of the table
-/// answers for it or it carries the slot of a view of per-frame memory
-/// whose set still has it: one load each. (A bind whose list named the
-/// slot already names it so; the first use in a list asks [`take`].)
-#[inline]
-pub(crate) fn quick(r: &Record) -> Option<Quick> {
-    match r.generation >> KIND_SHIFT {
-        0 => {
-            let key = entry_made(r.i)?.key.load(Acquire);
-            let flags = (key >> 32) as u32;
-            answers(key, r.generation).then_some(Quick {
-                index: key as u32,
-                texture: flags & TEXTURE != 0,
-                carried: false,
-            })
-        }
-        PLACED | MIP => {
-            if r.carried[3] == ENTRY {
-                let (i, generation) = carried_entry(r)?;
-                let key = PLACED_TABLE.made(i)?.key.load(Acquire);
-                let flags = (key >> 32) as u32;
-                return answers(key, generation).then_some(Quick {
-                    index: key as u32,
-                    texture: flags & TEXTURE != 0,
-                    carried: false,
-                });
-            }
-            if r.generation >> KIND_SHIFT == PLACED
-                && let Some(c) = carried(r)
-            {
-                return Some(Quick { index: c.index, texture: false, carried: true });
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-/// As for `quick`, the caller must already have named the slot on a live list.
-#[derive(Clone, Copy)]
-#[allow(dead_code)] // Consumed by the drawing path in the next integration.
 pub(crate) struct QuickMeta {
     pub(crate) index: u32,
     pub(crate) texture: bool,
@@ -3337,7 +3289,7 @@ pub(super) mod tests {
             assert_eq!((q.index, q.texture, q.carried, q.shape, q.shift), (99, true, false, 0x47, 0xfe));
         } else {
             assert!(quick_meta(&r).is_none());
-            assert_eq!(quick(&r).unwrap().index, 99);
+            assert_eq!(quick_meta(&r).unwrap().index, 99);
         }
         e.publish(std::ptr::null_mut(), words, HAS_WHY | 0xfe47, key);
         assert!(quick_meta(&r).is_none());
@@ -3625,7 +3577,7 @@ pub(super) mod tests {
         let mut held = e.kept.lock().unwrap();
         assert!(matches!(take(&record, &live), Got::Direct(v) if v == view));
         assert!(find(&record, &live).is_none());
-        assert!(quick(&record).is_none());
+        assert!(quick_meta(&record).is_none());
         assert!(held.is_none());
         let mut kept = fake_kept(words, None);
         let made = Arc::get_mut(&mut kept).unwrap();
@@ -3635,7 +3587,7 @@ pub(super) mod tests {
         let key = u64::from(at | TEXTURE) << 32 | 42;
         assert!(put_kept(page, e, &mut held, &kept, key).is_none());
         drop(held);
-        assert_eq!(quick(&record).unwrap().index, 42);
+        assert_eq!(quick_meta(&record).unwrap().index, 42);
         assert_eq!(quick_meta_enabled(), crate::draw::opt_flag("LARP_STAGE_QUICK_META"));
         if quick_meta_enabled() {
             let q = quick_meta(&record).unwrap();
@@ -3655,7 +3607,7 @@ pub(super) mod tests {
         assert!(matches!(take(&record, &live), Got::Staged(t) if t.index() == 42 && t.view() == &view));
         left(0x20000, 0x20001);
         assert!(quick_meta(&record).is_none());
-        assert!(quick(&record).is_none());
+        assert!(quick_meta(&record).is_none());
         live.end();
     }
 
