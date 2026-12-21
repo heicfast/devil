@@ -116,6 +116,7 @@ fn restrict_search_path() {
 #[cfg(not(target_os = "windows"))]
 fn restrict_search_path() {}
 
+#[tauri::command]
 fn hardware_info() -> hardware::Hardware {
     hardware::detect()
 }
