@@ -61,7 +61,11 @@ impl Fields {
             // Tequila 94e3ef8: leave LARP_MIP_BIAS to the shared host policy.
             MipLODBias: self.bias,
             MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
+                if crate::pipeline::samplers::aniso16_enabled() {
+                    16
+                } else {
+                    self.anisotropy.clamp(1, 16)
+                }
             } else {
                 1
             },

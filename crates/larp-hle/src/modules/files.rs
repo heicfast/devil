@@ -253,6 +253,41 @@ type File = *mut c_void;
 
 // kernel32 and its file API sets.
 
+/// `LARP_FILES_BUFFERED` (on by default; `0`/`off` disables): strips
+/// `FILE_FLAG_NO_BUFFERING` and adds `FILE_FLAG_SEQUENTIAL_SCAN` on read-only
+/// non-DirectStorage title opens so OS file cache accelerates warm loads.
+fn buffered_read_flags(access: u32, flags: u32) -> u32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        std::env::var_os("LARP_FILES_BUFFERED")
+            .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
+    });
+    if !on {
+        return flags;
+    }
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    const FILE_READ_DATA: u32 = 0x1;
+    const FILE_WRITE_DATA: u32 = 0x2;
+    const FILE_APPEND_DATA: u32 = 0x4;
+    const NO_BUFFERING: u32 = 0x2000_0000;
+    const RANDOM_ACCESS: u32 = 0x1000_0000;
+    const SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+    let reads = access & (GENERIC_READ | FILE_READ_DATA) != 0;
+    let writes = access & (GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED | FILE_WRITE_DATA | FILE_APPEND_DATA) != 0;
+    if !reads || writes {
+        return flags;
+    }
+    let flags = flags & !NO_BUFFERING;
+    if flags & RANDOM_ACCESS != 0 {
+        flags
+    } else {
+        flags | SEQUENTIAL_SCAN
+    }
+}
+
 pub extern "system" fn CreateFileW(
     path: *const u16,
     access: u32,
@@ -263,6 +298,7 @@ pub extern "system" fn CreateFileW(
     template: Handle,
 ) -> Handle {
     let p = wide(path);
+    let flags = buffered_read_flags(access, flags);
     host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
         p.ptr(),
         access,
@@ -283,6 +319,7 @@ pub extern "system" fn CreateFileA(
     flags: u32,
     template: Handle,
 ) -> Handle {
+    let flags = buffered_read_flags(access, flags);
     match narrow(path) {
         Some(p) => {
             host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(

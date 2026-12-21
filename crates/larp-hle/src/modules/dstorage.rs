@@ -136,17 +136,20 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     const GENERIC_READ: u32 = 0x8000_0000;
     const FILE_SHARE_READ: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_RANDOM_ACCESS: u32 = 0x1000_0000;
     if path.is_null() {
         return E_INVALIDARG;
     }
     // Goes through `files`, so paths on our virtual drives work too.
+    // Pass FILE_FLAG_RANDOM_ACCESS so LARP_FILES_BUFFERED never stamps
+    // random-access DirectStorage .rpf archives with FILE_FLAG_SEQUENTIAL_SCAN.
     let handle = super::files::CreateFileW(
         path,
         GENERIC_READ,
         FILE_SHARE_READ,
         std::ptr::null(),
         OPEN_EXISTING,
-        0,
+        FILE_FLAG_RANDOM_ACCESS,
         std::ptr::null_mut(),
     );
     // SAFETY: the title passes a NUL-terminated path.
