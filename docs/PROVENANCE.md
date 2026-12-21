@@ -1489,3 +1489,27 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
 | c74b2242 | vodka PR #4877 (aec51c9a) — test half only | GPL-3.0-or-later | Mechanism already-carried (telemetry wave superset); regression-test semantics adapted to larp_core::commit::is_commitment_limit + COMMIT_RETRIES. |
 | 410f2939 | vodka PR #4917 (1f9023ef) | GPL-3.0-or-later | Whole (3-line test fix). |
 | e970db8f | fork-authored (vodka #4975 root-caused) | — | Idle-path F11 dismiss: advisor::anything_shown (Alerts method + delegate) + gameinput idle thread gated on stale polls/focus/press-worthiness. |
+## agent8 session (2026-12-21, newest-window #4942–#4978)
+- vodka #4942 d5dd63c1 -> a76612a3: kept whole; fork adaptation = ready_cached
+  pass-through of &Arc<HostHeap> + keep-fork's-#2578-arm semantics untouched.
+- vodka #4948 2db6ae60 -> e4c35170: kept whole; store() pre-image matched.
+- vodka #4951 f5939c37 -> bf85af59: kept mnk.rs + settings.rs halves; dropped
+  menu/controls.rs + menu/tests.rs hunks (fork carries no such menu test
+  files; their value covered by in-file mnk tests).
+- vodka #4953 05b608fd -> cd4a6238: kept whole; fork-only (33_333, Some(25))
+  arm from #2578 retained beside upstream's merged arm.
+- vodka #4963 35364186 -> 83890840: kept whole; host_ram_tests + pager
+  pre-images matched byte-for-byte.
+- vodka #4971 7ed41f12 -> b7114155: kept whole; fork adaptations: bind_record
+  instead of record_at, inline records-eq-nonzero instead of the helper
+  upstream added separately, bytes_word_from_record keeps the fork's 5th
+  entry_kind arg, write_entry keeps the fork's unconditional layout pass,
+  TABLE_SHAPE defined beside CarryScan.
+- vodka #4949 5d7b1308 -> ca36de6e: kept whole; settings/file.rs pre-image
+  matched byte-for-byte.
+- vodka #4964 0fdc0bfa -> 22aaaccc: clean git apply (pre-image identical);
+  rc()/dxc() share the Windows-Kits pattern already in the fork.
+- vodka #4969 100d5f35: NOT carried by this lane — racing lane's 044711a2
+  landed first (twin-drop at rebase, documented).
+- vodka #4970 d08b8ae9: released with a per-file plan (session doc); the
+  fork-carries-d3d12ma correction recorded at 2911fb2d.
