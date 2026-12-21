@@ -1517,14 +1517,26 @@ struct FedTableSrvEntry {
     shadow: bool,
 }
 
+/// The direct-mapped 256-entry L1 of fed-heap raw buffer SRVs, keyed by
+/// `(heap, at, len)` to avoid redundant `CreateShaderResourceView` UMD
+/// calls per bind (the 82200c5 shape the fork keeps).
+///
+/// Behind the front, `spill` keeps every range the list gave a slot since
+/// the last clear. A front miss alone must not take another slot: each
+/// one is held until the list's submission has run, so a busy list
+/// (thousands of distinct ranges, more than the front holds) would take a
+/// new slot at every bind of an evicted range and run the dynamic slots
+/// out (#3971). The map keeps one slot per range and list.
 struct FedTableSrvCache {
     entries: [FedTableSrvEntry; 256],
     epoch: u16,
+    /// `(heap, at, len)` -> `(slot, bias, shadow)`, cleared with the front.
+    spill: crate::host::FastMap<(usize, u64, u32), (u32, u32, bool)>,
 }
 
 impl Default for FedTableSrvCache {
     fn default() -> Self {
-        Self { entries: [FedTableSrvEntry::default(); 256], epoch: 1 }
+        Self { entries: [FedTableSrvEntry::default(); 256], epoch: 1, spill: Default::default() }
     }
 }
 
@@ -1536,19 +1548,33 @@ impl FedTableSrvCache {
     }
 
     #[inline]
-    fn get(&self, key: (usize, u64, u32), in_bundle: bool) -> Option<(u32, u32)> {
+    fn get(&mut self, key: (usize, u64, u32), in_bundle: bool) -> Option<(u32, u32)> {
         let e = &self.entries[Self::index(key)];
-        (e.epoch == self.epoch && (e.heap, e.at, e.len) == key && (!in_bundle || e.shadow))
-            .then_some((e.slot, e.bias))
+        if e.epoch == self.epoch && (e.heap, e.at, e.len) == key && (!in_bundle || e.shadow) {
+            return Some((e.slot, e.bias));
+        }
+        let &(slot, bias, shadow) = self.spill.get(&key)?;
+        if in_bundle && !shadow {
+            return None;
+        }
+        self.front(key, slot, bias, shadow);
+        Some((slot, bias))
     }
 
     #[inline]
     fn insert(&mut self, key: (usize, u64, u32), slot: u32, bias: u32, shadow: bool) {
+        self.front(key, slot, bias, shadow);
+        self.spill.insert(key, (slot, bias, shadow));
+    }
+
+    #[inline]
+    fn front(&mut self, key: (usize, u64, u32), slot: u32, bias: u32, shadow: bool) {
         let (heap, at, len) = key;
         self.entries[Self::index(key)] = FedTableSrvEntry { heap, at, len, slot, bias, shadow, epoch: self.epoch };
     }
 
     fn clear(&mut self) {
+        self.spill.clear();
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.entries.fill(FedTableSrvEntry::default());
@@ -11931,9 +11957,11 @@ impl State {
     #[cold]
     fn rollback_table_slots(&mut self, singles: SingleSlots, bundle_slots: SingleSlots, dynamic: usize, held: usize) {
         // A failed speculative batch must not keep its raw-buffer holds or
-        // per-list view caches either (upstream 82200c5 rolls the bundle-view
-        // state back with the slots; the fork's field-by-field rollback kept
-        // the same contract for the fields it predates).
+        // per-list view caches either: the slots it took are given back, and
+        // no view cache may keep naming one (the fed table spill would serve
+        // it for the rest of the list). Upstream 5ebf5bc put this here; the
+        // fork's port of 82200c5 dropped it while its own LIST_RESETS tests
+        // assert it.
         self.invalidate_bundle_views();
         // Before the first refill, any new slots came from the unused
         // tail of the previous batch. Later batches belong wholly to us.
@@ -16719,9 +16747,15 @@ mod promoted_stage_cache_tests {
         let other = (1..).map(|i| (7, key.1 + i * 16, 64))
             .find(|&k| FedTableSrvCache::index(k) == FedTableSrvCache::index(key)).unwrap();
         cache.insert(other, 11, 4, false);
-        assert_eq!(cache.get(key, false), None);
+        let idx = FedTableSrvCache::index(key);
+        assert_ne!((cache.entries[idx].heap, cache.entries[idx].at, cache.entries[idx].len), key);
         assert_eq!(cache.get(other, false), Some((11, 4)));
+        // #3971: the evicted range keeps its slot; the front refills from the spill.
+        assert_eq!(cache.get(key, false), Some((10, 4)));
+        assert_eq!(cache.get(key, true), Some((10, 4)));
+        assert_eq!(cache.get(other, true), None);
         cache.clear();
+        assert_eq!(cache.get(key, false), None);
         assert_eq!(cache.get(other, false), None);
         cache.epoch = 1;
         cache.insert(key, 12, 4, true);
@@ -16738,6 +16772,59 @@ mod promoted_stage_cache_tests {
             state.fed_table_srv_cache.insert(key, 13, 4, true);
             reset(&mut state);
             assert_eq!(state.fed_table_srv_cache.get(key, false), None);
+        }
+    }
+
+    #[test]
+    fn fed_table_srv_cache_keeps_one_slot_per_range_past_the_front() {
+        // #3971: more distinct ranges than the 256 front entries must not
+        // ask for new slots when they are bound again in the same list.
+        let mut cache = FedTableSrvCache::default();
+        let keys: Vec<_> = (0..4096u64).map(|i| (7usize, 0x10_0000 + i * 256, 64u32)).collect();
+        for (n, &key) in keys.iter().enumerate() {
+            assert_eq!(cache.get(key, true), None);
+            cache.insert(key, n as u32, 0, true);
+        }
+        for (n, &key) in keys.iter().enumerate().rev() {
+            assert_eq!(cache.get(key, true), Some((n as u32, 0)));
+        }
+        cache.clear();
+        assert!(keys.iter().all(|&key| cache.get(key, false).is_none()));
+    }
+
+    #[test]
+    fn fed_table_srv_cache_takes_a_second_slot_only_for_a_bundle_after_a_direct_bind() {
+        // The bind path of `promoted_table_view_slot`: a miss takes a slot and
+        // remembers it. A bundle copies its slots from the shadow heap, so it
+        // cannot use a slot made for a direct bind. Any bind can use a bundle's.
+        fn bind(cache: &mut FedTableSrvCache, taken: &mut u32, key: (usize, u64, u32), in_bundle: bool) -> u32 {
+            cache.get(key, in_bundle).map(|(slot, _)| slot).unwrap_or_else(|| {
+                let slot = *taken;
+                *taken += 1;
+                cache.insert(key, slot, 0, in_bundle);
+                slot
+            })
+        }
+        // Enough other ranges to push the key out of the front entry it took.
+        let others = || (0..4096u64).map(|i| (9usize, 0x90_0000 + i * 256, 64u32));
+        let key = (7, 0x10_0000, 64);
+        for (order, slots) in [([false, true], 2), ([true, false], 1)] {
+            for evicted in [false, true] {
+                let mut cache = FedTableSrvCache::default();
+                let mut taken = 0;
+                let first = bind(&mut cache, &mut taken, key, order[0]);
+                if evicted {
+                    others().for_each(|other| cache.insert(other, u32::MAX, 0, true));
+                }
+                let second = bind(&mut cache, &mut taken, key, order[1]);
+                assert_eq!(taken, slots, "bundle order {order:?}, evicted {evicted}");
+                assert_eq!(first == second, slots == 1);
+                // Either way the last slot answers both kinds of bind from now on.
+                for in_bundle in [false, true] {
+                    assert_eq!(bind(&mut cache, &mut taken, key, in_bundle), second);
+                }
+                assert_eq!(taken, slots);
+            }
         }
     }
 
