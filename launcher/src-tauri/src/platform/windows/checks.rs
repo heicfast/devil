@@ -184,14 +184,10 @@ pub(crate) fn check_gpu(facts: &Facts) -> Check {
         return Check::new("gpu", title, Status::Info, "Could not be read.");
     }
     let vram = format!("{} \u{b7} {:.0} GB VRAM", facts.gpu, facts.vram_gb);
+    // This fork supports NVIDIA only: AMD and every other vendor warn.
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new(
-            "gpu",
-            title,
-            Status::Info,
-            format!("{vram} \u{b7} AMD Radeon (Experimental)"),
-        ),
+        0x1002 => Check::new("gpu", title, Status::Warn, format!("{vram} \u{b7} AMD Radeon (unsupported: this fork needs NVIDIA RTX)")),
         _ => Check::new("gpu", title, Status::Warn, vram),
     }
 }

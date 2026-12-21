@@ -495,8 +495,6 @@ fn settings_for_run(
             runner.env_remove(name);
         }
     }
-    // Play can request XeSS generation separately from the common multiplier.
-    runner.env("LARP_XESS_FG", "0");
     let mut snapshot = Values::from([("profile".into(), config.launch.console.clone())]);
     snapshot.insert(
         "vsync".into(),

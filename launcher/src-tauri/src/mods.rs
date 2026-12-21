@@ -176,10 +176,8 @@ fn runtime_folder(name: &str) -> bool {
         "d3d12"
             | "dlss"
             | "dlss-int8"
-            | "fsr"
             | "mfg"
             | "streamline"
-            | "xess"
             | "shader-replace"
             | "runtimes"
             | "runtime"
@@ -203,7 +201,7 @@ fn runtime_file(name: &str) -> bool {
                 | "ntdll.dll"
                 | "user32.dll"
         )
-        || ["nvngx_dlss", "libxess", "sl.", "amd_fidelityfx_"]
+        || ["nvngx_dlss", "sl."]
             .iter()
             .any(|prefix| name.starts_with(prefix) && name.ends_with(".dll"))
 }

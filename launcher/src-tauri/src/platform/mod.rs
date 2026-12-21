@@ -3,25 +3,17 @@
 mod windows;
 #[cfg(windows)]
 pub(crate) use windows::*;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub(crate) use linux::*;
-#[cfg(not(any(windows, target_os = "linux")))]
-compile_error!("The launcher supports Windows and Linux only.");
-
-// Exercise freedesktop quoting on both hosts.
-#[cfg(all(windows, test))]
-#[path = "linux/shortcut.rs"]
-mod linux_shortcut_tests;
+#[cfg(not(windows))]
+compile_error!("This fork of the launcher supports Windows only.");
 
 use crate::{Launcher, Reply, begin_operation, config::Config, reply};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{State, async_runtime};
 
-/// The Linux shell owns the guest lifecycle, paths and preparation output.
-pub(crate) const WRAPPED: bool = cfg!(target_os = "linux");
+/// Upstream runs the title under Proton/Wine on Linux; this fork removed
+/// that host with the platform rescoping, so the wrapped path is always off.
+pub(crate) const WRAPPED: bool = false;
 pub(crate) const UPDATES: bool = cfg!(windows);
 pub(crate) fn authorize_update() -> Reply<()> {
     if UPDATES {
