@@ -738,6 +738,68 @@ mod tests {
     }
 
     #[test]
+    fn producer_taking_a_consumers_hoist_leaves_the_rest_in_fifo_order() {
+        // (vodka a6563a8, adapted to the fork's a2/b producer swap)
+        let source = 12;
+        let (a2, b) = (PART_A2_PHASE.addr(), PART_B_PHASE.addr());
+        // FIFO: A1, A2, X, B, C, Y. B wins a hoist, A2 does not; the
+        // swap puts B in A2's place, ahead of X, which was queued
+        // before it.
+        let fifo = [1, 2, 3, 4, 5, 6];
+        let phases = [source, a2, 76, b, 77, 25];
+        let weights = [5_000, 3_000, 4_000, 9_500, 8_000, 9_000];
+        let mut tasks: [(usize, u32, u8); 6] = std::array::from_fn(|j| (fifo[j], weights[j], j as u8));
+        let mut out = [0; 6];
+        let hoisted = lpt_order_wave(&mut tasks, &phases, source, LptMode::Dynamic, 4, &mut out);
+        assert_eq!(hoisted, 4);
+        assert_eq!(out, [1, 4, 6, 5, 2, 3]);
+        order_lighting_producer(&mut out, 2, 4);
+        assert_eq!(out, [1, 2, 6, 5, 4, 3], "B took A2's place ahead of X");
+        restore_fifo_behind_hoists(&mut out, hoisted, fifo.into_iter());
+        assert_eq!(out, [1, 2, 6, 5, 3, 4], "X runs before B again");
+
+        // Every order of the six weights, every budget, with and
+        // without the producer swap: no more hoists than the budget,
+        // A1 first when it has one, the producer never behind its
+        // consumer once swapped, strict FIFO behind the hoists.
+        for a2_first in [false, true] {
+            for n in 0..720usize {
+                let mut left = weights.to_vec();
+                let mut code = n;
+                let permuted: [u32; 6] = std::array::from_fn(|j| {
+                    let radix = 6 - j;
+                    let pick = code % radix;
+                    code /= radix;
+                    left.remove(pick)
+                });
+                for limit in 0..=6 {
+                    let mut tasks: [(usize, u32, u8); 6] =
+                        std::array::from_fn(|j| (fifo[j], permuted[j], j as u8));
+                    let mut out = [0; 6];
+                    let hoisted = lpt_order_wave(&mut tasks, &phases, source, LptMode::Dynamic, limit, &mut out);
+                    if a2_first {
+                        order_lighting_producer(&mut out, 2, 4);
+                        restore_fifo_behind_hoists(&mut out, hoisted, fifo.into_iter());
+                    }
+                    let at = |task: usize| out.iter().position(|&t| t == task).unwrap();
+                    let case = format!("a2_first={a2_first} weights={permuted:?} limit={limit} out={out:?}");
+                    assert_eq!(hoisted, limit, "{case}");
+                    if limit > 0 {
+                        assert_eq!(at(1), 0, "{case}");
+                    }
+                    if a2_first {
+                        assert!(at(2) < at(4), "{case}");
+                    }
+                    assert!(out[hoisted..].is_sorted(), "{case}");
+                    let mut all = out;
+                    all.sort_unstable();
+                    assert_eq!(all, fifo, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mirror_weights_survive_an_unsplit_frame_while_b_is_pending() {
         let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
         let in_flight = AtomicU32::new(0);
@@ -2523,6 +2585,20 @@ fn lpt_order_wave(
     lpt_schedule_wave(tasks, mode, limit, out)
 }
 
+/// (vodka a6563a8, adapted) Puts the wave's entries behind its hoists
+/// back in FIFO order: a producer that took its hoisted consumer's place
+/// left the consumer in its own, ahead of tasks queued before the
+/// consumer. That order has every producer ahead of its consumers, so
+/// nothing else needs moving, and the workers without a credit get
+/// strict FIFO.
+fn restore_fifo_behind_hoists(out: &mut [usize], hoisted: usize, fifo: impl Iterator<Item = usize>) {
+    let (hoists, rest) = out.split_at_mut(hoisted);
+    let unhoisted = fifo.filter(|task| !hoists.contains(task));
+    for (slot, task) in rest.iter_mut().zip(unhoisted) {
+        *slot = task;
+    }
+}
+
 thread_local! {
     static TLS_DYN_HOISTED: Cell<bool> = const { Cell::new(false) };
     static TLS_B_BLOCKED_US: Cell<u64> = const { Cell::new(0) };
@@ -3015,6 +3091,12 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
                     }
                     if let (Some(a2), Some(b)) = (a2, b) {
                         order_lighting_producer(&mut out[..count], a2, b);
+                        // (vodka a6563a8, adapted) The producer that
+                        // took its consumer's hoist left the consumer
+                        // in its own place, ahead of tasks queued
+                        // before it: the entries behind the hoists go
+                        // back to FIFO order.
+                        restore_fifo_behind_hoists(&mut out[..count], initial, tasks[..count].iter().map(|t| t.0));
                     }
                 }
                 grant_initial_credits(&ACTIVE_DYN_HOISTED, &INITIAL_HOISTS, initial as u32, credit_tracking);
