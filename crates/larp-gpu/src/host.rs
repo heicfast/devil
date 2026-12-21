@@ -21008,6 +21008,9 @@ fn can_append_prelude(unique: bool, write_mark: bool, separate: bool) -> bool {
     unique && !write_mark && !separate
 }
 
+// Test-only predicate for ab4dbab6's recording tests (callers live in the
+// test module); the lib build never reads it.
+#[cfg(test)]
 fn single_card_list(dirty: bool, copies: bool, merge: bool) -> bool {
     (dirty || copies) && (!dirty || !copies || merge)
 }
