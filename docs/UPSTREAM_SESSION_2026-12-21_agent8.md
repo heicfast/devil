@@ -90,7 +90,7 @@ agent1-Q's closeout 2d21bf4d. Toolchain rebuilt from the standing recipe
 | 4968 | EXCLUDED-LINUX | "card0 kernel nvidia 620.85.02, card1 kernel i915" — Linux host |
 | 4972 | ROUTED-AGENT7-L-BATCH | rc.2 maximized-window behavior; fork v5 window not maximizable by config |
 | 4974 | IN-DIAGNOSIS (umbrella) | larp-image wild-pointer family v0.7.6–v0.8.1: +0x2215c35 (write 0x0), +0x22106e0 (0x80000003) + prior trio; candidate fixed-by-#4925; symbolization pending Windows PDB |
-| 4975 | ROUTED-AGENT7-L-BATCH | F11/low-memory overlay is rc.2 launcher surface; fork carries no low-memory warning UI |
+| 4975 | FIXED-BY-MERGE (agent5-C) | corrected on rebase: the dismiss stall is the in-game advisor's input sampling (title polls stall), fixed by c993b5ef "sample the advisor's dismiss key while the title's polls stall (vodka #4975)"; the launcher-surface note applies only to the rc.2 warning UI |
 | 4976 | ALREADY-ADDRESSED | 5120x1440 32:9 covered: larp-ultrawide/src/patches.rs:1328 host_covers "32:9 1440p" + agent7's explicit-resolution/aspect work (24f252d, 6662e03) |
 | 4977 | NOT-ACTIONABLE-YET | needs-logs, no attachments, bot comment only |
 
