@@ -234,10 +234,14 @@ static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
 /// `LARP_FRAME_CATCH_UP=1` (vodka 218c3543, adapted): a poll may take the
 /// latest passed tick once, skipping the backlog. By default even a missed
 /// tick requires enough time to reach the next one.
+fn parse_catch_up(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
 fn catch_up() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
-        let enabled = std::env::var("LARP_FRAME_CATCH_UP").is_ok_and(|v| v.trim() == "1");
+        let enabled = parse_catch_up(std::env::var("LARP_FRAME_CATCH_UP").ok().as_deref());
         if enabled {
             tracing::info!("frame pacing: LARP_FRAME_CATCH_UP=1, short waits can take the latest missed tick");
         }
@@ -324,6 +328,15 @@ fn flip_rebase() -> bool {
     *ENABLED.get_or_init(|| parse_flip_rebase(std::env::var("LARP_FLIP_REBASE").ok().as_deref()))
 }
 
+/// The wait-time policy flags, grouped so later pacing work can carry
+/// them together (vodka 218c354's structural half).
+#[derive(Clone, Copy)]
+struct Pacing {
+    replay: bool,
+    rebase: bool,
+    catch_up: bool,
+}
+
 #[derive(Debug)]
 struct Plan {
     tick: u64,
@@ -333,7 +346,7 @@ struct Plan {
     planned: Duration,
 }
 
-fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration, replay: bool, catch_up: bool) -> Option<Plan> {
+fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration, pacing: Pacing) -> Option<Plan> {
     let period = interval.as_nanos().max(1);
     let poll = limit < interval;
     let after = last.checked_add(1)?;
@@ -343,9 +356,9 @@ fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Dur
     // The catch-up relaxation (`LARP_FRAME_CATCH_UP=1`, vodka 218c3543
     // adapted): a poll may take the latest passed tick once, skipping the
     // backlog, where the default needs enough time to reach the next one.
-    let (tick, hr, planned) = if (limit.as_nanos() >= remaining || catch_up) && next > after {
+    let (tick, hr, planned) = if next > after && (pacing.catch_up || limit.as_nanos() >= remaining) {
         (next - 1, S_OK, Duration::ZERO)
-    } else if replay && !poll {
+    } else if pacing.replay && !poll {
         (next, S_OK, Duration::ZERO)
     } else if remaining > limit.as_nanos() {
         (next, TIMEOUT, limit)
@@ -361,13 +374,13 @@ impl Clock {
     /// cbae3eddce, GPL-3.0). Outside unpaced replay, only the missed-tick
     /// branch succeeds with zero wait; poll and time-out never rebase.
     fn plan_with_rebase(
-        &mut self, now: Instant, interval: Duration, last: u64, limit: Duration, replay: bool, rebase: bool,
+        &mut self, now: Instant, interval: Duration, last: u64, limit: Duration, pacing: Pacing,
     ) -> Plan {
         let elapsed = now.saturating_duration_since(self.start);
-        let Some(p) = plan(elapsed, interval, self.first, last, limit, replay, catch_up()) else {
+        let Some(p) = plan(elapsed, interval, self.first, last, limit, pacing) else {
             return Plan { tick: last, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO };
         };
-        if rebase && !replay && !p.poll && p.hr == S_OK && p.planned.is_zero() {
+        if pacing.rebase && !pacing.replay && !p.poll && p.hr == S_OK && p.planned.is_zero() {
             self.start = now;
             self.first = p.tick;
         }
@@ -398,7 +411,7 @@ pub(crate) extern "system" fn wait(
     let replay = unpaced();
     #[cfg(not(feature = "replay"))]
     let replay = false;
-    let rebase = flip_rebase();
+    let pacing = Pacing { replay, rebase: flip_rebase(), catch_up: catch_up() };
     let index = (kind as usize).min(LAST.len() - 1);
     let (start, interval, plan) = {
         let mut clock = clock();
@@ -407,7 +420,7 @@ pub(crate) extern "system" fn wait(
         let interval = timer.interval;
         let c = &mut timer.clocks[index];
         let previous = LAST[index].load(Ordering::Relaxed);
-        (c.start, interval, c.plan_with_rebase(now, interval, previous, limit, replay, rebase))
+        (c.start, interval, c.plan_with_rebase(now, interval, previous, limit, pacing))
     };
     let Plan { tick, poll, mut hr, mut target, mut planned } = plan;
     let _timed = crate::framewaits::call(if poll {
@@ -514,6 +527,8 @@ pub(crate) fn advance_frames(by: u64) {
 mod tests {
     use super::*;
 
+    const PACED: Pacing = Pacing { replay: false, rebase: true, catch_up: false };
+
     #[test]
     fn deadlines_survive_preemption_and_coarse_overshoot() {
         let epoch = Instant::now();
@@ -523,7 +538,7 @@ mod tests {
             (16000, 10000, 0, S_OK), (3000, 1000, 2000, TIMEOUT), (3000, 9000, 0, TIMEOUT),
             (8000, 0, 8000, S_OK),
         ] {
-            let p = plan(us(8000), us(16000), 0, 0, us(limit), false, false).unwrap();
+            let p = plan(us(8000), us(16000), 0, 0, us(limit), PACED).unwrap();
             assert_eq!(p.hr, hr);
             let now = std::cell::Cell::new(epoch + us(8000 + delay));
             let (actual, late) = wait_until(epoch + p.target, || {
@@ -543,7 +558,7 @@ mod tests {
     fn polls_catch_up_replay_and_tokens() {
         let ms = Duration::from_millis;
         let check = |t, last, limit, replay| {
-            let p = plan(ms(t), ms(10), 0, last, ms(limit), replay, false).unwrap();
+            let p = plan(ms(t), ms(10), 0, last, ms(limit), Pacing { replay, ..PACED }).unwrap();
             (p.tick, p.hr, p.poll, p.planned)
         };
         assert_eq!(check(19, 0, 0, true), (2, TIMEOUT, true, ms(0)));
@@ -556,8 +571,52 @@ mod tests {
         assert!(!issues_token(ORIGIN, TIMEOUT, 0));
         assert!(issues_token(ORIGIN, TIMEOUT, TOKEN_ON_TIMEOUT));
         assert!(!issues_token(1, S_OK, TOKEN_ON_TIMEOUT));
-        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1), false, false).is_none());
-        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1), false, false).is_none());
+        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1), PACED).is_none());
+        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1), PACED).is_none());
+    }
+
+    #[test]
+    fn missed_ticks_with_short_timeouts_require_explicit_opt_in() {
+        let ms = Duration::from_millis;
+        for (value, enabled) in [
+            (None, false), (Some("0"), false), (Some("true"), false), (Some(""), false),
+            (Some("1"), true), (Some(" 1 "), true),
+        ] {
+            let pacing = Pacing { catch_up: parse_catch_up(value), ..PACED };
+            for (t, limit, replay) in [(19, 0, false), (19, 0, true), (12, 5, false)] {
+                let p = plan(ms(t), ms(10), 0, 0, ms(limit), Pacing { replay, ..pacing }).unwrap();
+                assert!(p.poll);
+                if enabled {
+                    assert_eq!((p.tick, p.hr, p.planned, p.target), (1, S_OK, ms(0), ms(t)));
+                } else {
+                    assert_eq!((p.tick, p.hr, p.planned, p.target), (2, TIMEOUT, ms(limit), ms(t + limit)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn catch_up_skips_backlog_once_and_keeps_flip_rebase_independent() {
+        let ms = Duration::from_millis;
+        let start = Instant::now();
+        let late = start + ms(97);
+        let pacing = Pacing { catch_up: true, ..PACED };
+        let mut timer = Timer::new(start, ms(10), 12);
+        let origin = &mut timer.clocks[ORIGIN as usize];
+        let p = origin.plan_with_rebase(late, ms(10), 15, ms(0), pacing);
+        assert_eq!((p.tick, p.hr, p.planned), (21, S_OK, ms(0)));
+        assert_eq!((origin.start, origin.first), (start, 12));
+        let poll = origin.plan_with_rebase(late, ms(10), p.tick, ms(0), pacing);
+        assert_eq!(poll.hr, TIMEOUT);
+        let next = origin.plan_with_rebase(late, ms(10), p.tick, ms(10), pacing);
+        assert_eq!((next.tick, next.hr, next.planned), (22, S_OK, ms(3)));
+
+        let flip = &mut timer.clocks[2];
+        let p = flip.plan_with_rebase(late, ms(10), 15, ms(10), pacing);
+        assert_eq!((p.tick, p.hr, p.planned), (21, S_OK, ms(0)));
+        assert_eq!((flip.start, flip.first), (late, 21));
+        let next = flip.plan_with_rebase(late, ms(10), p.tick, ms(10), pacing);
+        assert_eq!((next.tick, next.hr, next.planned), (22, S_OK, ms(10)));
     }
 
     #[test]
@@ -565,7 +624,7 @@ mod tests {
         for hz in [30, 40, 60, 120, 240] {
             let interval = Duration::from_micros((1_000_000 + hz / 2) / hz);
             for i in 0..500 {
-                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, false, false).unwrap();
+                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, PACED).unwrap();
                 assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
             }
         }
@@ -592,10 +651,10 @@ mod tests {
         let interval = interval_of(30);
         let mut c = Clock { start, first: 0 };
         let late = start + Duration::from_millis(77);
-        let p = c.plan_with_rebase(late, interval, 0, interval, false, true);
+        let p = c.plan_with_rebase(late, interval, 0, interval, PACED);
         assert_eq!((p.tick, p.hr, p.planned), (2, S_OK, Duration::ZERO));
         assert_eq!((c.start, c.first), (late, 2));
-        let p = c.plan_with_rebase(late + Duration::from_millis(10), interval, p.tick, interval, false, true);
+        let p = c.plan_with_rebase(late + Duration::from_millis(10), interval, p.tick, interval, PACED);
         assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_micros(23_333)));
         assert_eq!(c.start + p.target, late + interval);
     }
@@ -607,7 +666,7 @@ mod tests {
         let mut c = Clock { start, first: 0 };
         for tick in 1..=100 {
             let now = start + Duration::from_millis(40 * tick);
-            let p = c.plan_with_rebase(now, interval, tick - 1, interval, false, true);
+            let p = c.plan_with_rebase(now, interval, tick - 1, interval, PACED);
             assert_eq!((p.tick, p.hr, p.planned), (tick, S_OK, Duration::ZERO));
             assert_eq!((c.start, c.first), (now, tick));
         }
@@ -626,7 +685,7 @@ mod tests {
             (19, 5, 10, true, (6, S_OK, false, ms(0))),
             (1, 7, 10, true, (8, S_OK, false, ms(0))),
         ] {
-            let p = c.plan_with_rebase(start + ms(elapsed), ms(10), last, ms(limit), replay, true);
+            let p = c.plan_with_rebase(start + ms(elapsed), ms(10), last, ms(limit), Pacing { replay, ..PACED });
             assert_eq!((p.tick, p.hr, p.poll, p.planned), expected);
             assert_eq!((c.start, c.first), (start, 5));
         }
@@ -637,9 +696,9 @@ mod tests {
         let start = Instant::now();
         let interval = interval_of(30);
         let mut c = Clock { start, first: 0 };
-        let p = c.plan_with_rebase(start + Duration::from_millis(77), interval, 0, interval, false, false);
+        let p = c.plan_with_rebase(start + Duration::from_millis(77), interval, 0, interval, Pacing { rebase: false, ..PACED });
         assert_eq!((p.tick, p.hr, p.planned), (2, S_OK, Duration::ZERO));
-        let p = c.plan_with_rebase(start + Duration::from_millis(87), interval, p.tick, interval, false, false);
+        let p = c.plan_with_rebase(start + Duration::from_millis(87), interval, p.tick, interval, Pacing { rebase: false, ..PACED });
         assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_millis(12_999)));
         assert_eq!(p.target, interval * 3);
         assert_eq!((c.start, c.first), (start, 0));
@@ -651,12 +710,12 @@ mod tests {
         let start = Instant::now();
         let late = start + Duration::from_millis(20);
         let flip = &mut clock.timer_at(start).clocks[2];
-        let p = flip.plan_with_rebase(late, SIXTIETH, 0, SIXTIETH, false, true);
+        let p = flip.plan_with_rebase(late, SIXTIETH, 0, SIXTIETH, PACED);
         assert_eq!((p.tick, flip.start, flip.first), (1, late, 1));
         for kind in [ORIGIN as usize, 1] {
             let other = &mut clock.timer_at(late).clocks[kind];
             assert_eq!((other.start, other.first), (start, 0));
-            let p = other.plan_with_rebase(late, SIXTIETH, 1, SIXTIETH, false, true);
+            let p = other.plan_with_rebase(late, SIXTIETH, 1, SIXTIETH, PACED);
             assert_eq!(other.start + p.target, start + SIXTIETH * 2);
         }
         assert_eq!(clock.timer_at(late).clocks[2].start, late);
