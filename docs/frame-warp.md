@@ -6,6 +6,7 @@ Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.
 
 ## Attribution
 
+- The single-plane Frame Warp guard is adapted from [lixonik's work](https://github.com/skuza-oss/vodka/pull/2808).
 - The online axis calibrator and trust gate are ported from `chasmlol/reflex2-framewarp-reshade`.
 - Warping every picture at its own present (`LARP_FRAME_WARP_WITH_FG=each`), with a camera partway between two frames for a generated picture, follows the same project (MIT). The code here is written for VODKA.
 - The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path.
@@ -55,6 +56,7 @@ F10 and the expanded F9 panel report why the warp is or is not running:
 | `off with FG (env)` | DLSS-G is running and `LARP_FRAME_WARP_WITH_FG=0`. |
 | `field refused` | Streamline refused the distortion field. The warp pauses under DLSS-G until a resize. |
 | `off: stretched` | The picture is stretched to the window, which bypasses the warp. |
+| `off: no UI plane` | Single-plane present: the title baked the HUD into the scene buffer, so the warp pauses to keep the HUD still. |
 
 ## Frame generation
 

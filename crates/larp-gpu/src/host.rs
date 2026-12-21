@@ -18197,15 +18197,11 @@ impl Host {
                 && crate::framewarp::active()
                 && !crate::framewarp::each::recent()
             {
-                if !drawn {
-                    // Single-plane present has the HUD baked into `shown`;
-                    // drain any pending depth/camera inputs and skip the warp
-                    // so the HUD stays still (PR #2808, refs #2711).
-                    let _ = crate::dlssfg::take_for_framewarp();
-                    crate::framewarp::note(crate::framewarp::WarpState::NoUiPlane);
-                    None
-                } else {
-                crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
+                // Single-plane presents have the HUD baked into `shown`: the
+                // drained inputs report the missing plane and skip the warp so
+                // the HUD stays still (PR #2808 / vodka #4887).
+                let inputs = crate::dlssfg::take_for_framewarp();
+                crate::framewarp::direct_inputs(drawn, inputs).and_then(|fw_in| {
                     let mut work = crate::framewarp::WarpWork::default();
                     let target = crate::framewarp::record_warp(
                         self,
