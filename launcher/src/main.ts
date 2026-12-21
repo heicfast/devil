@@ -3594,6 +3594,12 @@ async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
 
 function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean | number | null): void {
   Object.assign(config.launch, { [key]: value })
+  // VSync paces presents at the display refresh (Present(1, 0)) while Allow
+  // Tearing only applies at sync interval 0, so with both on the runtime
+  // always paces with VSync and the tearing toggle never takes effect (#4933).
+  // Keep the two presentation modes mutually exclusive.
+  if (key === 'vsync' && value === true) config.launch.allowTearing = false
+  else if (key === 'allowTearing' && value === true) config.launch.vsync = false
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? t('Resolution') : t(field?.label ?? key)
   const choice = field?.choices?.find(([id]) => id === String(value))
