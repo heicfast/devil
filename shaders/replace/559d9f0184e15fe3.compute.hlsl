@@ -94,6 +94,7 @@ void comp_main()
     _67[510u] = 0x7C007C00u;
     _67[511u] = 0x7C007C00u;
     _67[512u] = 0x7C007C00u;
+    GroupMemoryBarrierWithGroupSync();
     uint _85 = WaveReadLaneFirst(gl_LocalInvocationIndex);
     uint _90 = (_85 & 4294967264u) + WaveGetLaneIndex();
     uint _91 = _90 % 4u;
@@ -120,6 +121,7 @@ void comp_main()
     {
         _67[(_189 ? 0u : _185) >> 2u] = _189 ? _191 : _187;
     }
+    GroupMemoryBarrierWithGroupSync();
     uint _215 = min(asuint(asfloat(_47.Load<uint>((min((((_120 + 768u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT);
     uint _224 = asuint(asfloat(heap_srv_raw(_215).Load<uint>(shifted(_215, (min(1520u, 2147483584u) >> 2u) * 4 + 0))));
     uint _225 = _190 & 2047u;
@@ -2093,6 +2095,7 @@ void comp_main()
             heap_rwtex2d(min(asuint(asfloat(_47.Load<uint>((min((((_96 + 384u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT))[uint2(_5364, _5365)] = asfloat(_5613).xxxx;
         }
     }
+    GroupMemoryBarrierWithGroupSync();
     uint _5692 = _67[0u];
     if (!(256u > _5692))
     {
@@ -2164,6 +2167,7 @@ void comp_main()
         InterlockedAnd(_67[_5846], ~(65535u << _5849), _5853);
         uint _5854;
         InterlockedOr(_67[_5846], 0u << _5849, _5854);
+        GroupMemoryBarrierWithGroupSync();
         uint _5856 = _5841 + 2050u;
         uint _5867 = ((((7u < _5802) ? 7u : _5802) | _5820) << 1u) + 2052u;
         uint _5875 = _5841 + 2036u;

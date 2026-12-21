@@ -197,7 +197,8 @@ float4 main(PSInput inp) : SV_Target0
     const float luma = mad(0.07209999859333038330078125f, color.b,
                            mad(0.2125000059604644775390625f, color.r,
                                0.7153999805450439453125f * color.g));
-    const float lumaTerm = 0.039999999105930328369140625f * rcp(0.039999999105930328369140625f + luma);
+    const float safeLuma = max(luma, 0.0f);
+    const float lumaTerm = 0.039999999105930328369140625f * rcp(0.039999999105930328369140625f + safeLuma);
 
     // Apply vignette color tint.
     [branch]
@@ -229,7 +230,7 @@ float4 main(PSInput inp) : SV_Target0
             float4 t40 = lutParamTex.Load(int3(4, 0, 0));
             const float EPS8 = 9.9999999392252902907785028219223e-09f;
             float logExp  = log2(inp.tc0.z);
-            float logLuma = log2(EPS8 + luma);
+            float logLuma = log2(EPS8 + safeLuma);
             float logMin  = log2(EPS8 + t40.y);
             float logMax  = log2(EPS8 + t40.z);
             float logSum  = logExp + logLuma;

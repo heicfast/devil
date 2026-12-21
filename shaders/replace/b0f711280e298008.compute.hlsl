@@ -733,6 +733,7 @@ void comp_main()
                 _17010 = false;
                 _16418 = true;
             }
+            GroupMemoryBarrierWithGroupSync();
             bool _16416;
             uint _16571;
             bool _17008;

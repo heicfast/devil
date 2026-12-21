@@ -432,6 +432,8 @@ pub(crate) struct Shader {
 impl Shader {
     /// Calls `dx.op.rawBufferLoad.i32` (opcode 139) returning
     /// `%dx.types.ResRet.i32`.
+    /// Called only from `emit::fp16_probe` (feature `host`); kept for the host pipeline.
+    #[allow(dead_code)]
     pub fn raw_buffer_load_i32(
         &mut self,
         block: usize,

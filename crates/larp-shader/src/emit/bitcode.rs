@@ -192,6 +192,8 @@ pub(crate) enum Cast {
     UiToFp = 5,
     SiToFp = 6,
     /// Rounds as the host likes: emitted only where the host was seen to round to nearest even.
+    /// Constructed only by `emit::fp16_probe` (feature `host`); kept for the host pipeline.
+    #[allow(dead_code)]
     FpTrunc = 7,
     FpExt = 8,
     Bitcast = 11,
@@ -1337,9 +1339,11 @@ impl Module {
     }
 
     /// Whether `v` may hold a non-finite float (`±Inf` or `NaN`) from a direct
-    /// non-finite-producing op (`fdiv`/`v_rcp_f32`, `log2`, `rsqrt`, `exp2`, or
-    /// a non-finite constant), traced up to `depth` hops through selects, phis,
-    /// bitcasts, negations, and `fabs`.
+    /// non-finite-producing op (`fdiv`/`v_rcp_f32`, `log2`, `rsqrt`, `exp2`, `sqrt`,
+    /// or a non-finite constant), traced conservatively up to `depth` hops through
+    /// arithmetic (`mul`, `add`, `sub`, `fmad`, `fmin`, `fmax`, `fabs`, `sin`, `cos`),
+    /// `select`, `phi`, `extract`, and `bitcast` (assuming non-finite at `depth == 0`
+    /// on propagation ops).
     ///
     /// Fail-safe: a value whose dataflow cone is deeper than `depth` is
     /// treated as possibly non-finite, keeping the legacy `0 × Inf` guard
@@ -1363,10 +1367,19 @@ impl Module {
                                     .float_bounds(*b, depth - 1)
                                     .is_some_and(|(_, hi)| hi < 0.0)))
                     }
+                    Op::Bin(Bin::Mul | Bin::Add | Bin::Sub, a, b)
+                        if matches!(self.types[inst.ty.0 as usize], TypeDef::Float) =>
+                    {
+                        depth == 0
+                            || self.may_be_non_finite(*a, depth - 1)
+                            || self.may_be_non_finite(*b, depth - 1)
+                    }
                     Op::Call(f, args) => {
                         let name = self.funcs[*f as usize].name.as_str();
                         if name == "dx.op.unary.f32" {
                             match args.first().and_then(|&op| self.int_value(op)) {
+                                // 7 = Saturate: always in [0.0, 1.0].
+                                Some(7) => false,
                                 // 21 = Exp: exp2(<= 120.0) is always finite (even for -Inf).
                                 Some(21) => {
                                     !(depth > 0
@@ -1385,6 +1398,16 @@ impl Module {
                                                 && self.min_positive_bound(a, depth - 1).is_some()
                                         }))
                                 }
+                                // 24 = Sqrt: sqrt(>= 0) of a finite value is finite.
+                                Some(24) => {
+                                    !(depth > 0
+                                        && args.get(1).is_some_and(|&a| {
+                                            !self.may_be_non_finite(a, depth - 1)
+                                                && self
+                                                    .float_bounds(a, depth - 1)
+                                                    .is_some_and(|(lo, _)| lo >= 0.0)
+                                        }))
+                                }
                                 // 25 = Rsqrt: rsqrt(>= eps > 0) is always finite.
                                 Some(25) => {
                                     !(depth > 0
@@ -1393,9 +1416,37 @@ impl Module {
                                             .and_then(|&a| self.min_positive_bound(a, depth - 1))
                                             .is_some())
                                 }
-                                // 6 = FAbs
-                                Some(6) if depth > 0 => {
-                                    args.get(1).is_some_and(|&a| self.may_be_non_finite(a, depth - 1))
+                                // 6 = FAbs, 12 = Cos, 13 = Sin
+                                Some(6 | 12 | 13) => {
+                                    depth == 0
+                                        || args
+                                            .get(1)
+                                            .is_some_and(|&a| self.may_be_non_finite(a, depth - 1))
+                                }
+                                _ => false,
+                            }
+                        } else if name == "dx.op.binary.f32" {
+                            match args.first().and_then(|&op| self.int_value(op)) {
+                                // 35 = FMax, 36 = FMin
+                                Some(35 | 36) => {
+                                    depth == 0
+                                        || args.get(1..=2).is_some_and(|xs| {
+                                            self.may_be_non_finite(xs[0], depth - 1)
+                                                || self.may_be_non_finite(xs[1], depth - 1)
+                                        })
+                                }
+                                _ => false,
+                            }
+                        } else if name == "dx.op.tertiary.f32" {
+                            match args.first().and_then(|&op| self.int_value(op)) {
+                                // 46 = FMad
+                                Some(46) => {
+                                    depth == 0
+                                        || args.get(1..=3).is_some_and(|xs| {
+                                            self.may_be_non_finite(xs[0], depth - 1)
+                                                || self.may_be_non_finite(xs[1], depth - 1)
+                                                || self.may_be_non_finite(xs[2], depth - 1)
+                                        })
                                 }
                                 _ => false,
                             }
@@ -1403,22 +1454,17 @@ impl Module {
                             false
                         }
                     }
-                    Op::Bin(Bin::Sub, a, b)
-                        if depth > 0
-                            && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
-                            && self.f32_value(*a) == Some(0.0) =>
-                    {
-                        self.may_be_non_finite(*b, depth - 1)
-                    }
-                    Op::Select(_, t, f) if depth > 0 => {
-                        self.may_be_non_finite(*t, depth - 1)
+                    Op::Select(_, t, f) => {
+                        depth == 0
+                            || self.may_be_non_finite(*t, depth - 1)
                             || self.may_be_non_finite(*f, depth - 1)
                     }
-                    Op::Phi(arms) if depth > 0 => {
-                        arms.iter().any(|&(a, _)| self.may_be_non_finite(a, depth - 1))
+                    Op::Phi(arms) => {
+                        depth == 0 || arms.iter().any(|&(a, _)| self.may_be_non_finite(a, depth - 1))
                     }
-                    Op::Cast(Cast::Bitcast, x) if depth > 0 => {
-                        self.may_be_non_finite(*x, depth - 1)
+                    Op::Cast(Cast::SiToFp | Cast::UiToFp, _) => false,
+                    Op::Cast(Cast::Bitcast, x) | Op::Extract(x, _) => {
+                        depth == 0 || self.may_be_non_finite(*x, depth - 1)
                     }
                     _ => false,
                 }
@@ -1447,6 +1493,25 @@ impl Module {
                     Op::Bin(Bin::SDiv, _, _) => true,
                     Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b) => {
                         self.may_be_non_finite(*a, 2) || self.may_be_non_finite(*b, 2)
+                    }
+                    Op::Call(f, args) => {
+                        let name = self.funcs[*f as usize].name.as_str();
+                        if name == "dx.op.tertiary.f32"
+                            && args.first().and_then(|&op| self.int_value(op)) == Some(46)
+                        {
+                            args.get(1..=3)
+                                .is_some_and(|xs| xs.iter().any(|&v| self.may_be_non_finite(v, 2)))
+                        } else if name == "dx.op.binary.f32"
+                            && matches!(
+                                args.first().and_then(|&op| self.int_value(op)),
+                                Some(35 | 36)
+                            )
+                        {
+                            args.get(1..=2)
+                                .is_some_and(|xs| xs.iter().any(|&v| self.may_be_non_finite(v, 2)))
+                        } else {
+                            false
+                        }
                     }
                     _ => false,
                 };

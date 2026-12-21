@@ -135,12 +135,12 @@ uint pack_rgb9e5(float3 rgb)
 
 float3 tonemap_fwd(float3 c, float s)
 {
-    return c / mad(s, dot(c, LUMA_WEIGHTS), 1.0f);
+    return c / max(1e-4f, mad(s, dot(c, LUMA_WEIGHTS), 1.0f));
 }
 
 float3 tonemap_inv(float3 c, float s)
 {
-    return c / mad(-dot(c, LUMA_WEIGHTS), s, 1.0f);
+    return c / max(1e-4f, mad(-dot(c, LUMA_WEIGHTS), s, 1.0f));
 }
 
 float3 weighted_gather_rgb(float4 w, float4 gR, float4 gG, float4 gB)
@@ -191,15 +191,22 @@ void main(uint3 dtid : SV_DispatchThreadID)
         if (packFlag != 0u)
         {
             RWTexture2D<float4> outDiffP = uavTab1_736;
-            RWTexture2D<float4> outSpecP = uavTab1_640;
             outDiffP[pix] = 0.0f;
-            outSpecP[pix] = 0.0f;
         }
         else
         {
             RWTexture2D<float4> outDiffU = uavTab1_704;
-            RWTexture2D<float4> outSpecU = uavTab1_672;
             outDiffU[pix] = 0.0f;
+        }
+        uint packSpecFlagClear = cbTonemap_d[42].x;
+        if (packSpecFlagClear != 0u)
+        {
+            RWTexture2D<float4> outSpecP = uavTab1_640;
+            outSpecP[pix] = 0.0f;
+        }
+        else
+        {
+            RWTexture2D<float4> outSpecU = uavTab1_672;
             outSpecU[pix] = 0.0f;
         }
 
@@ -314,12 +321,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float normalRejParam = asfloat(cbMain128.z);
 
         // Vectorized 4-tap bilateral reprojection weights (Gather order: .w=(0,0), .z=(1,0), .x=(0,1), .y=(1,1)).
-        int2 basePos = int2(prevPixF);
+        int2 basePos = int2(floor(prevPixF));
         int2 maxCoordI = int2(maxCoord);
-        bool x0Ok = (basePos.x >= 0) & (basePos.x < maxCoordI.x);
-        bool x1Ok = ((basePos.x + 1) >= 0) & ((basePos.x + 1) < maxCoordI.x);
-        bool y0Ok = (basePos.y >= 0) & (basePos.y < maxCoordI.y);
-        bool y1Ok = ((basePos.y + 1) >= 0) & ((basePos.y + 1) < maxCoordI.y);
+        bool x0Ok = (basePos.x >= 0) & (basePos.x <= maxCoordI.x);
+        bool x1Ok = ((basePos.x + 1) >= 0) & ((basePos.x + 1) <= maxCoordI.x);
+        bool y0Ok = (basePos.y >= 0) & (basePos.y <= maxCoordI.y);
+        bool y1Ok = ((basePos.y + 1) >= 0) & ((basePos.y + 1) <= maxCoordI.y);
         bool4 tapValid = and(bool4(x0Ok & y1Ok, x1Ok & y1Ok, x1Ok & y0Ok, x0Ok & y0Ok), (gPrevDepth != 0.0f));
 
         float invSafeZ = 1.0f / max(9.99999975e-06f, linearZ);
@@ -330,7 +337,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float4 tapHist = (float4)(gPrevMeta & 15u);
 
         float4 disocc = select(tapClass == surfaceClass, saturate(relDz * depthRejScale), 1.0f);
-        float accNormalConf = 0.0f;
+        float accNormalConf = 1.0f;
 
         if (normalRejParam > 0.0f)
         {
@@ -418,7 +425,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
             specHistFactor = specHistScale * roughMod4;
             effHistCount = min((int)max(1.0f, 16.0f * conf * specHistFactor), histCount);
-            int clampedHist = min(select(isMat1Or2, maxHistB, maxHistA), effHistCount);
+            int clampedHist = max(1, min(select(isMat1Or2, maxHistB, maxHistA), effHistCount));
             blendFactor = 1.0f - (1.0f / (float)clampedHist);
 
             // Perceptually compressed HDR temporal blend for diffuse GI.
@@ -486,19 +493,21 @@ void main(uint3 dtid : SV_DispatchThreadID)
     if (hasSpec)
     {
         float3 curSpec = curSpecTex.Load(int3(pix, 0)).xyz * expCur.x;
-        float3 tmSpec  = tonemap_fwd(curSpec, tonemapScale);
+        float3 specOut = curSpec;
 
         if (blendFactor > 0.0f)
         {
+            float3 tmSpec  = tonemap_fwd(curSpec, tonemapScale);
             float4 gSpecR = prevSpecTex.GatherRed(s1, gatherUV);
             float4 gSpecG = prevSpecTex.GatherGreen(s1, gatherUV);
             float4 gSpecB = prevSpecTex.GatherBlue(s1, gatherUV);
             float3 prevSpec = weighted_gather_rgb(reprojW, gSpecR, gSpecG, gSpecB) * prevExp;
             float3 tmPrevSpec = tonemap_fwd(prevSpec, tonemapScale);
             tmSpec = lerp(tmSpec, tmPrevSpec, (blendFactor * specHistFactor) * viewAlign);
+            specOut = tonemap_inv(tmSpec, tonemapScale);
         }
 
-        float3 specFinal = tonemap_inv(tmSpec, tonemapScale) * expCur.y;
+        float3 specFinal = specOut * expCur.y;
 
         if (packSpecFlag != 0u)
         {

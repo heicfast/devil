@@ -179,6 +179,12 @@ float3 rot_onb_1bit(float3 n, float v, bool swapBit)
         mad(c1, n.y, c0 * (s * n.x)));
 }
 
+float3 safe_norm(float3 v, float3 fallback)
+{
+    float l2 = dot(v, v);
+    return (l2 > 1e-12f && isfinite(l2)) ? (v * rsqrt(l2)) : fallback;
+}
+
 float3 ts_hemi_oct_to_world(float3 n, float2 g)
 {
     float s, b1x, b2x, b2y;
@@ -296,14 +302,17 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     if (!active)
     {
         float2 vpWH = asfloat(camBuf.Load2(camBias + 68u));
-        uint2 clampedPix = uint2(min(float2(pix), vpWH - 1.0f));
+        bool inBounds = ((float)pix.x < vpWH.x) & ((float)pix.y < vpWH.y);
         RWTexture2D<float4> outMatClass = uavTab1_64;
         RWTexture2D<float4> outGiFlags  = uavTab1_192;
         outMatClass[pix] = 1.0f;
-        RWTexture2D<float4> outClr224 = uavTab1_224;
-        RWTexture2D<float4> outClr128 = uavTab1_128;
-        outClr224[clampedPix] = 0.0f;
-        outClr128[clampedPix] = 0.0f;
+        if (inBounds)
+        {
+            RWTexture2D<float4> outClr224 = uavTab1_224;
+            RWTexture2D<float4> outClr128 = uavTab1_128;
+            outClr224[pix] = 0.0f;
+            outClr128[pix] = 0.0f;
+        }
         outGiFlags[pix] = 0.0f;
     }
 
@@ -547,7 +556,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                     }
                 }
 
-                Nwet       = normalize(lerp(Neye, Nwet, wetRaw));
+                Nwet       = safe_norm(lerp(Neye, Nwet, wetRaw), Neye);
                 wetRaw_out = lerp(cb48.x, cb48.y, wetRaw);
                 coatW      = 1.0f;
                 coatRough  = rough0;
@@ -558,13 +567,14 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                     float4 cb64 = asfloat(cb5568_d[4]);
                     float3 cb80 = asfloat(cb5568_d[5].xyz);
                     float2 dir2 = mad(gbSpec.yz, 2.0f, -1.0f);
-                    float3 radial = normalize(eyeT * dir2.x + eyeB * dir2.y);
-                    float rPow = exp2(cb80.z * log2(saturate(cb80.x * length(dir2))));
+                    float d2LenSq = dot(dir2, dir2);
+                    float3 radial = (d2LenSq > 1e-12f) ? safe_norm(eyeT * dir2.x + eyeB * dir2.y, eyeT) : eyeT;
+                    float rPow = exp2(cb80.z * log2(max(saturate(cb80.x * sqrt(d2LenSq)), 1e-6f)));
                     float3 w = cb80.y * (-radial - eyeN);
-                    float3 irisN = normalize(mad(-rPow, w, w + eyeN));
-                    float3 blendedN = normalize(lerp(N, irisN, irisMask));
+                    float3 irisN = safe_norm(mad(-rPow, w, w + eyeN), eyeN);
+                    float3 blendedN = safe_norm(lerp(N, irisN, irisMask), N);
                     float3 negRad = -radial;
-                    Tvec   = normalize(negRad - irisN * dot(negRad, irisN));
+                    Tvec   = safe_norm(negRad - irisN * dot(negRad, irisN), eyeT);
                     flags  = matFlags | 2053u;
                     rough0 = cb64.x;
                     aniso  = cb64.y;
@@ -609,15 +619,15 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 {
                     float cb48y = asfloat(cb5568_d[3].y);
                     wetRaw_out = cb48y * wetRaw;
-                    Nwet       = normalize(lerp(N, Nwet, wetRaw));
+                    Nwet       = safe_norm(lerp(N, Nwet, wetRaw), N);
                     blendWetW  = wetRaw;
                 }
             }
 
             if ((((flags & 1024u) | pixBit) != 0u) & (blendFlag != 0u))
             {
-                Nbase = normalize(lerp(Nbase, Nwet, blendWetW));
-                Ndiff = normalize(lerp(Ndiff, Nwet, blendWetW));
+                Nbase = safe_norm(lerp(Nbase, Nwet, blendWetW), Nbase);
+                Ndiff = safe_norm(lerp(Ndiff, Nwet, blendWetW), Ndiff);
             }
         }
         else if ((matFlags & 5u) == 5u)
@@ -934,7 +944,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         float3 bent = cross(cross(A, V), A);
         float r2 = specRough0 * specRough0;
         float bendW = saturate(5.0f * (r2 * r2)) * abs(anisoClamped);
-        specN = normalize(lerp(specN, bent, bendW));
+        specN = safe_norm(lerp(specN, bent, bendW), specN);
     }
 
     // Write outSpecNormRough (tab1+96) and outDiffNormRough (tab1+160).
