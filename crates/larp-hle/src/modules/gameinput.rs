@@ -410,6 +410,7 @@ fn hotkeys_and_menu(
     back: crate::settings::BackPads,
     chord: bool,
 ) -> (PadState, Vec<KeyState>) {
+    start_alert_idle_thread();
     let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
     (pad, alert_key(keys))
 }
@@ -424,7 +425,74 @@ fn alert_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     if held && TAKEN.load(Ordering::Relaxed) {
         keys.retain(|k| k.virtual_key != ALERT_KEY);
     }
+    // The title polled: the idle-path dismiss (below) is not needed. See
+    // [`start_alert_idle_thread`]: this is how it tells a stalled frame
+    // loop (polls stopped) from a running one.
+    LAST_TITLE_POLL.store(millis_since_boot(), Ordering::Relaxed);
     keys
+}
+
+/// When the title last ran an input poll ([`alert_key`]), in
+/// [`millis_since_boot`] units. The idle dismiss thread only acts when
+/// this is stale.
+static LAST_TITLE_POLL: AtomicU64 = AtomicU64::new(0);
+
+/// Milliseconds on a monotonic clock ([`Instant`]'s own), for the
+/// [`LAST_TITLE_POLL`] hand-off between the title's polls and the idle
+/// thread.
+fn millis_since_boot() -> u64 {
+    BOOT.elapsed().as_millis() as u64
+}
+
+/// [`millis_since_boot`]'s zero point.
+static BOOT: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// The advisor's alert is drawn by its own worker, but its key is only
+/// sampled on the title's input polls — which stall exactly when the frame
+/// loop does: the pipeline startup hold ("Preparing pipelines", where a
+/// low-memory alert is most likely and stays minutes), a hitch, a pause.
+/// There the alert cannot be dismissed at all (vodka #4975: F11 "fails" for
+/// the whole shader-preparation session). This thread closes only that gap:
+/// while the title's polls are stale (>0.5 s), the process has focus and
+/// the advisor shows something, it samples the dismiss key itself and
+/// forwards the same rising-edge press to `advisor::hotkey`. Whenever the
+/// title's polls run, they own the key as before; the thread never runs in
+/// parallel with a live poll path.
+fn start_alert_idle_thread() {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        std::thread::Builder::new()
+            .name("larp-alert-idle".into())
+            .spawn(|| {
+                const POLL: std::time::Duration = std::time::Duration::from_millis(100);
+                loop {
+                    std::thread::sleep(POLL);
+                    let last_ms = LAST_TITLE_POLL.load(Ordering::Relaxed);
+                    let now_ms = millis_since_boot();
+                    let stale =
+                        last_ms == 0 || now_ms.saturating_sub(last_ms) > 500;
+                    if !stale || !host::focused() {
+                        continue;
+                    }
+                    if !larp_gpu::overlay::advisor::anything_shown() {
+                        continue;
+                    }
+                    idle_dismiss_press();
+                }
+            })
+            .ok();
+    });
+}
+
+/// One rising-edge sample of [`ALERT_KEY`] on the idle path, forwarded to
+/// the advisor exactly as the title's poll would.
+fn idle_dismiss_press() {
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // SAFETY: a plain key-state query, same as the title's own polling path.
+    let held = host::key_down(ALERT_KEY);
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        larp_gpu::overlay::advisor::hotkey();
+    }
 }
 
 #[test]
@@ -2853,8 +2921,16 @@ mod host {
         .collect()
     }
 
+    /// Whether the virtual key is down right now (a plain
+    /// `GetAsyncKeyState` query, no edge tracking of its own).
+    pub(super) fn key_down(virtual_key: u8) -> bool {
+        // SAFETY: a plain query.
+        let down = unsafe { GetAsyncKeyState(i32::from(virtual_key)) };
+        down < 0
+    }
+
     /// The foreground window is one of ours (the title's or our fallback).
-    fn focused() -> bool {
+    pub(super) fn focused() -> bool {
         let mut process = 0;
         // SAFETY: plain queries; a null window gives process 0.
         unsafe {

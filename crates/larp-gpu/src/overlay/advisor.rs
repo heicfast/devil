@@ -632,6 +632,20 @@ impl Alerts {
         }
     }
 
+    /// Whether a press of [`DISMISS_KEY`] would do anything in `mode`:
+    /// the idle-path dismiss (vodka #4975) asks this before sampling the
+    /// key while the title's polls are stalled.
+    pub fn anything_shown(&self, mode: Mode) -> bool {
+        match mode {
+            Mode::Off => false,
+            // `auto`: an alert is shown (dismissable); `always`: the bar is
+            // shown unless the player just hid it (pressing again shows it —
+            // that is also "doing something").
+            Mode::Auto => self.shown.is_some(),
+            Mode::Always => !self.bar_hidden || self.shown.is_some(),
+        }
+    }
+
     /// The banner for the top of the picture: the alert shown, with what
     /// raised it, else the limiter bar with `always`, else none.
     pub fn banner(&self, mode: Mode, diagnosis: &Diagnosis) -> Option<Panel> {
@@ -749,6 +763,17 @@ pub fn status() -> String {
         Mode::Always if state.alerts.bar_hidden => format!("Limiter bar hidden with {DISMISS_KEY}; press it again to show."),
         _ => String::new(),
     }
+}
+
+/// Whether the advisor currently shows an alert or the bar, so a press of
+/// [`DISMISS_KEY`] would do something ([`hotkey`]). The title's input polls
+/// ([`larp_hle`]'s gameinput) are the delivery path, and they stall exactly
+/// when the frame loop does — the pipeline startup hold, a hitch, a pause —
+/// while the advisor's own worker keeps ticking and the alert stays drawn.
+/// larp_hle asks this before spending its idle-path fallback on the key.
+pub fn anything_shown() -> bool {
+    let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    state.alerts.anything_shown(mode())
 }
 
 /// The worker's state, shared with [`hotkey`].
@@ -1326,6 +1351,32 @@ mod tests {
         let shown = run(&mut alerts, t0 + TICK * 7, 11, [true, false, false, true], Mode::Auto);
         assert_eq!(shown[0], Some(AlertKind::Shaders));
         assert_eq!(shown[10], Some(AlertKind::Vram));
+    }
+
+    #[test]
+    fn anything_shown_tracks_what_a_press_would_do() {
+        // The idle-path dismiss (vodka #4975) asks this before sampling the
+        // key on the title's stalled polls: it must be false exactly when a
+        // press would do nothing, in every mode.
+        let t0 = Instant::now();
+        let mut alerts = Alerts::default();
+        // Nothing shown, nothing to dismiss.
+        assert!(!alerts.anything_shown(Mode::Off));
+        assert!(!alerts.anything_shown(Mode::Auto));
+        assert!(alerts.anything_shown(Mode::Always), "the bar itself is pressable");
+        // An alert shown in auto is dismissable.
+        run(&mut alerts, t0, 11, [true, false, false, false], Mode::Auto);
+        assert!(alerts.anything_shown(Mode::Auto));
+        // Dismissed for the session: nothing more to press in auto.
+        assert!(alerts.hotkey(Mode::Auto));
+        assert!(!alerts.anything_shown(Mode::Auto));
+        // In always, hiding the bar makes the next press show it again:
+        // still something a press does.
+        let mut always = Alerts::default();
+        run(&mut always, t0, 11, [true, false, false, false], Mode::Always);
+        assert!(always.anything_shown(Mode::Always));
+        assert!(always.hotkey(Mode::Always));
+        assert!(always.anything_shown(Mode::Always), "press again re-shows");
     }
 
     #[test]
