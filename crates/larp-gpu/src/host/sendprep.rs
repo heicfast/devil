@@ -128,6 +128,10 @@ const N: usize = 22;
 static TOTAL: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static FIRST_FRAME: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) fn order_violations() -> u64 {
+    TOTAL[ORDER_BAD].load(Relaxed)
+}
+
 fn add(i: usize, n: u64) {
     TOTAL[i].fetch_add(n, Relaxed);
 }

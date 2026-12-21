@@ -136,11 +136,38 @@ fn upscaler_of(taken: u64) -> u32 {
 /// is ready, else the title's own; one asked that is
 /// not ready leaves the title's own ([`status`] says why).
 fn asked_upscaler() -> u32 {
-    match ASKED_UPSCALER.load(Relaxed) {
+    resolve_upscaler(ASKED_UPSCALER.load(Relaxed), ready)
+}
+
+// The one host backend this fork carries is DLSS (vodka also probes FSR
+// and XeSS for the default ask); the default arm keeps this fork's
+// existing behaviour of asking for DLSS unconditionally.
+fn resolve_upscaler(requested: u32, available: impl Fn(u32) -> bool) -> u32 {
+    match requested {
         DEFAULT => DLSS,
-        u if ready(u) => u,
+        u if available(u) => u,
         _ => OWN,
     }
+}
+
+#[test]
+fn evidence_resolves_auto_and_explicit_backends_like_play() {
+    assert_eq!(resolve_upscaler(DEFAULT, |_| true), DLSS);
+    assert_eq!(resolve_upscaler(DLSS, |u| u != DLSS), OWN);
+    assert_eq!(resolve_upscaler(DLSS, |_| true), DLSS);
+    assert_eq!(resolve_upscaler(OWN, |_| true), OWN);
+    assert_eq!(resolve_upscaler(7, |_| true), OWN);
+}
+
+// Play has already probed the runtimes. Full only needs to probe the
+// requested candidates, once, after offline preparation has finished.
+pub(crate) fn evidence_upscaler(requested: Option<u32>, offline: bool) -> u32 {
+    if !wanted() || NOT_USED.get().is_some() {
+        return OWN;
+    }
+    resolve_upscaler(requested.unwrap_or(DEFAULT), |u| {
+        ready(u) || (offline && u == DLSS && prepare().is_ok())
+    })
 }
 
 /// The settled output, only after the host has enlarged the write-combined
