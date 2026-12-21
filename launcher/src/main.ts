@@ -3,7 +3,7 @@ import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
-import { fovSetting, hdrSliderFields, percentageKeys, resolutionChoices, titleSwitchOff } from './controls'
+import { aspectRatios, fovSetting, hdrSliderFields, percentageKeys, resolutionChoices, resolutionAspect, resolutionForAspect, resolutionGroups, titleSwitchOff } from './controls'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -422,6 +422,11 @@ function dlssFgStackState(): {
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
+  }
+  // Only Auto delegates the display size and the ini's options to the core
+  // (vodka a1ef48f): an explicit resolution wins over the Ultrawide toggle.
+  if (key === 'ultrawide' && config.launch.resolution !== 'default') {
+    return { disabled: true, offHint: t('An explicit resolution sets aspect and UI itself.') }
   }
   if (hdrSliderFields.includes(key)) {
     // The HDR picture sliders only mean something with HDR10 on; the F10
@@ -1119,18 +1124,27 @@ function defaultResolutionLabel(): string {
     : t('Default ({0} · {1})', '3840×2160', 'Series X')
 }
 
-function renderResolutionSelectHtml(id: string): string {
+function renderResolutionSelectHtml(id: string, disabled = false): string {
   const resDef = definitions.get('resolution')
   const choices = resDef?.choices ?? resolutionChoices
   const current = config.launch.resolution
-  const opts: [string, string][] = [
-    ['default', defaultResolutionLabel()],
-    ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
-  ]
+  const aspect = resolutionAspect(current)
+  const optionHtml = (size: string) =>
+    `<option value="${esc(size)}"${current === size ? ' selected' : ''}>${esc(formatChoiceLabel(size))}</option>`
+  // An explicit size collapses the list to its aspect group; Auto shows the
+  // full aspect-grouped catalog (vodka 6662e03). A stale saved size outside
+  // the catalog still renders so the saved value stays visible.
+  const group = resolutionGroups(choices).find(g => g.aspect === aspect)?.sizes ?? []
+  const body = aspect
+    ? `${group.includes(current) ? '' : `<option value="${esc(current)}" selected>${esc(formatChoiceLabel(current))}</option>`}${group.map(optionHtml).join('')}`
+    : `<option value="default"${current === 'default' ? ' selected' : ''}>${esc(defaultResolutionLabel())}</option>` +
+      resolutionGroups(choices)
+        .map(g => `<optgroup label="${g.aspect}">${g.sizes.map(optionHtml).join('')}</optgroup>`)
+        .join('')
   return `
     <div class="select-wrap">
-      <select id="${id}" class="select-native" aria-label="${tx('Resolution')}" data-option="resolution">
-        ${opts.map(([v, l]) => `<option value="${esc(v)}"${current === v ? ' selected' : ''}>${tx(l)}</option>`).join('')}
+      <select id="${id}" class="select-native" aria-label="${tx('Resolution')}" data-option="resolution"${disabled ? ' disabled' : ''}>
+        ${body}
       </select>
       <span class="select-chevron">${icons.chevron}</span>
     </div>`
@@ -1600,20 +1614,21 @@ function renderTitleSettingRow(def: Definition): string {
     controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
   } else if (!isRes && isBinarySwitchDef(def)) {
     controlHtml = renderSegmentedHtml('setting', def.key, current, automaticSwitchOptions, dim.disabled)
+  } else if (isRes) {
+    cellClass += ' wide'
+    controlHtml = renderResolutionSelectHtml(id, dim.disabled)
   } else {
     cellClass += ' wide'
-    const defaultLabel = isRes
-      ? defaultResolutionLabel()
-      : def.defaultDetail
-        ? t('Auto ({0})', formatChoiceLabel(def.defaultDetail))
-        : t('Auto')
+    const defaultLabel = def.defaultDetail
+      ? t('Auto ({0})', formatChoiceLabel(def.defaultDetail))
+      : t('Auto')
     const opts: [string, string][] = decoration
       ? Object.entries(decoration.choices)
       : [
         ['default', defaultLabel],
         ...def.choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
       ]
-    const attr = isRes ? 'data-option="resolution"' : `data-setting="${esc(def.key)}"`
+    const attr = `data-setting="${esc(def.key)}"`
     controlHtml = `
       <div class="select-wrap">
         <select id="${id}" class="select-native" ${attr}${dim.disabled ? ' disabled' : ''}>
@@ -1804,7 +1819,30 @@ function renderPathSettingRow(key: keyof Paths): string {
     </div>`
 }
 
+function renderAspectRatioRow(): string {
+  const current = resolutionAspect(config.launch.resolution) ?? 'default'
+  const disabled = getFieldDimState('resolution').disabled
+  return `
+    <div class="setting-row${disabled ? ' is-dimmed' : ''}" data-row-key="aspectRatio">
+      <div class="setting-info">
+        <div class="setting-label-row">
+          <label class="setting-label" for="option-aspectRatio">${tx('Aspect ratio')}</label>
+        </div>
+      </div>
+      <div class="setting-control-cell wide">
+        <div class="select-wrap">
+          <select id="option-aspectRatio" class="select-native" data-option="aspectRatio"${disabled ? ' disabled' : ''}>
+            <option value="default"${current === 'default' ? ' selected' : ''}>${tx('Auto')}</option>
+            ${aspectRatios.map(a => `<option value="${a}"${current === a ? ' selected' : ''}>${a}</option>`).join('')}
+          </select>
+          <span class="select-chevron">${icons.chevron}</span>
+        </div>
+      </div>
+    </div>`
+}
+
 function renderFieldByKey(key: string): string {
+  if (key === 'aspectRatio') return renderAspectRatioRow()
   const def = definitions.get(key)
   if (def) return renderTitleSettingRow(def)
   const lf = launchFields.find(f => f.key === key)
@@ -3610,8 +3648,12 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   refreshSettingsViewPreservingFocus()
 }
 
-function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions): void {
+function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions | 'aspectRatio'): void {
   if (!target.reportValidity()) return
+  if (key === 'aspectRatio') {
+    setLaunchOptionValue('resolution', resolutionForAspect(target.value, config.launch))
+    return
+  }
   const field = launchFields.find(f => f.key === key)
   let value: string | boolean | number | null = target.value
   if (target instanceof HTMLInputElement) {
@@ -4615,7 +4657,7 @@ function wireEvents(): void {
       saveTitleSetting(target.dataset.setting, target.value)
       refreshSettingsViewPreservingFocus()
     } else if (target.dataset.option) {
-      handleLaunchInput(target, target.dataset.option as keyof LaunchOptions)
+      handleLaunchInput(target, target.dataset.option as keyof LaunchOptions | 'aspectRatio')
     } else if (target.dataset.kbBool && bindingsState) {
       const key = target.dataset.kbBool as
         | 'nativeAim'

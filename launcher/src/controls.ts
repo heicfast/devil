@@ -161,8 +161,8 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'ultrawide',
-    label: 'Ultrawide',
-    description: 'Fits the game and menus to a wide screen.',
+    label: 'Ultrawide options (uw-options.ini)',
+    description: 'Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.',
     control: 'toggle',
   },
   {
@@ -482,6 +482,7 @@ export const graphicsTabFields: string[] = [
   'hdr_black_level',
   'hdr_brightness',
   'hdr_paper_white',
+  'aspectRatio',
   'resolution',
   'ultrawide',
   'allowTearing',
@@ -788,6 +789,45 @@ export const resolutionChoices = [
   '2160x1440', '1920x1200', '1920x1080', '1680x1050', '1664x936', '1600x1200',
   '1600x900', '1440x1080', '1440x900', '1280x960', '1280x800', '1280x720',
 ]
+
+export const aspectRatios = ['16:9', '16:10', '21:9', '32:9', '3:2', '4:3'] as const
+type Aspect = typeof aspectRatios[number]
+
+// Mirror larp-game::settings::aspect_group (1.03 tolerance, non-overlapping
+// bands) for the launcher's grouping UI.
+export function aspectGroup(width?: number | null, height?: number | null): Aspect | undefined {
+  if (!width || !height) return
+  return aspectRatios.find(ratio => {
+    const [x, y] = ratio.split(':').map(Number)
+    const a = width * y, b = height * x
+    return Math.max(a, b) * 100 <= Math.min(a, b) * 103
+  })
+}
+
+export function resolutionAspect(size: string): Aspect | undefined {
+  const [w, h] = size.split('x').map(Number)
+  return aspectGroup(w, h)
+}
+
+export function resolutionGroups(sizes: readonly string[]) {
+  return aspectRatios
+    .map(aspect => ({ aspect, sizes: sizes.filter(size => resolutionAspect(size) === aspect) }))
+    .filter(group => group.sizes.length)
+}
+
+// Only the output size is saved. Keep an explicit choice until its group
+// changes. The fork's Auto is console-budgeted (no display machinery), so
+// picks stay within the console's pixel budget, like Auto itself.
+export function resolutionForAspect(aspect: string, launch: LaunchOptions): string {
+  if (aspect === 'default') return 'default'
+  if (resolutionAspect(launch.resolution) === aspect) return launch.resolution
+  const cap = launch.console === 'series-s' ? 2560 * 1440 : 3840 * 2400
+  const group = resolutionGroups(resolutionChoices).find(g => g.aspect === aspect)?.sizes ?? []
+  return group.find(size => {
+    const [w, h] = size.split('x').map(Number)
+    return w * h <= cap
+  }) ?? group.at(-1) ?? launch.resolution
+}
 
 export function outputSize(profile: string, resolution: string): string {
   if (resolution !== 'default') return resolution
