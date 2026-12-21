@@ -235,3 +235,38 @@ KeptResource::matches replaces it).
 
 Next session: finish 82200c5 from branch (fix list in WIP commit) →
 a093b0d4 SILK → Wave C submit chain → batches B–E → launcher audit.
+
+## Session Q closeout (2026-12-21, context limit) — queue state for the next lane
+
+LANDED this session (all pushed): 61a735b9→bc03e17e; batch B Tequila
+613d1d92→5980399a, 8df4d246→67d9a549, 136d72fe→e3b5954e, dd7dc806→0257aef0;
+27b881a4→22c15b66; 599d6c41→de791899; 6405195e→bd94aa63;
+59ffdd61+3bb061a7→c4db216a+0a403ea9; e4c14452→f04ef0fa+ed07b8c3.
+Raced away (twins dropped, theirs won): DRED trio, b79e623f half, launcher
+DLL pair (P2 context's cc5790fd/67d48a46/b445b356). 94ca6b8c: SKIP (no
+surface). CI-red repair for their ab4dbab6 port: 2656ea96.
+
+REMAINING (unclaimed by this lane - next lane reads this first):
+- 34dcd53b HDR RCAS/CAS ceiling + MIT NIS sharpening (1760 ins, 31 files;
+  NIS is NVIDIA's MIT scaler = in scope; watch THIRD_PARTY_LICENSES/ for the
+  NIS license file like vodka's crates/larp-gpu/src/nis/LICENSE.txt).
+- 15449c1f calibrated VRAM estimator + openNR/RTX 40 native 2x + ping-pong
+  reflection fix + log rotation + diagnostics (3256 ins, 80 files; the
+  LARP_SL_REFLEX_LIMIT half already landed in a38ad703).
+- 9b2becda Hotz DXR OPTIONS5/NVAPI 0x00DE429A reversible repair + safe
+  multi-drive pagefile (6501 ins, 39 files; NVAPI=eligible; needs triage
+  first - port in slices).
+- Batch D: 3cd8b0e2, 4e74e517, a3fb7bb8, 70b49a98, 7f638c83, 4228fc37.
+- Batch E launcher waves + 212e3ae7 review + MIXED-LAUNCHER semantic ports.
+- The e4c14452 leftovers if the profiles feature (#521/e3882f86) ever lands:
+  the take/reinstate/move/discard family's callers.
+
+ENVIRONMENT (critical for the next lane): 2 CPUs / 4 GiB - jobs=1 only;
+supervisor kills cargo's direct rustc children - source work/env.sh (RUSTC
+setsid wrapper) and use scripts/clippy-setsid.sh CLIPPY_ARGS=-Dwarnings with
+CARGO_TARGET_DIR=/home/z/my-project/work/target-clippy for clippy; gate
+scripts in scripts/gate-*.sh; src-tauri host check impossible (no gdk-3.0) -
+gate launcher Rust with --target x86_64-pc-windows-gnu (needs an uncommitted
+launcher/dist/index.html stub for tauri::generate_context). Disk fills fast
+- clean dead artifacts when df > 85%. Full toolchain recipe:
+docs/UPSTREAM_SESSION_2026-12-21Q.md.

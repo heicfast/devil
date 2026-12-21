@@ -1398,7 +1398,7 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
 
 ## Agent-1 session Q — batch B Tequila (crash/correctness family, 2026-12-21)
 
-- `156ff039` — vodka `613d1d92`: Format 26 protected_bytes budget fix,
+- `5980399a` (rebased from 156ff039) — vodka `613d1d92`: Format 26 protected_bytes budget fix,
   exact-page tile_layout rewrite, opt-in multi-order placed packer
   (LARP_POOL_PACK/LARP_UHD_PACK), format-alias Enhanced Barriers (WAR+RAW,
   LAYOUT_COMMON). Kept everything; adapted the two hunks git apply rejected
@@ -1418,3 +1418,40 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   EVICTED_PENDING), texevents take()-drain single invalidation; manifest
   registrations for the Batch C features pre-carried (LARP_WEATHER,
   LARP_PREPARE_FORCE_PIPELINES).
+
+## Agent-1 session Q — batch C part 1 (features, 2026-12-21)
+
+- `22c15b66` — vodka `27b881a4` (eligible half): LARP_HEAP_SCATTER flips to
+  opt-in (1080q-60 bisects); the fork's single-switch shape kept. The
+  pieces.rs LARP_GEOMETRY_FULLEST_FIRST half has no surface (never carried).
+- `de791899` — vodka `599d6c41`: the 12-shader shortlist - by_hash rules
+  (CUBE_ARRAYS/LOCAL_WAVE_BODY/ROUNDED_POINT_SAMPLES/SUBMERGED_VOLUME_
+  COLUMNS), the lower.rs rework, descriptor/host.rs, the v072 pins, and the
+  926c46bab3b86bd6 shader with this fork's NULL_SLOT/view_heap_layout
+  adaptation kept. Byte-verified against upstream where the bases matched.
+  Upstream's emit/key.rs LATER_SWITCHES rows have no surface (this fork's
+  by_hash switches live outside SWITCHES, as SUN_TILE_PACK/WATER_TAPS
+  already do). The changed shader compiled with the build script's exact
+  DXC contract; Windows byte-identical DXIL stays the release pipeline's.
+- `bd94aa63` — vodka `6405195e`: the pack-pin rotation over the current built
+  pack (367 entries + the guarded nvidia-od variant) with
+  scripts/recompute_pack_pin.py, replicating build.rs's digest recipe
+  exactly (covers d6710c42's guarded set + the shortlist).
+- `c4db216a` + `0a403ea9` — vodka `59ffdd61` + `3bb061a7`: the
+  VODKA_EVIDENCE zero-dep JSON telemetry (app-side 19-field settings
+  emitters + fail-closed bridge; GPU-side 4-hook pipeline/evidence.rs +
+  clean_exit(0) end event; manifest rows).
+- `f04ef0fa` — vodka `e4c14452` (gpu half): 120 FPS choice, >60 caps held
+  across 60 Hz display commits, 30 FPS cutscene pass-through, advisor
+  HIGHEST_CAP 120.
+- `ed07b8c3` — vodka `e4c14452` (launcher half): profile-bound PS5 Pro
+  preset with transactional restore - versioned settings-ps5pro-backup.json
+  (validated, symlink-refused, fail-closed), apply/has/restore commands,
+  the take/reinstate/move/discard family (API-surface until the profiles
+  feature - upstream e3882f86/#521 - lands: this fork has no profiles.rs),
+  PS5_PRO_OTHER_GPU without the FSR arm (excluded-scope; title TAAU
+  instead), upstream's full settings test suite + larp-game choice
+  validation. Dropped with cause: the pages/ settings UI + 13 locales (no
+  fork surface) and the profiles.rs edit() rework (no profiles feature
+  here - same root). Gate: src-tauri win-gnu check + tests build, zero
+  warnings; host-side tauri check is impossible here (no gdk-3.0).
