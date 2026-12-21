@@ -281,3 +281,22 @@ see AGENT_RECORD_BOOK.md). Branch port/82200c5 completed first:
 
 Next: STABILITY-CORE wave 1 (rc.2 gap map bucket, 10-15 commits) via
 serialized subagents; then NVIDIA bucket + 34dcd53b/15449c1f/9b2becda.
+
+## Session P-4 (2026-12-21 post-2nd-recycle) — CI repair wave 1
+
+NEW CAPABILITY: local wine execution of win-gnu test binaries (1820 tests).
+Recipe in download/SESSION_HANDOFF_2026-12-21B.md (zlib1/mingw-runtime dlls +
+patched wine shim). This is the project's first live test-execution gate.
+
+| Fix | File | Verified |
+|---|---|---|
+| uncompacted() title exclusion dropped (41441a0) | rt.rs | wine ✓ |
+| rollback invalidates bundle views (82200c5) | draw.rs | wine ✓ |
+| insert carries tracks+indirect_epoch | draw.rs | wine ✓ (2 lookups still failing) |
+| resolve_upscaler whitelists OWN/DLSS | dlss.rs | wine ✓ |
+| wait_until margin_split 1500us (0e53bc9) | frame.rs+sleep.rs | wine ✓ |
+| #4953 arm for all non-60 caps + test rows | frame.rs | wine ✓ |
+| rebase test micros typo | frame.rs | wine ✓ |
+
+Landed: 35caebc (rebased over agent7's subrender arc). Remaining 10 failures
+prioritized in SESSION_HANDOFF_2026-12-21B.md (download/).
