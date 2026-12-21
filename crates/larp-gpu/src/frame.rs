@@ -1102,18 +1102,17 @@ mod tests {
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            sleep::split_for(Duration::from_millis(1)),
-            (Duration::ZERO, Duration::from_millis(1))
+            sleep::split_for(Duration::from_micros(600)),
+            (Duration::ZERO, Duration::from_micros(600))
         );
         assert_eq!(
             sleep::split_for(Duration::from_micros(1500)),
-            (Duration::from_micros(500), Duration::from_millis(1))
+            (Duration::from_micros(900), Duration::from_micros(600))
         );
         assert_eq!(
             sleep::split_for(SIXTIETH),
-            (Duration::from_micros(16_667 - 1_000), Duration::from_millis(1))
+            (Duration::from_micros(16_667 - 600), Duration::from_micros(600))
         );
-
     }
 
     #[test]

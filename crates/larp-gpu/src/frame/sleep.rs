@@ -8,15 +8,20 @@
 //! later — ppsspp @ 06efa71f29d1cc02da0dd1fabe781a8a627fe2e4), mechanism
 //! only; the timer's handle and slicing policy are re-written for this
 //! port's frame clock (`sleep_then_spin` below). Where the OS predates
-//! Windows 10 1803 the timer is absent and the wait falls back to the old
-//! sleep-then-spin path unchanged.
+//! Windows 10 1803 the timer is absent and the wait falls back to a
+//! coarse `thread::sleep` plus the spin tail, unchanged.
+//!
+//! The wait is finite and bounded (vodka e0e64442, adapted): a lost or
+//! failed arm can never hang a paced wait, a failed wait falls back to
+//! the coarse sleep for the remaining slack — never a full spin — and
+//! the final spin targets upstream's measured 600 us tail.
 //!
 //! Upstream: https://github.com/hrydgard/ppsspp
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 
 /// The scheduler quantum in ms as `timeGetDevCaps` reports it at most:
 /// sleeps without a high-resolution timer overshoot by that much, so the
@@ -25,9 +30,20 @@ use windows_sys::Win32::Foundation::HANDLE;
 const SCHEDULER_PERIOD_MS: u64 = 15;
 /// One timer slice: below the quantum, so its due time is honored.
 const TIMER_SLICE: Duration = Duration::from_millis(SCHEDULER_PERIOD_MS - 1);
-/// The final spin: the timer wakes at its due time, but a ready thread
-/// still yields to the scheduler before it runs.
-const SPIN_TAIL: Duration = Duration::from_millis(1);
+/// The final spin (vodka e0e64442's measured 600 us): the timer wakes at
+/// its due time, but a ready thread still yields to the scheduler before
+/// it runs.
+const SPIN_TAIL: Duration = Duration::from_micros(600);
+
+/// Relative due time in negative 100 ns units and a finite timeout in ms
+/// (vodka e0e64442): never pass a zero (absolute) due time or INFINITE to
+/// the OS — a bounded wait can never hang a paced frame.
+#[cfg(any(windows, test))]
+fn timer_request(coarse: Duration) -> Option<(i64, u32)> {
+    let ticks = i64::try_from(coarse.as_nanos().div_ceil(100)).ok()?;
+    let timeout = u32::try_from(coarse.as_millis()).ok()?.checked_add(2)?;
+    (ticks != 0 && timeout != u32::MAX).then_some((-ticks, timeout))
+}
 
 thread_local! {
     /// The thread's high-resolution waitable timer, or `None` where the OS
@@ -61,14 +77,18 @@ fn sleep_timer() -> HANDLE {
 }
 
 /// Waits on the timer for `slice` (a negative due time: 100 ns units from
-/// now). Returns false when the timer is gone or the wait failed; the
-/// caller falls back to the coarse sleep.
+/// now), with a finite timeout bounded past the due time (vodka
+/// e0e64442). Returns false when the timer is gone, the arm or the wait
+/// failed, or the due time degenerated; the caller falls back to the
+/// coarse sleep for whatever remains.
 fn timer_sleep(slice: Duration) -> bool {
     let h = sleep_timer();
     if h.is_null() {
         return false;
     }
-    let due = -(slice.as_nanos() as i64 / 100);
+    let Some((due, timeout)) = timer_request(slice) else {
+        return false;
+    };
     // SAFETY: the handle is the thread's own timer from `sleep_timer`;
     // a null routine makes the wait, not an APC; `fresume` false never
     // restores the machine from suspend.
@@ -77,8 +97,10 @@ fn timer_sleep(slice: Duration) -> bool {
         {
             return false;
         }
-        // INFINITE: the timer's due time, not a timeout, ends the wait.
-        windows_sys::Win32::System::Threading::WaitForSingleObject(h, 0xFFFFFFFF) != 0
+        // Finite, and the polarity is WAIT_OBJECT_0: success is zero, so
+        // the old `!= 0` read every successful timer wait as a failure —
+        // masked because the final arm ignored the result.
+        windows_sys::Win32::System::Threading::WaitForSingleObject(h, timeout) == WAIT_OBJECT_0
     }
 }
 
@@ -94,8 +116,10 @@ pub(super) fn split_for(wait: Duration) -> (Duration, Duration) {
 }
 
 /// Timer sleep + spin tail, for `wait`: sliced under the scheduler period
-/// while the timer lives, coarse `thread::sleep` where it does not, the
-/// last [`SPIN_TAIL`] spun to the deadline either way.
+/// while the timer lives, coarse `thread::sleep` plus the tail where it
+/// does not or when an arm or wait fails (the remaining slack only, never
+/// a full spin — vodka e0e64442's fallback), the last [`SPIN_TAIL`] spun
+/// to the deadline either way.
 pub(super) fn sleep_then_spin(wait: Duration) {
     if wait.is_zero() {
         return;
@@ -110,12 +134,52 @@ pub(super) fn sleep_then_spin(wait: Duration) {
     while coarse > TIMER_SLICE && timer_sleep(TIMER_SLICE) {
         coarse = deadline.saturating_duration_since(Instant::now()).min(coarse);
     }
-    if coarse > SPIN_TAIL {
-        let _ = timer_sleep(coarse);
+    if coarse > SPIN_TAIL && !timer_sleep(coarse) {
+        // The timer is unavailable or failed: sleep the remaining slack on
+        // the coarse clock, never restart a relative timer arm after a
+        // failed arm or wait (it can double-sleep); the spin tail absorbs
+        // the coarse clock's overshoot.
+        std::thread::sleep(coarse - SPIN_TAIL);
     }
     // The spin tail covers the timer's wake and the scheduler's last
     // quantum to the deadline, as before.
     while Instant::now() < deadline {
         std::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upstream e0e64442's conversion table: due times are relative and
+    /// div_ceil'd, timeouts finite and bounded past the due time, and the
+    /// degenerate cases (a zero/absolute due, INFINITE-class waits) never
+    /// reach the OS.
+    #[test]
+    fn timer_requests_are_relative_and_finite() {
+        assert_eq!(timer_request(Duration::ZERO), None);
+        for (ns, ticks) in [(1, -1), (99, -1), (100, -1), (101, -2), (999_999, -10_000)] {
+            assert_eq!(timer_request(Duration::from_nanos(ns)), Some((ticks, 2)));
+        }
+        assert_eq!(timer_request(Duration::from_micros(7_733)), Some((-77_330, 9)));
+        assert_eq!(timer_request(Duration::from_millis(u64::from(u32::MAX) - 2)), None);
+        assert_eq!(timer_request(Duration::MAX), None);
+    }
+
+    /// The split keeps the upstream 600 us tail: waits at or under the tail
+    /// are all spun, longer ones sleep the part before it.
+    #[test]
+    fn split_for_keeps_a_bounded_spin_tail() {
+        assert_eq!(split_for(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(split_for(Duration::from_micros(600)), (Duration::ZERO, Duration::from_micros(600)));
+        assert_eq!(
+            split_for(Duration::from_micros(1_600)),
+            (Duration::from_micros(1_000), Duration::from_micros(600))
+        );
+        assert_eq!(
+            split_for(Duration::from_micros(16_667)),
+            (Duration::from_micros(16_667 - 600), SPIN_TAIL)
+        );
     }
 }
