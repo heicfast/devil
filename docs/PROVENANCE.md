@@ -1475,3 +1475,17 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   0089284e (Wave C port): kept_raw parallel array + pre_read batch words.
   Finished from the P-3 WIP branch (all 36 conflicts + 16 documented
   errors closed against upstream-true shapes in this session).
+
+## Session agent5-C (2026-12-21, continuation: Dec-20/21 pool + issues)
+| Fork SHA | Source | License | Taken / dropped |
+|---|---|---|---|
+| 044711a | vodka PR #4969 (100d5f3) | GPL-3.0-or-later | Whole; dim rule into fork's getFieldDimState (main.ts), 13 locale keys, localization test on fork harness. Supersedes a207e065's setter-clearing per upstream final state. |
+| e618fe57 | vodka PR #4878 (44e83c88) | GPL-3.0-or-later | Whole; forget_streamline() inlined as SL_PRESENTS reset (upstream's OBSERVED cache un-ported); restart path + streamline RESTART_FLAGS/dlssg_restart whole. |
+| 764aa087 | vodka PR #4879 (a6bb0cc0) | GPL-3.0-or-later | Whole (f16 RNE + NaN quiet + tests). |
+| 7890598c | vodka PR #4880 (1acbc8b9) | GPL-3.0-or-later | Whole. |
+| 5e6f754e | vodka PR #4881 (5f540487) | GPL-3.0-or-later | Whole (includes #4880's commit). |
+| 042a04dd | vodka PR #4882 (1fb5091a) | GPL-3.0-or-later | Whole (gamefixes.rs new module, Vilocity 85e8db98/129841fa lineage, BUILD b99f876b same as fork's other patch modules). |
+| 0b93e801 | vodka PR #4873 (95c17183) | GPL-3.0-or-later | Whole (ALIAS_PAGES 0xFFFF + bounds test). |
+| c74b2242 | vodka PR #4877 (aec51c9a) — test half only | GPL-3.0-or-later | Mechanism already-carried (telemetry wave superset); regression-test semantics adapted to larp_core::commit::is_commitment_limit + COMMIT_RETRIES. |
+| 410f2939 | vodka PR #4917 (1f9023ef) | GPL-3.0-or-later | Whole (3-line test fix). |
+| e970db8f | fork-authored (vodka #4975 root-caused) | — | Idle-path F11 dismiss: advisor::anything_shown (Alerts method + delegate) + gameinput idle thread gated on stale polls/focus/press-worthiness. |
