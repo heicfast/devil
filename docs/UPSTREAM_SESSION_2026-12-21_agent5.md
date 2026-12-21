@@ -10,7 +10,7 @@ todo/agent/assigned-6/ROADMAP.md — agent6 took #4914/#4912/#4926/#4907/#4930/
 | #4929 | 6ccc52af | 54eb2f9e | uw-options.ini unreadable never overwritten; clean pick |
 | #4939 | 8ef590b8 | a207e065 | VSync/Allow-tearing mutual exclusion (fixes upstream issue #4933); semantic port to fork main.ts:3595 + VM-harness test |
 | #4927 | c63f341e | 545a9f07 | Wave32 LDS merges, NaN/OOB guards, strict_fp; 4-file conflict resolution; NULL_SLOT/TITLE_LIMIT/HEAP_VIEW_SLOT substitution for hardcoded 999999u/606782u/606783u; 4e816e1e NOT taken (fork's 7500f596 = GimzzyLarp 39dd3c0 duplicate); v072 translator pin recomputed d18c8a6a→182f87b0 (tool validated by reproducing old pin on pristine HEAD); pre-existing clippy dead-code red on FpTrunc/raw_buffer_load_i32 repaired (allow per crate idiom) |
-| #4874 | f858a830 | 257b6bd5 | dstorage ERROR_NO_SYSTEM_RESOURCES bounded retry (10/50/200ms); clean pick |
+| #4874 | f858a830 | 70f9d72a (rebased) | dstorage ERROR_NO_SYSTEM_RESOURCES bounded retry (10/50/200ms); clean pick |
 | #4871 | 9d80c55c | e98b1e88 | XMemMapPhysicalPages partial-failure rollback (map_runs extraction); clean pick |
 | #4875 | 3e9414c3 | af261eca | end-of-title cleanup 5s deadline; conflict merged with fork's NGX shutdown_nvidia() step (Legend cc1a33f) into the cleanup closure |
 | #4876 | 07780e74 | 982e2aa6 | residency paging-fence bounded 50ms beats; conflict resolved keeping fork's 8bd566ea TIMING accounting, dropping upstream's record_elapsed/HITCH_RESIDENCY duplicate; beat + wait_once tests kept |
