@@ -332,3 +332,18 @@ the GPU rows.
 
 Full workspace battery green (check + clippy -Dwarnings + tests build, EXIT:0).
 Exclusion sweep clean on the whole batch diff.
+
+## Session R — wave 3 pushed + eaa5b0b SKIP (2026-12-21, ~12:45Z)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| 36c8b255efb1 | f0c2323b | per-caller cache keeps (keep_const_raw/keep_fed_raw/keep_promoted_raw/keep_list_view); RawSlot adapted to fork's (slot, made) shape |
+| 3edc3b2bb784 | 1dd942ce | keep_fed_raw steady_out threading — refused fed-heap view clears steady for stage cache + bundle records |
+| 7b6aca29814e | b1a77344 | cardmem SAMPLE id + mips trim_at/kept_budget; zero DXGI budget evicts all kept; 4 tests ported |
+| eaa5b0b8e46c | — | SKIP-DROPPED-DEP: the whole commit normalizes pipeline.rs source in inline_v2's legacy_pass fingerprint — inline_v2 module + the headroom wiring it strips never existed in the fork (full evidence chain in STAB-17 record). REQUEUE when 0abd15d/5a4bc93b port. |
+
+Battery green (EXIT:0), exclusion sweep clean, race-check clean, pushed b1a77344.
+Wave-3 note: upstream's 6b7af0d (UploadPrelude) and b28b04a (host_view_slot/
+SrvSite) are now the two DROPPED-DEP pins blocking the prelude/counters halves
+of 6ac9aaa/36c8b25 — both are in my PERF-CPU-GPU/OTHER queue; when ported,
+re-evaluate the dropped halves (each port commit body lists them).
