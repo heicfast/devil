@@ -2075,6 +2075,8 @@ impl PromotedStageCache {
         dst.stage_ptr = entry.stage_ptr;
         dst.pso_raw = entry.pso_raw;
         dst.compute = entry.compute;
+        dst.tracks_indirect_epoch = entry.tracks_indirect_epoch;
+        dst.indirect_epoch = entry.indirect_epoch;
         dst.table_count = entry.table_count;
         dst.srv_table_len = entry.srv_table_len;
         dst.total_len = entry.total_len;
@@ -11866,6 +11868,11 @@ impl State {
 
     #[cold]
     fn rollback_table_slots(&mut self, singles: SingleSlots, bundle_slots: SingleSlots, dynamic: usize, held: usize) {
+        // A failed speculative batch must not keep its raw-buffer holds or
+        // per-list view caches either (upstream 82200c5 rolls the bundle-view
+        // state back with the slots; the fork's field-by-field rollback kept
+        // the same contract for the fields it predates).
+        self.invalidate_bundle_views();
         // Before the first refill, any new slots came from the unused
         // tail of the previous batch. Later batches belong wholly to us.
         let batches = &self.dynamic[dynamic..];

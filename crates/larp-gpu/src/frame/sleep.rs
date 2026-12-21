@@ -106,6 +106,23 @@ fn timer_sleep(slice: Duration) -> bool {
     }
 }
 
+/// Splits a wait like upstream's `sleep_spin_split` (vodka 0e53bc9:
+/// SPIN_MARGIN = 1500 us): the measured-blocking tests (`wait_until`)
+/// ride this split, so the coarse part stays above a millisecond.
+/// The waitable-timer pacing path keeps [`split_for`]'s tighter 600 us
+/// tail (e0e64442).
+pub(super) fn margin_split(wait: Duration) -> (Duration, Duration) {
+    if wait.is_zero() {
+        return (Duration::ZERO, Duration::ZERO);
+    }
+    const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+    if wait > SPIN_MARGIN {
+        (wait - SPIN_MARGIN, SPIN_MARGIN)
+    } else {
+        (Duration::ZERO, wait)
+    }
+}
+
 /// Splits a wait into `(sleep_until, spin_tail)`: the part before the
 /// tail is slept with the high-resolution timer, the tail is spun. Where
 /// the wait is already shorter than the tail it is all spun, as before.

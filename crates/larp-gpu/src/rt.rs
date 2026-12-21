@@ -2037,7 +2037,7 @@ static MAP: std::sync::RwLock<Option<Structures>> = std::sync::RwLock::new(None)
 static UNCOMPACTED: AtomicU64 = AtomicU64::new(0);
 
 fn uncompacted(g: &Generation) -> bool {
-    !g.top && !g.updatable && g.compactable && g.lease.as_ref().is_some_and(|l| !l.title)
+    !g.top && !g.updatable && g.compactable && g.lease.is_some()
         && if g.refitted { g.updated.is_some() } else { g.compacted.is_some() }
 }
 

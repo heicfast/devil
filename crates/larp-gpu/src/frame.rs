@@ -49,7 +49,7 @@ fn sleep_then_spin(wait: Duration) {
 /// high-resolution `sleep` module (`split_for`), the spin tail either way.
 fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl FnOnce(Duration)) -> (Duration, Duration) {
     let began = now();
-    let (coarse, _) = sleep::split_for(deadline.saturating_duration_since(began));
+    let (coarse, _) = sleep::margin_split(deadline.saturating_duration_since(began));
     if !coarse.is_zero() {
         sleep(coarse);
     }
@@ -246,7 +246,9 @@ impl FrameClock {
             // 60 Hz commit — every other request passes through untouched
             // (the `asked` passthrough the configured_25 loop asserts).
             (33_333, Some(25)) => Duration::from_millis(40),
-            (16_667, Some(fps)) if fps > 60 => interval_of(fps),
+            // (#4953) every configured non-60 cap replaces the title's 60 Hz
+            // commit with the cap's interval (25 -> 40 ms); 60 stays 60.
+            (16_667, Some(fps)) if fps > 0 && fps != 60 => interval_of(fps),
             (0, _) => SIXTIETH,
             (us, _) => Duration::from_micros(u64::from(us)),
         }
@@ -1323,7 +1325,10 @@ mod tests {
         assert_eq!(clock.effective_interval_us(33_333, 0), cap);
         assert_eq!(clock.effective_interval_us(33_333, 200), cap);
         assert_eq!(clock.effective_interval_us(0, 1), SIXTIETH);
-        for us in [16_667, 25_000, 33_332, 33_334, 40_000, 50_000] {
+        // Under the #4953 arms, a 60 Hz request with any configured non-60
+        // cap maps to that cap's interval; the rest pass through.
+        assert_eq!(clock.effective_interval_us(16_667, 100), cap);
+        for us in [25_000, 33_332, 33_334, 40_000, 50_000] {
             let asked = Duration::from_micros(u64::from(us));
             assert_eq!(clock.effective_interval_us(us, 100), asked);
         }
