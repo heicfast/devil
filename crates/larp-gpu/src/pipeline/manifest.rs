@@ -1690,6 +1690,10 @@ mod tests {
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_SUBRENDER_WORKERS", "LARP_ADAPTIVE_MIP_LIMITS",
+            // The D3D12 diagnostic layers (vodka PR #4914): debug-layer
+            // messages, GPU-based validation and device-removed reports add
+            // no pipeline description, so the warm manifest stays with them.
+            "LARP_D3D12_DEBUG", "LARP_D3D12_GBV", "LARP_D3D12_DRED",
 "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_COMMITTED_RT_PLACED_TEST",
             "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_CORES", "LARP_AUDIO_CORES", "LARP_AUDIO_LOGICAL_CAP",
