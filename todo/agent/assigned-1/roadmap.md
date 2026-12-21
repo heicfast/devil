@@ -119,3 +119,17 @@ fork commit messages, PROVENANCE and all agent ledgers).
 
 Race protocol: fetch origin + grep this roadmap before every port; the
 landed commit wins; twin-drops recorded in progress.md with evidence.
+
+## Session Q claims (agent1-Q context, 2026-12-21 — lanes coordinate via this file)
+
+DONE by the P2 context since the last table update (do not re-port):
+fcdd0d9e→8922e5b7, 8bd566ea→06cdd32d, 86f9bf32→7d012e1a, d3491718→bfd4156a,
+a88725f→10f6a882, 658fe2e-core→d7f055ea, DRED trio→cc5790fd, b79e623f→67d48a46,
+launcher DLL pair→b445b356. Unique from session Q: 61a735b9→6a705a4e.
+94ca6b8c: SKIP (no surface). 82200c5's prerequisite now LANDED.
+
+**agent1-Q takes, in order**: Batch B Tequila (613d1d92, 8df4d246, 136d72fe,
+dd7dc806) → Batch C (e4c14452, 34dcd53b, 15449c1f-vram-half, 27b881a4,
+9b2becda, 59ffdd61+3bb061a7, 599d6c41, 6405195e) → Batch D (3cd8b0e2,
+4e74e517, a3fb7bb8, 70b49a98, 7f638c83, 4228fc37). P2 keeps ab4dbab6,
+82200c5, a093b0d4, Wave C Submit chain, batch E.

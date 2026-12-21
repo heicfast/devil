@@ -1313,3 +1313,24 @@ Fork-side repairs of the same session:
   platform module (new); `94ca6b8c` core already carried by the fork's
   process.rs Auto design (display-surface hunks not taken — upstream v5
   launcher layout).
+
+## Agent-1 session Q (2026-12-21, rebased onto the P2 lane's 19-commit landing)
+
+Racing reconciliation (the landed commit wins; twins dropped at rebase with
+content verification): this session ported the DRED trio, the b79e623f
+heap-kind half and the launcher DLL pair in parallel with the P2 context;
+theirs landed first (cc5790fd, 67d48a46, b445b356 — including the activated
+platform/ module tree this session had worked around) and the twins were
+dropped. This session's surviving unique landing:
+
+- `6a705a4e` — vodka `61a735b9`: indirect_args_pin/count_pin cleared in
+  State::tables_done (state-corruption fix; verified absent from the racing
+  lane's tree before replay).
+
+Also recorded: vodka `94ca6b8c` SKIP verdict (fork's launcher never requests
+an Auto resolution — LARP_RESOLUTION is set only for explicit picks; no
+display-size machinery exists in the launcher), reached independently by this
+session; the P2 lane's b445b356 ported the DLL pair without touching it.
+Queue claims registered for the rest of the session: batches B (Tequila),
+C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
+82200c5, a093b0d4, Wave C) and batch E.

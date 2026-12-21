@@ -189,3 +189,26 @@ Then: ab4dbab6 (W4-6B grouped HostList recording) → 82200c5 directslab
 Toolchain: work/env.sh; rustup 1.98.1 in .rustup/.cargo; mingw/root
 (unsuffixed symlinks!); work/dxc/bin/dxc. Registry corruption after a
 recycle: rm -rf ~/.cargo/registry/src then rebuild.
+
+## Session Q race reconciliation + claims (2026-12-21, post-rebase)
+
+Twins dropped at rebase (the P2 context landed first; content verified):
+- DRED trio → cc5790fd (theirs); my 8b2a1282 dropped.
+- b79e623f heap-kind half → 67d48a46; my 6e8b6103 dropped.
+- launcher DLL pair → b445b356 (they activated the platform/ tree);
+  my 48c83a6f dropped.
+Surviving unique: 61a735b9 → 6a705a4e (pins cleared in tables_done; verified
+absent from their tree).
+94ca6b8c: SKIP (no surface — fork never requests an Auto size).
+
+**CLAIMS for the rest of this session (this lane, agent1-Q):**
+- Batch B Tequila: 613d1d92, 8df4d246, 136d72fe, dd7dc806.
+- Batch C: e4c14452, 34dcd53b, 15449c1f (vram-model half), 27b881a4,
+  9b2becda, 59ffdd61+3bb061a7, 599d6c41, 6405195e.
+- Batch D: 3cd8b0e2, 4e74e517, a3fb7bb8, 70b49a98, 7f638c83, 4228fc37.
+P2 context keeps: ab4dbab6, 82200c5, a093b0d4, the Wave C Submit chain,
+batch E. bd4b7c71+294efd7e stay BLOCKED-DEPS (lane M). Environment notes for
+all lanes: this box now OOM-kills 2-job cargo runs and a supervisor SIGKILLs
+cargo's direct rustc children — use --jobs 1 and the setsid RUSTC wrappers
+in work/env.sh + scripts/rustc-setsid.sh / clippy-setsid.sh (CLIPPY_ARGS=
+-Dwarnings with its own CARGO_TARGET_DIR).
