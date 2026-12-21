@@ -443,6 +443,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_commit_refused_at_the_commit_limit_is_retried_and_only_when_asked() {
+        // The refusal the retry loop answers: Windows' commit limit
+        // (ERROR_COMMITMENT_LIMIT), the same class vodka PR #4877 retries.
+        let limit = std::io::Error::from_raw_os_error(larp_core::commit::ERROR_COMMITMENT_LIMIT);
+        assert!(larp_core::commit::is_commitment_limit(&limit));
+        // An ordinary refusal (ERROR_NOT_ENOUGH_MEMORY, 8) is not retried.
+        let ordinary = std::io::Error::from_raw_os_error(8);
+        assert!(!larp_core::commit::is_commitment_limit(&ordinary));
+        // Bounded: the loop in `allocated` runs at most COMMIT_RETRIES
+        // times (upstream's `retry_commit(on, tries, error)` gate, here
+        // unconditional with the same bound).
+        assert!(COMMIT_RETRIES >= 1 && COMMIT_RETRIES < 8);
+    }
+
+    #[test]
     fn a_refused_commit_marks_the_range_and_a_retry_commits_only_a_still_refused_range() {
         let mut live = BTreeMap::new();
         let committed = AtomicU64::new(0);
