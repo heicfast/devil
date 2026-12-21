@@ -2983,6 +2983,24 @@ pub(crate) fn trim_if_needed() {
     });
 }
 
+/// Opportunistic trim called by `cardmem`'s WDDM spill guard (vodka PR
+/// #4926) when sustained over-budget pressure is detected. Unlike
+/// [`trim_if_needed`] — this fork's #1445/#1687 creep trim, which re-checks
+/// the figures and may block on the `MIPS` write lock from the host's own
+/// trim point — this never waits and never blocks a storage worker: a
+/// contended lock simply skips that trim look.
+pub(crate) fn trim_for_spill_guard() {
+    let mut guard = match MIPS.try_write() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    if let Some(m) = guard.as_mut() {
+        m.store.trim();
+        sync_kept_bytes(m);
+    }
+}
+
 /// The store's look at the card's memory once per frame (`Host::mips_send`,
 /// larpcity #3035): avoids acquiring the global `MIPS` mutex on every split
 /// submission within the same frame. Check the pools at most once a frame,
