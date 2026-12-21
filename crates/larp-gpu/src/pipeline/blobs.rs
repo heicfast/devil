@@ -719,6 +719,14 @@ static COUNTS: Counts = Counts::new();
 /// Blobs the host refused at creation, by result code.
 static REFUSED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
 
+/// Pipelines begun without a usable blob so far: no entry, damaged, or
+/// refused by the driver (vodka d3491718). Counted as they happen, before
+/// the compile, so a round of long compiles shows at once.
+pub(super) fn uncached_creations() -> u64 {
+    let refused: u64 = REFUSED.lock().unwrap_or_else(|e| e.into_inner()).values().sum();
+    COUNTS.absent.load(Relaxed) + COUNTS.damaged.load(Relaxed) + refused
+}
+
 /// Pipelines not created because their entry was there ([`unless_on_disk`]).
 pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 

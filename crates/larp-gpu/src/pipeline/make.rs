@@ -4426,9 +4426,9 @@ fn workers() -> bool {
 }
 
 /// Starts pipeline worker `i`. `warm_extra`: a warm-start worker
-/// ([`add_warm_start_workers`]), with [`super::blobs::MADE`] when it was
-/// added; it also leaves once the host compiles pipelines without a blob.
-fn spawn_worker(i: usize, plan: WorkerPlan, prebind_on_worker: bool, warm_extra: Option<u64>) -> bool {
+/// ([`add_warm_start_workers`]); it also leaves once the host begins
+/// pipelines without a usable blob ([`WARM_UNCACHED_LIMIT`]).
+fn spawn_worker(i: usize, plan: WorkerPlan, prebind_on_worker: bool, warm_extra: Option<()>) -> bool {
     WORKERS.fetch_add(1, Ordering::Relaxed);
     let spawned = super::worker_builder()
         .name(format!("larp-pipelines-{i}"))
@@ -4440,8 +4440,10 @@ fn spawn_worker(i: usize, plan: WorkerPlan, prebind_on_worker: bool, warm_extra:
             let mut current_bulk = None;
             sync_worker_priority(bulk_building(), &mut current_bulk);
             loop {
-                let compiling = warm_extra
-                    .is_some_and(|at| warm_extra_leaves(super::blobs::MADE.load(Ordering::Relaxed), at));
+                // The retire check runs on every wake (vodka d3491718):
+                // a refused driver cache does not keep the larger pool
+                // compiling.
+                let compiling = warm_extra.is_some_and(|_| warm_extra_leaves(super::blobs::uncached_creations()));
                 if compiling || leaves(i, plan.steady, startup_active()) {
                     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
                     WORKERS.fetch_sub(1, Ordering::Relaxed);
@@ -4508,23 +4510,25 @@ fn worker_sizing() -> Sizing {
 /// which the driver turns into pipelines without compiling
 /// ([`PHYS_PER_WORKER`] is sized for a translation and a compile).
 const WARM_PHYS_PER_WORKER: u64 = 1 << 29;
-/// Pipelines the host may make without a blob after the warm-start workers
-/// were added before they leave: past it the driver is compiling (a driver
-/// update makes it refuse every blob), the case the RAM caps are for.
-const WARM_COMPILES: u64 = 32;
+/// Pipelines this run may begin without a usable blob before the warm-start
+/// workers leave (vodka d3491718): a warm start has next to none. After a
+/// driver update every blob is refused, so the first jobs of the pool
+/// already pass this. Counted before the compile, unlike
+/// [`super::blobs::MADE`], so a round of long compiles shows at once.
+const WARM_UNCACHED_LIMIT: u64 = 8;
 
-/// Whether a warm-start worker added when [`super::blobs::MADE`] was `at`
-/// leaves now that it is `made`.
-fn warm_extra_leaves(made: u64, at: u64) -> bool {
-    made.saturating_sub(at) > WARM_COMPILES
+/// Whether the warm-start workers leave: the cache they were added for
+/// turned out cold ([`super::blobs::uncached_creations`]).
+fn warm_extra_leaves(uncached: u64) -> bool {
+    uncached > WARM_UNCACHED_LIMIT
 }
 
 /// The worker count for a warm start: up to every logical processor (at
 /// most 24) while the free physical RAM gives each [`WARM_PHYS_PER_WORKER`],
 /// never fewer than the `current` pool.
-fn warm_start_target(logical: usize, current: usize, avail_phys: Option<u64>) -> usize {
+fn warm_start_target(logical: usize, current: usize, headroom: Option<u64>) -> usize {
     let by_cpu = logical.clamp(2, 24);
-    let by_ram = avail_phys.map_or(current, |avail| usize::try_from(avail / WARM_PHYS_PER_WORKER).unwrap_or(usize::MAX));
+    let by_ram = headroom.map_or(current, |avail| usize::try_from(avail / WARM_PHYS_PER_WORKER).unwrap_or(usize::MAX));
     by_cpu.min(by_ram).max(current)
 }
 
@@ -4552,11 +4556,13 @@ pub(super) fn add_warm_start_workers() {
     ONCE.call_once(|| {
         let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
         let current = pool.started.load(Ordering::Relaxed);
-        let target = warm_start_target(logical, current, memory_status().map(|m| m.ull_avail_phys));
-        let at = super::blobs::MADE.load(Ordering::Relaxed);
+        // Budget the tighter of free RAM and commit (vodka d3491718):
+        // the tighter one throttles first.
+        let headroom = avail_memory_headroom().map(|(commit, phys)| commit.min(phys));
+        let target = warm_start_target(logical, current, headroom);
         let mut added = 0;
         for i in current..target {
-            if !spawn_worker(i, pool.plan, pool.prebind, Some(at)) {
+            if !spawn_worker(i, pool.plan, pool.prebind, Some(())) {
                 break;
             }
             added += 1;
@@ -5927,14 +5933,12 @@ mod tests {
 
     #[test]
     fn warm_start_workers_leave_once_the_host_compiles() {
-        // Blob loads count nothing in MADE; a few compiles are tolerated.
-        assert!(!warm_extra_leaves(100, 100));
-        assert!(!warm_extra_leaves(100 + WARM_COMPILES, 100));
+        // A warm start begins next to no pipeline without a blob.
+        assert!(!warm_extra_leaves(WARM_UNCACHED_LIMIT));
         // Past the limit the driver is compiling (refused blobs after a
-        // driver update): the RAM caps apply again.
-        assert!(warm_extra_leaves(101 + WARM_COMPILES, 100));
-        // Compiles before the workers were added do not count.
-        assert!(!warm_extra_leaves(5_000, 5_000));
+        // driver update): the RAM caps apply again. Counted before the
+        // compile, so a round of long compiles shows at once.
+        assert!(warm_extra_leaves(WARM_UNCACHED_LIMIT + 1));
     }
 
     #[test]
