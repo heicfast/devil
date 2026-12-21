@@ -2697,6 +2697,20 @@ struct Built {
     found: Vec<u64>,
 }
 
+/// The shape bits a carried entry must keep: its slot index and its class.
+const TABLE_SHAPE: u32 = crate::tablefill::INDEX | 3 << crate::tablefill::CLASS_SHIFT;
+
+#[derive(Clone, Copy, Default)]
+struct CarryScan {
+    /// Bit per layout entry that must be rebuilt (record changed or not
+    /// carried verbatim).
+    changed: u64,
+    /// Bit per layout entry that was in the old bytes list.
+    old_bytes: u64,
+    /// Bit per layout entry whose record equals the old one (and is nonzero).
+    same: u64,
+}
+
 /// The counts a list's entries were walked under ([`Built`]):
 /// `stage::moved`, and [`Seen`]'s of the bits of buffer views, of texture
 /// views and of buffer objects' views emptied.
@@ -10791,77 +10805,170 @@ impl State {
             // What lasted until a count that moved is owed again by a
             // carried entry, as by a standing list's below.
             let dirty_mask = if from_before { built.counts.dirty_mask(now) & built.lasts_mask } else { 0 };
-            // A standing read can clear a shared slot bit while another
-            // entry still owes work. Rebuild the bits in the existing pass.
-            built.reset_owing();
             // Whether a word is another than the list before had there (the
             // draws recorded before read that list where it lies).
             let mut changed = !from_before;
-            let (mut carried, mut next_bytes) = (0u64, 0);
+            let mut carried = 0u64;
             let mut lasts_mask = 0u8;
-            built.found.clear();
-            for i in 0..built.entries.len() {
-                let e = built.entries[i];
-                let k = e & tablefill::INDEX;
-                let title = title(k);
-                let record = bind_record(captured, table, in_heap, i, k);
-                // The entry of the list before, if its word was found from
-                // this very record; and whether its word names bytes by
-                // their place (the slots of those are in the entries' order).
-                let before = (from_before && built.records[i] == record && record != [0; 4]).then(|| built.before[i]);
-                let was_bytes = from_before && built.before_bytes.get(next_bytes) == Some(&k);
-                next_bytes += usize::from(was_bytes);
-                // Carried: a staged view's slot or the null slot, bytes'
-                // place, the place of constants the card reads in place.
-                let carries = |old: u32| match Own::of(old) {
-                    Own::None => true,
-                    Own::Place => was_bytes || built.words[k as usize] & larp_shader::emit::CONSTANTS_IN_HEAP != 0,
-                    Own::View | Own::Refused | Own::Deferred => false,
-                };
-                let kept = match before {
-                    Some(old) if carries(old) => {
-                        #[cfg(feature = "diagnostics")]
+            let scan = if from_before && !cfg!(feature = "diagnostics") && dirty_mask == 0 {
+                built.carry_scan_for(&built.records, &snapshot.entries, dirty_mask, built.counts.moved == now.moved)
+            } else {
+                None
+            };
+            if let Some(scan) = scan {
+                if scan.changed == 0 {
+                    // Every entry kept its previous word: no per-entry decode,
+                    // comparison or resolution is needed.
+                    built.restore_unchanged_carry();
+                    lasts_mask = built.lasts_mask;
+                    built.found.clear();
+                    carried = built.entries.len() as u64;
+                } else {
+                    // Narrow carry rebuild: keep every unchanged carried entry's
+                    // metadata in place and resolve only the entries in `changed`.
+                    let len = built.entries.len();
+                    built.entries.copy_from_slice(&built.before);
+                    let mut new_bytes_mask = 0u64;
+                    let mut rebuilt_lasts = 0u8;
+                    built.found.clear();
+                    let mut mask = scan.changed;
+                    while mask != 0 {
+                        let i = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let bit = 1u64 << i;
+                        let old = built.before[i];
+                        let k = (old & tablefill::INDEX) as usize;
+                        let title = title(k as u32);
+                        let record = bind_record(captured, table, in_heap, i, k as u32);
+                        // Drop this entry's previous owed contribution before
+                        // applying its rebuilt owed state.
+                        if old & OWED != 0
+                            && let Some(word) = built.owing.get_mut(k / 64)
                         {
-                            let handle = table + u64::from(k) * 32;
-                            self.carry_checked(list, title, host, heap_key, staged_here, handle, old, built.words[k as usize], was_bytes);
+                            let owed_bit = 1u64 << (k % 64);
+                            if *word & owed_bit != 0 {
+                                *word &= !owed_bit;
+                                built.owed = built.owed.saturating_sub(1);
+                            }
                         }
-                        built.carry_entry(i, k, old, dirty_mask, &mut lasts_mask);
-                        if was_bytes {
+                        let kept = if scan.same & bit != 0 {
+                            // Carried but not verbatim (a slot of its own with a
+                            // view): take it again as at a walk again.
+                            (Own::of(old) != Own::Place).then(|| (Own::of(old), built.words[k]))
+                        } else {
+                            None
+                        };
+                        built.mark_found(k as u32);
+                        let decoded = crate::descriptor::record_from_words(record);
+                        let staged = match decoded.as_ref() {
+                            Some(crate::descriptor::DecodedRecord::Staged(record)) => Some(record),
+                            _ => None,
+                        };
+                        let entry = match bytes_word_from_record(list, host, &mut self.fed_held, staged, entry_kind(old)) {
+                            Some(word) => {
+                                new_bytes_mask |= bit;
+                                // A rebuilt bytes entry may have a different 32-byte
+                                // record (format/stride) at the same fed-heap span;
+                                // force a fresh placement so `own_table_cache` stays
+                                // coherent with its record.
+                                changed = true;
+                                Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
+                            }
+                            None => self.list_entry(
+                                list, title, host, heap_key, staged_here, entry_kind(old), reads.has(k as u32), kept, decoded,
+                            )?,
+                        };
+                        changed |= built.write_entry(i, layout, record, &entry);
+                        built.note_owed(k as u32, entry.owed, entry.lasts, &mut rebuilt_lasts);
+                    }
+                    built.bytes.clear();
+                    for i in 0..len {
+                        let k = built.entries[i] & tablefill::INDEX;
+                        let bit = 1u64 << i;
+                        if scan.changed & bit != 0 {
+                            if new_bytes_mask & bit != 0 {
+                                built.bytes.push(k);
+                            }
+                        } else if scan.old_bytes & bit != 0 {
                             built.bytes.push(k);
                         }
-                        carried += 1;
-                        continue;
                     }
-                    // A single slot of the list's own with a view of the
-                    // record: taken again for the same record, as at a walk
-                    // again. (A constant view's bytes are taken anew.)
-                    Some(old) if Own::of(old) != Own::Place => Some((Own::of(old), built.words[k as usize])),
-                    _ => None,
-                };
-                if from_before {
-                    built.mark_found(k);
+                    rebuilt_lasts = 0;
+                    for &e in &built.entries {
+                        rebuilt_lasts |= 1u8 << (Lasts::of(e) as u8);
+                    }
+                    lasts_mask = rebuilt_lasts;
+                    carried = (len - scan.changed.count_ones() as usize) as u64;
                 }
-                let decoded = crate::descriptor::record_from_words(record);
-                let staged = match decoded.as_ref() {
-                    Some(crate::descriptor::DecodedRecord::Staged(record)) => Some(record),
-                    _ => None,
-                };
-                let entry = match bytes_word_from_record(list, host, &mut self.fed_held, staged, entry_kind(e)) {
-                    Some(word) => {
-                        built.bytes.push(k);
-                        // A rebuilt bytes entry may have a different 32-byte
-                        // record (format/stride) at the same fed-heap span;
-                        // force a fresh placement so `own_table_cache` stays
-                        // coherent with its record.
-                        if from_before {
-                            changed = true;
+            } else {
+                // A standing read can clear a shared slot bit while another
+                // entry still owes work. Rebuild the bits in the existing pass.
+                built.reset_owing();
+                let mut next_bytes = 0usize;
+                built.found.clear();
+                for i in 0..built.entries.len() {
+                    let e = built.entries[i];
+                    let k = e & tablefill::INDEX;
+                    let title = title(k);
+                    let record = bind_record(captured, table, in_heap, i, k);
+                    // The entry of the list before, if its word was found from
+                    // this very record; and whether its word names bytes by
+                    // their place (the slots of those are in the entries' order).
+                    let before = (from_before && built.records[i] == record && record != [0; 4]).then(|| built.before[i]);
+                    let was_bytes = from_before && built.before_bytes.get(next_bytes) == Some(&k);
+                    next_bytes += usize::from(was_bytes);
+                    // Carried: a staged view's slot or the null slot, bytes'
+                    // place, the place of constants the card reads in place.
+                    let carries = |old: u32| match Own::of(old) {
+                        Own::None => true,
+                        Own::Place => was_bytes || built.words[k as usize] & larp_shader::emit::CONSTANTS_IN_HEAP != 0,
+                        Own::View | Own::Refused | Own::Deferred => false,
+                    };
+                    let kept = match before {
+                        Some(old) if carries(old) => {
+                            #[cfg(feature = "diagnostics")]
+                            {
+                                let handle = table + u64::from(k) * 32;
+                                self.carry_checked(list, title, host, heap_key, staged_here, handle, old, built.words[k as usize], was_bytes);
+                            }
+                            built.carry_entry(i, k, old, dirty_mask, &mut lasts_mask);
+                            if was_bytes {
+                                built.bytes.push(k);
+                            }
+                            carried += 1;
+                            continue;
                         }
-                        Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
+                        // A single slot of the list's own with a view of the
+                        // record: taken again for the same record, as at a walk
+                        // again. (A constant view's bytes are taken anew.)
+                        Some(old) if Own::of(old) != Own::Place => Some((Own::of(old), built.words[k as usize])),
+                        _ => None,
+                    };
+                    if from_before {
+                        built.mark_found(k);
                     }
-                    None => self.list_entry(list, title, host, heap_key, staged_here, entry_kind(e), reads.has(k), kept, decoded)?,
-                };
-                changed |= built.write_entry(i, layout, record, &entry);
-                built.note_owed(k, entry.owed, entry.lasts, &mut lasts_mask);
+                    let decoded = crate::descriptor::record_from_words(record);
+                    let staged = match decoded.as_ref() {
+                        Some(crate::descriptor::DecodedRecord::Staged(record)) => Some(record),
+                        _ => None,
+                    };
+                    let entry = match bytes_word_from_record(list, host, &mut self.fed_held, staged, entry_kind(e)) {
+                        Some(word) => {
+                            built.bytes.push(k);
+                            // A rebuilt bytes entry may have a different 32-byte
+                            // record (format/stride) at the same fed-heap span;
+                            // force a fresh placement so `own_table_cache` stays
+                            // coherent with its record.
+                            if from_before {
+                                changed = true;
+                            }
+                            Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
+                        }
+                        None => self.list_entry(list, title, host, heap_key, staged_here, entry_kind(e), reads.has(k), kept, decoded)?,
+                    };
+                    changed |= built.write_entry(i, layout, record, &entry);
+                    built.note_owed(k, entry.owed, entry.lasts, &mut lasts_mask);
+                }
             }
             built.lasts_mask = lasts_mask;
             built.shifts_dirty = true;
@@ -12983,6 +13090,94 @@ impl Built {
         }
         self.entries[i] = walked(e, entry);
         changed
+    }
+
+    /// Whether the narrow carry scan is safe for this bind: a streaming
+    /// update that emptied resource views or moved a staged slot changes
+    /// readiness even when the descriptor bytes are identical.
+    #[inline]
+    fn carry_scan_for(
+        &self,
+        old_records: &[[u64; 4]],
+        current: &[[u64; 4]],
+        dirty_mask: u8,
+        moved_unchanged: bool,
+    ) -> Option<CarryScan> {
+        (dirty_mask == 0 && moved_unchanged)
+            .then(|| self.incremental_carry_scan(old_records, current))
+            .flatten()
+    }
+
+    /// Plans a narrower carry rebuild for a unique-slot layout of at most
+    /// 64 slots: which entries need resolving, which were in the old byte
+    /// list, and which records were unchanged. None falls back to the full
+    /// carry path (wide tables, duplicate slots, malformed old state).
+    fn incremental_carry_scan(&self, old_records: &[[u64; 4]], current: &[[u64; 4]]) -> Option<CarryScan> {
+        let len = self.entries.len();
+        if len > 64
+            || self.count > 64
+            || len != self.before.len()
+            || old_records.len() < len
+            || current.len() < len
+            || self.words.len() < self.count as usize
+        {
+            return None;
+        }
+        let mut slots = 0u64;
+        let mut changed = 0u64;
+        let mut old_bytes = 0u64;
+        let mut same = 0u64;
+        let mut next_bytes = 0usize;
+        for i in 0..len {
+            let e = self.entries[i];
+            let old = self.before[i];
+            if (e ^ old) & TABLE_SHAPE != 0 {
+                return None;
+            }
+            let k = (e & crate::tablefill::INDEX) as usize;
+            let bit = 1u64.checked_shl(k as u32)?;
+            if slots & bit != 0 {
+                return None;
+            }
+            slots |= bit;
+            let was_bytes = self.before_bytes.get(next_bytes) == Some(&(k as u32));
+            if was_bytes {
+                old_bytes |= 1u64 << i;
+                next_bytes += 1;
+            }
+            let eq = old_records[i] == current[i] && current[i] != [0; 4];
+            if eq {
+                same |= 1u64 << i;
+            }
+            let carries = eq
+                && match Own::of(old) {
+                    Own::None => true,
+                    Own::Place => was_bytes || self.words.get(k).is_some_and(|&w| w & larp_shader::emit::CONSTANTS_IN_HEAP != 0),
+                    Own::View | Own::Refused | Own::Deferred => false,
+                };
+            if !carries {
+                changed |= 1u64 << i;
+            }
+        }
+        if next_bytes != self.before_bytes.len() {
+            return None;
+        }
+        Some(CarryScan { changed, old_bytes, same })
+    }
+
+    /// Restores the carried metadata for an unchanged same-layout build.
+    /// Owing bits still describe the previous standing build, so only the
+    /// layout entries, byte list and exact lifetime mask are restored.
+    fn restore_unchanged_carry(&mut self) {
+        let len = self.entries.len();
+        self.entries[..len].copy_from_slice(&self.before[..len]);
+        self.bytes.clear();
+        self.bytes.extend_from_slice(&self.before_bytes);
+        let mut lasts_mask = 0u8;
+        for &e in &self.entries {
+            lasts_mask |= 1u8 << (Lasts::of(e) as u8);
+        }
+        self.lasts_mask = lasts_mask;
     }
 
     /// Lazily allocates and sets slot `k`'s bit in `found` on the first
@@ -15513,6 +15708,201 @@ mod lasts_tests {
         built.lasts_mask = mask;
         assert_matches_owe(&built);
         assert!(built.owes(5));
+    }
+
+    #[test]
+    fn incremental_carry_scan_marks_only_changed_and_noncarryable_entries() {
+        use super::{Entry, Lasts, Own, walked};
+        let entry = |own, lasts, word| Entry { word, owed: false, lasts, own };
+        let old_entries: Vec<u32> = (0..8u32)
+            .map(|k| {
+                let own = match k {
+                    4 => Own::View,
+                    6 => Own::Deferred,
+                    _ => Own::None,
+                };
+                walked(k, &entry(own, Lasts::Buffers, 10 + k))
+            })
+            .collect();
+        let new_entries: Vec<u32> = (0..8u32).collect();
+        let mut built = Built {
+            count: 8,
+            entries: new_entries,
+            before: old_entries,
+            before_bytes: vec![2],
+            words: vec![0; 8],
+            ..Default::default()
+        };
+        built.words[2] = larp_shader::emit::BYTES_IN_HEAP | 4;
+        built.words[5] = larp_shader::emit::CONSTANTS_IN_HEAP | 8;
+        let old_records: Vec<[u64; 4]> = (0..8u64).map(|i| [i + 1, i + 2, i + 3, i + 4]).collect();
+        let mut current = old_records.clone();
+        current[1] = [0; 4];
+        current[3] = [99; 4];
+        current[7] = [77; 4];
+        let scan = built.incremental_carry_scan(&old_records, &current).expect("eligible layout");
+        assert_eq!(scan.changed & !0b1101_1010, 0);
+        assert_eq!(scan.changed, 0b1101_1010);
+        assert_eq!(scan.old_bytes, 1 << 2);
+        assert_eq!(scan.same, 0b0111_0101);
+
+        // Every single changed position marks only that entry; first/middle/last.
+        for pos in 0..8usize {
+            let mut cur = old_records.clone();
+            cur[pos] = [pos as u64 + 100; 4];
+            let scan = built.incremental_carry_scan(&old_records, &cur).expect("eligible layout");
+            let expected_noncarry = (1 << 4) | (1 << 6);
+            assert_eq!(scan.changed, (1 << pos) | expected_noncarry);
+        }
+
+        // Duplicate slots and wide tables fall back.
+        let dup = Built {
+            count: 2,
+            entries: vec![1, 1],
+            before: vec![1, 1],
+            words: vec![0; 2],
+            ..Default::default()
+        };
+        let recs = [[1; 4], [1; 4]];
+        assert!(dup.incremental_carry_scan(&recs, &recs).is_none());
+        let mut wide = Built {
+            count: 65,
+            entries: vec![64],
+            before: vec![64],
+            words: vec![0; 65],
+            ..Default::default()
+        };
+        let one = [[1; 4]];
+        assert!(wide.incremental_carry_scan(&one, &one).is_none());
+        wide.count = 2;
+        wide.words.truncate(2);
+        wide.entries = vec![0, 1];
+        wide.before = vec![0, 1];
+        let two = [[1; 4], [2; 4]];
+        assert!(wide.incremental_carry_scan(&two, &two).is_some());
+    }
+
+    #[test]
+    fn incremental_carry_scan_carries_bytes_and_in_place_constants_and_restores_metadata() {
+        use super::{Entry, Lasts, Own, walked};
+        let old_entries = vec![
+            walked(0, &Entry { word: 0, owed: false, lasts: Lasts::List, own: Own::Place }),
+            walked(1, &Entry { word: 0, owed: false, lasts: Lasts::List, own: Own::Place }),
+            walked(2, &Entry { word: 0, owed: false, lasts: Lasts::List, own: Own::Place }),
+            walked(3, &Entry { word: 0, owed: false, lasts: Lasts::Buffers, own: Own::View }),
+        ];
+        let mut built = Built {
+            count: 4,
+            entries: vec![0, 1, 2, 3],
+            before: old_entries,
+            before_bytes: vec![0],
+            words: vec![0; 4],
+            at: vec![1, 2, 3, 4],
+            bytes: vec![1, 2],
+            ..Default::default()
+        };
+        built.words[0] = larp_shader::emit::BYTES_IN_HEAP | 4;
+        built.words[1] = larp_shader::emit::CONSTANTS_IN_HEAP | 8;
+        built.words[2] = 12;
+        built.words[3] = 16;
+        let recs = [[1, 2, 3, 4]; 4];
+        let scan = built.incremental_carry_scan(&recs, &recs).expect("eligible layout");
+        assert_eq!(scan.changed, (1 << 2) | (1 << 3));
+        assert_eq!(scan.old_bytes, 1);
+        assert_eq!(scan.same, 0b1111);
+
+        built.restore_unchanged_carry();
+        assert_eq!(built.entries, built.before);
+        assert_eq!(built.bytes, vec![0]);
+        assert_eq!(built.lasts_mask, (1 << Lasts::List as u8) | (1 << Lasts::Buffers as u8));
+        assert_eq!(built.at, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn incremental_carry_streaming_readiness_change_matches_full_rebuild() {
+        use super::{Entry, Lasts, Own, walked};
+        let old_entries = vec![
+            walked(0, &Entry { word: 10, owed: false, lasts: Lasts::Textures, own: Own::None }),
+            walked(1, &Entry { word: 20, owed: false, lasts: Lasts::Buffers, own: Own::None }),
+            walked(2, &Entry { word: 30, owed: false, lasts: Lasts::Textures, own: Own::None }),
+        ];
+        let records = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
+        let built = Built {
+            made: true,
+            count: 4,
+            entries: vec![0, 1, 2],
+            before: old_entries.clone(),
+            before_bytes: vec![],
+            words: vec![10, 20, 30, 0],
+            at: vec![1, 2, 3, 0],
+            records: records.to_vec(),
+            counts: Counts { moved: 1, buffers: 2, textures: 3, objects: 4 },
+            lasts_mask: (1 << Lasts::Buffers as u8) | (1 << Lasts::Textures as u8),
+            ..Default::default()
+        };
+        // Descriptor bytes are identical, but a streaming update emptied the
+        // texture-view bits: the first (and third) entries must be rebuilt.
+        let now = Counts { textures: 4, ..built.counts };
+        let dirty = built.counts.dirty_mask(now) & built.lasts_mask;
+        assert_ne!(dirty & (1 << Lasts::Textures as u8), 0);
+        assert!(built.carry_scan_for(&records, &records, dirty, true).is_none());
+        assert!(built.incremental_carry_scan(&records, &records).unwrap().changed == 0);
+
+        // Carried path: keep unchanged words/metadata and mark the readiness-
+        // changed entries owed through the ordinary carry bookkeeping.
+        let mut carried = Built {
+            made: true,
+            count: 4,
+            entries: vec![0, 1, 2],
+            before: old_entries.clone(),
+            words: built.words.clone(),
+            at: built.at.clone(),
+            records: records.to_vec(),
+            counts: built.counts,
+            lasts_mask: built.lasts_mask,
+            ..Default::default()
+        };
+        carried.reset_owing();
+        let mut carried_mask = 0u8;
+        for (i, &old) in old_entries.iter().enumerate() {
+            let k = old & crate::tablefill::INDEX;
+            carried.carry_entry(i, k, old, dirty, &mut carried_mask);
+        }
+        carried.lasts_mask = carried_mask;
+
+        // Full rebuild of the same bind: identical descriptor words/records,
+        // with owed flags reflecting the same readiness change.
+        let mut full = Built {
+            made: true,
+            count: 4,
+            entries: vec![0, 1, 2],
+            words: vec![0; 4],
+            at: vec![0; 4],
+            records: vec![[0; 4]; 3],
+            ..Default::default()
+        };
+        full.reset_owing();
+        let mut full_mask = 0u8;
+        for (i, &old) in old_entries.iter().enumerate() {
+            let k = old & crate::tablefill::INDEX;
+            let entry = Entry {
+                word: built.words[k as usize],
+                owed: dirty & (1 << Lasts::of(old) as u8) != 0,
+                lasts: Lasts::of(old),
+                own: Own::None,
+            };
+            full.write_entry(i, 1, records[i], &entry);
+            full.note_owed(k as u32, entry.owed, entry.lasts, &mut full_mask);
+        }
+        full.lasts_mask = full_mask;
+        assert_eq!(carried.entries, full.entries);
+        assert_eq!(carried.words, full.words);
+        assert_eq!(carried.at, full.at);
+        assert_eq!(carried.records, full.records);
+        assert_eq!(carried.owing, full.owing);
+        assert_eq!((carried.owed, carried.lasts_mask), (full.owed, full.lasts_mask));
+        assert_eq!(carried.owed, 2);
+        assert!(carried.owes(0) && !carried.owes(1) && carried.owes(2));
     }
 }
 
