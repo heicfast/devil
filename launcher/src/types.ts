@@ -13,16 +13,17 @@ export type Language =
   | 'it'
   | 'pl'
   | 'tr'
+  | 'ja'
   | 'ko'
-export type Tab = 'Play' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
+export type Tab = 'Play' | 'Settings' | 'Benchmark' | 'Saves' | 'Mods' | 'System' | 'Logs'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
-export type SettingsTab = 'graphics' | 'upscaling' | 'keybinds' | 'game' | 'advanced'
+export type SettingsTab = 'graphics' | 'display' | 'controls' | 'game' | 'launcher' | 'advanced' | 'experimental' | 'keybinds' | 'version'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
-export type LogFilter = 'all' | 'game' | 'shaders'
-export type PresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
-export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
+export type LogFilter = 'all' | 'game' | 'shaders' | 'launcher' | 'problems'
+export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'vice' | 'ocean' | 'leonida' | 'zinc' | 'chalk'
+export type PresetId = BackendPresetId | 'ink'
 
 export interface Paths {
   gameDir: string
@@ -49,20 +50,21 @@ export interface LaunchOptions {
   mipBias: number | null
   subrenderWorkers: number
   lazyPipelines: boolean
-  vram8gb: boolean
   prepareMode: 'full' | 'balanced' | 'fast'
   perfOverlay: boolean
   hidePipelineBanner: boolean
   autoMinimize: boolean
+  autoRuntimes: boolean
   gameLanguage: string
   ultrawide: boolean
   disableNativeMods: boolean
+  noLetterbox: boolean
   allowTearing: boolean
   vsync: boolean
   asyncCompute: boolean
   weatherFix: boolean
   rainFix: boolean
-  gpuCrashDiagnostics: string
+  gpuCrashDiagnostics: boolean
   dsInput: 'auto' | 'native' | 'sdl'
   dsTriggers: boolean
   dsTriggerStrength: string
@@ -78,9 +80,49 @@ export interface Theme {
   colors: Values
 }
 
+export interface LinuxOptions {
+  runner: 'proton' | 'wine'
+  proton: string
+  wine: string
+  protonPrefix: string
+  winePrefix: string
+  fsr: string
+  gameFile: string
+  automatic?: Partial<Record<'gameDir' | 'dataDir' | 'cacheDir', string>>
+  pins: Partial<Record<'frame_rate' | 'display_mode' | 'upscaler' | 'upscaler_mode' | 'frame_generation', string>>
+}
+
+export interface PlatformFacts {
+  updateMode: 'automatic' | 'manual'
+  archive: string
+  profile: boolean
+  agility: boolean
+  shortcut: boolean
+  requiredChecks: string[]
+  actions: string[]
+  runtimeDir: string | null
+  core: string
+  shaderDir: string | null
+  dataDir: string
+  cacheDir: string
+  logs: string
+  runnerChoices: LinuxOptions['runner'][]
+  defaultPins: LinuxOptions['pins']
+  pickers: [string, 'directory' | 'fileOrDirectory' | 'file' | 'exe'][]
+  prefixes: [string, string] | null
+  importPath: string | null
+  keyHints: [string, string][]
+  messages: [string, string][]
+}
+
 export interface Config {
+  linux?: LinuxOptions
+  rainFixDefaultV090: boolean
+  rememberWindowState: boolean
   paths: Paths
   launch: LaunchOptions
+  activeProfile: string
+  profiles: Record<string, { launch: LaunchOptions; settings: Values }>
   theme: Theme
   language: Language
 }
@@ -95,7 +137,22 @@ export interface Definition {
   launchOnly: boolean
 }
 
+export interface CoreMismatch {
+  launcherBuild: string
+  selectedBuild: string
+  selected: string
+  bundled: string | null
+}
+
+export interface RuntimeStatus {
+  packages: Package[]
+  mismatch: CoreMismatch | null
+}
+
 export interface Bootstrap {
+  platform: PlatformFacts
+  startupStatus: import('./api/diagnostics').DiagnosticStatus | null
+  firstRun: boolean
   appVersion: string
   systemLanguage: string | null
   config: Config
@@ -127,27 +184,16 @@ export interface UpdateProgress {
 }
 
 export interface Hardware {
+  displayWidth?: number
+  displayHeight?: number
   arch: 'turing' | 'ampere' | 'ada' | 'blackwell' | 'rdna2' | 'rdna3' | 'rdna4' | 'arc' | 'unknown'
   gpu: string | null
   vendorId: number | null
   vramBytes: number | null
-  /** The legacy driver label of the preferred adapter (`572.42`), when the backend reports it. */
-  driver?: string
   driverVersion?: string
   additionalAdapters?: { gpu: string, vramBytes: number, driverVersion?: string }[]
   logicalCores: number
-  cpuBrand: string | null
-  hybrid: HybridCores | null
-  avx2: boolean
   os: string
-}
-
-/** A hybrid Intel part's cores, from the launcher's CPUID reader. */
-export interface HybridCores {
-  pCores: number
-  pThreads: number
-  eCores: number
-  eThreads: number
 }
 
 export interface ProcessStatus {
@@ -164,11 +210,6 @@ export interface ProcessStatus {
 export interface LogLine {
   source: string
   text: string
-}
-
-export interface StoredLogLine extends LogLine {
-  category: 'game' | 'shaders'
-  timestamp: string
 }
 
 export interface Package {
@@ -189,6 +230,7 @@ export interface RuntimeProgress {
 }
 
 export interface PathCheckState {
+  version?: string
   state: 'ok' | 'missing' | 'optional' | 'error'
   detail: string
 }
@@ -212,6 +254,8 @@ export interface Bindings {
   keyboardDriving: boolean
   vehicleAutoCenter: AutoCenterMode
   nativeActions: boolean
+  aircraftBumperYaw: boolean
+  aircraftTenkeyless: boolean
   autoPadLayout: boolean
   wheelWeaponSwitch: boolean
   sprintMode: SprintMode
@@ -224,38 +268,6 @@ export interface BindingsPayload {
   error: string | null
 }
 
-/** One step of the backend's ordered trim ladder (key + the value it suggests). */
-export interface TrimAction {
-  key: string
-  value: string
-}
-
-/** Why a segment is flagged: a locale template plus its `{0}`… parameters. */
-export interface FitReason {
-  key: string
-  params: string[]
-}
-
-export interface FitSegment {
-  id: string
-  labelKey: string
-  gb: number
-  kind: string
-}
-
-/** The backend's estimate of the current configuration's VRAM use. */
-export interface ConfigFit {
-  verdict: 'fits' | 'tight' | 'over'
-  estimatedGb: number
-  budgetGb: number
-  totalVramGb: number
-  arch: string
-  segments: FitSegment[]
-  flaggedControls: string[]
-  reasons: FitReason[]
-  trimActions: TrimAction[]
-}
-
 export interface SetupCheck {
   id: string
   title: string
@@ -264,8 +276,42 @@ export interface SetupCheck {
   fix?: string | null
   admin: boolean
   reboot: boolean
-  /** The id pc_fix takes, when not the check's own id. */
-  action?: string | null
+  /** Label of a button that opens the exact preview of a reversible change. */
+  review?: string | null
+  /** VODKA's earlier change is still in place and can be undone. */
+  restore?: boolean
+  /** A change waits for a restart of Windows. */
+  pendingRestart?: boolean
+  /** Key of the manual steps for this row. */
+  guide?: string | null
+}
+
+export interface PagefilePreview {
+  token: string
+  kind: 'append' | 'convert' | 'restore'
+  target: string
+  targetFreeGb: string | null
+  /** `null`: the registry value does not exist. */
+  before: string[] | null
+  after: string[] | null
+  changed: number[]
+  notes: string[]
+}
+
+export interface DxrPreview {
+  token: string
+  kind: 'apply' | 'restore'
+  app: string
+  exe: string
+  profile: string
+  prior: 'localOff' | 'inherited'
+}
+
+export type SetupPreview = PagefilePreview | DxrPreview
+
+export interface SetupOutcome {
+  outcome: string
+  code: number | null
 }
 
 export interface SaveSource {

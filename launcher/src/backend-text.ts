@@ -6,16 +6,13 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^VODKA could not resolve the import (\S+) \(0xC0000409\)\. See launcher\.log for details\.$/, 'VODKA could not resolve the import {0} (0xC0000409). See launcher.log for details.'],
   [/^containers\s+scanning for shaders \(files scanned: (\d+), unique shaders: (\d+), processed: (\d+)\)$/i, '{0} files scanned · {1} shaders found · {2} processed'],
   [/^This build needs an x86-64-v3 CPU\. Unavailable features: ([A-Z0-9., ]+)\.$/, 'This build needs an x86-64-v3 CPU. Unavailable features: {0}.'],
-  [/^(\d+) hardware errors logged by Windows \(WHEA-Logger\) in the last 7 days\. An unstable CPU or RAM \(overclock, XMP\/EXPO, PBO\) causes random crashes, often during shader preparation\. Reset the BIOS to defaults or lower the CPU clock before changing drivers\.$/, '{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.'],
-  [/^The run wrote a crash dump: (.+)\. Attach it to any report\.$/, 'The run wrote a crash dump: {0}. Attach it to any report.'],
   [/^Custom, up to (\d+) GB\.$/, 'Custom, up to {0} GB.'],
   [/^Custom and small \(up to (\d+) GB\)\. Shader preparation and the game can crash with 0xC0000005 \/ 0xC0000409 when it runs out\.$/, 'Custom and small (up to {0} GB). Shader preparation and the game can crash with 0xC0000005 / 0xC0000409 when it runs out.'],
   [/^Version ([\d.]+)\. Older than ([\d.]+): update for DLSS 4 \/ Frame Generation and fewer driver resets\.$/, 'Version {0}. Older than {1}: update for DLSS 4 / Frame Generation and fewer driver resets.'],
   [/^Version ([\d.]+)\.$/, 'Version {0}.'],
-  [/^DirectX Raytracing tier ([\d.]+): supported\.$/, 'DirectX Raytracing tier {0}: supported.'],
   [/^Matches the recommendation for (\d+) GB: (.+)\.$/, 'Matches the recommendation for {0} GB: {1}.'],
   [/^Recommended for (\d+) GB: (.+)\.$/, 'Recommended for {0} GB: {1}.'],
-  [/^Missing or empty: (.+)\. Re-copy your game dump\.$/, 'Missing or empty: {0}. Re-copy your game dump.'],
+  [/^Missing: (.+)\. Re-copy your game dump\.$/, 'Missing: {0}. Re-copy your game dump.'],
   [/^(.+) running: it can swap triggers and bumpers or send each button twice\. Close it while playing \(VODKA reads Xbox, PlayStation and most pads directly\)\.$/, '{0} running: it can swap triggers and bumpers or send each button twice. Close it while playing (VODKA reads Xbox, PlayStation and most pads directly).'],
   [/^(.+) running: its overlay can crash Frame Generation or cost frames\. Close it if you have problems\.$/, '{0} running: its overlay can crash Frame Generation or cost frames. Close it if you have problems.'],
   [/\b(\d+) GB RAM: 16 GB or more is needed; keep the pagefile System Managed and close other apps\./, '{0} GB RAM: 16 GB or more is needed; keep the pagefile System Managed and close other apps.'],
@@ -39,6 +36,17 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^Downloading ([^:]+)$/, "Downloading {0}"],
   [/^SHA-256 mismatch: (.+) does not match a file for (.+)$/, "SHA-256 mismatch: {0} does not match a file for {1}"],
   [/^SHA-256 mismatch for (.+)\. Expected (.+), received (.+)$/, "SHA-256 mismatch for {0}. Expected {1}, received {2}"],
+  // PC Setup: reviewed pagefile and DXR rows.
+  [/^System managed, but only ([\d.]+) GB free on ([A-Z]:)\. Windows needs about 20 GB free to grow the pagefile, or the game can crash with os error 1455\.$/, 'System managed, but only {0} GB free on {1}. Windows needs about 20 GB free to grow the pagefile, or the game can crash with os error 1455.'],
+  [/^Configured with a system-managed pagefile on ([A-Z]:)\. Restart Windows to apply it\.$/, 'Configured with a system-managed pagefile on {0}. Restart Windows to apply it.'],
+  [/^Windows did not start the pagefile on ([A-Z]:) after the restart\. Check that the drive is connected, or use Restore previous\.$/, 'Windows did not start the pagefile on {0} after the restart. Check that the drive is connected, or use Restore previous.'],
+  [/^DXR tier ([\d.]+) on (.+)\.$/, 'DXR tier {0} on {1}.'],
+  [/^Could not be checked \((adapter|device|feature query): 0x([0-9A-F]{8})\)\.$/, 'Could not be checked ({0}: 0x{1}).'],
+  [/^(.+) reports DXR tier ([\d.]+) to VODKA\. Its lighting needs tier 1\.1\.$/, '{0} reports DXR tier {1} to VODKA. Its lighting needs tier 1.1.'],
+  [/^(.+) reports no DXR support to VODKA\. Its lighting needs tier 1\.1\.$/, '{0} reports no DXR support to VODKA. Its lighting needs tier 1.1.'],
+  [/^The NVIDIA driver profile "(.+)" turns DXR off for (.+), so the game cannot use ray tracing\.$/, 'The NVIDIA driver profile "{0}" turns DXR off for {1}, so the game cannot use ray tracing.'],
+  [/^An NVIDIA predefined profile turns DXR off for (.+), so the game cannot use ray tracing\.$/, 'An NVIDIA predefined profile turns DXR off for {0}, so the game cannot use ray tracing.'],
+  [/^(.+) inherits DXR Off from the NVIDIA global profile, so the game cannot use ray tracing\.$/, '{0} inherits DXR Off from the NVIDIA global profile, so the game cannot use ray tracing.'],
   [/^Select an existing \.(ini|dll) file$/, 'Select an existing .{0} file'],
   [/^Choose a data folder with a regular saves directory: (.+)$/, 'Choose a data folder with a regular saves directory: {0}'],
   [/^Unusable save containers: (.+)\. Choose another backup\.$/, 'Unusable save containers: {0}. Choose another backup.'],
@@ -54,6 +62,28 @@ export function backendText(source: string): string {
     return t('Scanning game shader archives (~1–2 min on first pass)…')
   }
   if (getLanguage() === 'en') return source
+  // The RTSS notice combines the same translated cause and steps as the Play card.
+  if (source.startsWith('RivaTuner Statistics Server (RTSS) ') && source.includes('\n')) {
+    return source.split('\n').map(line => t(line)).join('\n')
+  }
+  const conflict = /^The selected core differs from this installation\. Select (.+)\.$/.exec(source)
+  if (conflict) return t('The selected core differs from this installation. Select {0}.', conflict[1])
+  const script = /^Missing or linked launcher script: (.+)$/.exec(source)
+  if (script) return t('Missing or linked launcher script: {0}', script[1])
+  const widePack = /^(?:Warning: )?shader-replace matches launcher build (\S+) \(9-bit wide-tile format\)\. The selected vodka\.exe (.+)$/.exec(source)
+  if (widePack) {
+    const other = /^is (.+?)\. Mixing tile formats across releases /.exec(widePack[2])
+    if (other) return t('shader-replace uses 9-bit tiles (build {0}). The selected vodka.exe is {1}. Mixing formats causes horizontal shadow striping and broken lighting. Use both from the same release.', widePack[1], other[1])
+    if (widePack[2].startsWith('has no matching release stamp (custom/dev build).')) return t('shader-replace uses 9-bit tiles (build {0}). This custom/dev vodka.exe has no matching stamp. Builds based on v0.8.1 or older cause horizontal shadow striping. If lighting looks wrong, restore the official vodka.exe from this release.', widePack[1])
+  }
+  const incomplete = /^Incomplete bundled shader pack \((\d+) missing\) in (.+)\. This is the shader-replace folder next to the selected vodka\.exe: .*Missing files: (.+)$/.exec(source)
+  if (incomplete) return t('Incomplete bundled shader pack ({0} missing) in {1}. Restore the matching pack or select the new vodka.exe in Settings → Launcher → Folders → VODKA core. Missing files: {2}', incomplete[1], incomplete[2], incomplete[3])
+  const foreign = /^Warning: found (\d+) foreign file\(s\) in shader-replace(.*?)\. Foreign shader packs .*Open System → Health → Remove foreign shaders to clean it\.$/.exec(source)
+  if (foreign) return t('Warning: found {0} foreign file(s) in shader-replace{1}. Foreign shader packs can cause missing pipelines or a black 3D world. Open System → Health → Remove foreign shaders to clean it.', foreign[1], foreign[2])
+  const memory = /^RAM (.+?), swap (.+?), free cache space (.+)$/.exec(source)
+  if (memory) return t('RAM {0}, swap {1}, free cache space {2}', memory[1], memory[2], memory[3])
+  const gpu = /^(\d+) adapter\(s\): (.+)\. Guest selection unverified\.$/.exec(source)
+  if (gpu) return t('{0} adapter(s): {1}. Guest selection unverified.', gpu[1], gpu[2])
   // The expected directory can contain parentheses and is only shown here.
   const missingShaders = /^Missing 'shader-replace' folder next to vodka\.exe \((.+)\)\. Extract the full vodka-win64\.zip archive \(including the shader-replace folder\) into one folder, not just the \.exe files\.$/.exec(source)
   if (missingShaders) {
@@ -72,6 +102,12 @@ export function backendText(source: string): string {
     const reason = download[3] ? t('HTTP error {0}.', download[3]) : t(download[2])
     return t('Could not download {0}. {1}', download[1], reason)
   }
+  const missingReport = /^(.+)\. Open the run folder to inspect runner-errors\.log\.$/s.exec(source)
+  if (missingReport) {
+    const failure = /^VIrage failed \((.+)\)$/.exec(missingReport[1])
+    const detail = failure ? t('VIrage failed ({0})', failure[1]) : t(missingReport[1])
+    return t('{0}. Open the run folder to inspect runner-errors.log.', detail)
+  }
   let text = t(source)
   for (const [pattern, template] of formattedMessages) {
     text = text.replace(pattern, (_full, ...args: unknown[]) => {
@@ -79,6 +115,8 @@ export function backendText(source: string): string {
       if (template.startsWith('Recommended for ') || template.startsWith('Matches the recommendation ')) {
         values[1] = t(values[1])
       }
+      // The stage of a failed DXR query is a fixed word.
+      if (template.startsWith('Could not be checked (')) values[0] = t(values[0])
       return t(template, ...values)
     })
   }

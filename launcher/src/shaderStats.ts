@@ -16,10 +16,8 @@ export class ShaderStats {
       this.compileLimit = null
       return true
     }
-    // Worker counts above 2 are real: the pipeline worker cap is
-    // configurable (PR #3556, adapted).
-    const limit = text.match(/^COMPILE_LIMIT (commit|ram) (\d+)$/)
-    if (limit && Number(limit[2]) > 0) {
+    const limit = text.match(/^COMPILE_LIMIT (commit|ram) ([12])$/)
+    if (limit) {
       this.compileLimit = { reason: limit[1] === 'commit' ? 'commit' : 'ram', workers: Number(limit[2]) }
       return true
     }
