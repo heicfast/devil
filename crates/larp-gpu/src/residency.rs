@@ -44,6 +44,19 @@ static PAGING: Mutex<Paging> = Mutex::new(Paging {
 /// without the lock.
 static PENDING: AtomicU64 = AtomicU64::new(0);
 
+/// Run totals only. Gate time includes any CPU fallback. Never add it
+/// to CPU fence waits, which also include waits outside gate in settle.
+static TIMING: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const T_CPU_WAIT_US: usize = 0;
+const T_GATE_US: usize = 1;
+const T_GATE_BUSY: usize = 2;
+const T_PEAK_PENDING: usize = 3;
+
+/// The run totals for the made log (vodka 8bd566ea / PR #3693).
+pub(crate) fn timing_counts() -> [u64; 4] {
+    TIMING.each_ref().map(|c| c.swap(0, Ordering::Relaxed))
+}
+
 /// Textures made resident asynchronously, enqueues refused, CPU waits in
 /// [`settle`], queue waits put by [`gate`].
 static ASYNC_COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -112,6 +125,8 @@ pub(crate) fn enqueue(device: &ID3D12Device, resource: &ID3D12Resource) -> bool 
         return false;
     }
     f.value = value;
+    TIMING[T_PEAK_PENDING].fetch_max(p.pending.len() as u64, Ordering::Relaxed);
+
     p.pending.push(Pending {
         resource: resource.clone(),
         fence: f.fence,
@@ -154,6 +169,23 @@ pub(crate) unsafe fn execute(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12C
     unsafe { queue.ExecuteCommandLists(lists) };
 }
 
+// A failed queue wait must remain retryable and keep the fence alive until
+// the CPU fallback runs outside the paging lock.
+fn wait_once<F: Clone, E>(
+    waited: &mut Vec<usize>, key: usize, fence: &F, value: u64,
+    fallback: &mut Vec<(F, u64)>, submit: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
+    if waited.contains(&key) {
+        return Ok(false);
+    }
+    if let Err(error) = submit() {
+        fallback.push((fence.clone(), value));
+        return Err(error);
+    }
+    waited.push(key);
+    Ok(true)
+}
+
 fn gate(queue: &ID3D12CommandQueue) {
     if PENDING.load(Ordering::Acquire) == 0 {
         return;
@@ -162,20 +194,20 @@ fn gate(queue: &ID3D12CommandQueue) {
     let key = queue.as_raw() as usize;
     let mut p = paging();
     prune(&mut p, &mut retired);
+    let started = std::time::Instant::now();
+    TIMING[T_GATE_BUSY].fetch_add(1, Ordering::Relaxed);
     let mut fallback = Vec::new();
     for e in &mut p.pending {
-        if e.waited.contains(&key) {
-            continue;
-        }
-        // SAFETY: our queue and a fence of ours.
-        match unsafe { queue.Wait(&e.fence, e.value) } {
-            Ok(()) => {
-                e.waited.push(key);
+        let submit = || {
+            // SAFETY: our queue and a fence of ours.
+            unsafe { queue.Wait(&e.fence, e.value) }
+        };
+        match wait_once(&mut e.waited, key, &e.fence, e.value, &mut fallback, submit) {
+            Ok(true) => {
                 ASYNC_COUNTS[3].fetch_add(1, Ordering::Relaxed);
             }
+            Ok(false) => {}
             Err(err) => {
-                // Never submit a reference to memory that is still being paged in.
-                fallback.push((e.fence.clone(), e.value));
                 static SAID: AtomicBool = AtomicBool::new(false);
                 if !SAID.swap(true, Ordering::Relaxed) {
                     tracing::warn!(error = %err, "residency: a queue could not be told to wait for a texture's residency (said once)");
@@ -187,6 +219,7 @@ fn gate(queue: &ID3D12CommandQueue) {
     for (fence, value) in fallback {
         wait_for(&fence, value);
     }
+    TIMING[T_GATE_US].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
 /// Before a view of `resource` is written where a list already sent may
@@ -214,6 +247,7 @@ pub(crate) fn settle(resource: &ID3D12Resource) {
 }
 
 fn wait_for(fence: &ID3D12Fence, value: u64) {
+    let started = std::time::Instant::now();
     // SAFETY: a null event waits synchronously. On failure, poll until
     // completion or device removal (GetCompletedValue returns u64::MAX).
     unsafe {
@@ -226,6 +260,7 @@ fn wait_for(fence: &ID3D12Fence, value: u64) {
             }
         }
     }
+    TIMING[T_CPU_WAIT_US].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
 /// For the line of `crate::made`: textures made resident asynchronously,

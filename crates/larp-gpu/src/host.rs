@@ -3532,7 +3532,11 @@ static PENDING_CLOSES: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 
 fn defer_close() -> bool {
     static DEFER: OnceLock<bool> = OnceLock::new();
-    *DEFER.get_or_init(|| default_enabled("LARP_DEFER_CLOSE"))
+    *DEFER.get_or_init(|| defer_close_requested(std::env::var("LARP_DEFER_CLOSE").ok().as_deref()))
+}
+
+fn defer_close_requested(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 // A parked list stays appendable until the submitter has recorded its last
@@ -3557,6 +3561,18 @@ mod closing {
     }
 
     impl<T> State<T> {
+        // Preparation may itself record commands, so decide whether to park
+        // only after flushing the recording. Submit only finishes parked work.
+        pub(super) fn recorded(prepare: impl FnOnce(), park: impl FnOnce() -> bool, close: impl FnOnce()) -> Self {
+            prepare();
+            if park() {
+                Self::Parked
+            } else {
+                close();
+                Self::Closed
+            }
+        }
+
         #[cfg(debug_assertions)]
         pub(super) fn assert_recording(&self) {
             debug_assert!(matches!(self, Self::Open | Self::Parked));
@@ -13982,25 +13998,29 @@ impl HostList {
     pub(crate) fn close(&self) {
         self.prepare_close();
         self.close_native();
+        *self.close_state() = closing::State::Closed;
     }
 
-    /// Finish the title's recording work on its worker. Keep a bounded
-    /// number of native lists available to the submitter for maintenance
-    /// appended after the title's final command.
+    /// Close on the recording worker by default (vodka 8bd566ea).
+    /// LARP_DEFER_CLOSE=1 keeps a bounded set open for maintenance
+    /// commands appended by the submitter.
     pub(crate) fn close_title(&self) {
-        self.prepare_close();
+        let state = closing::State::recorded(
+            || self.prepare_close(),
+            || self.try_park(),
+            || self.close_native(),
+        );
+        *self.close_state() = state;
+    }
+
+    fn try_park(&self) -> bool {
         let can_park = self.gpu_work.load(Ordering::Relaxed) >= GPU_COMMANDS && late() && !dred_on() && defer_close();
         #[cfg(feature = "diagnostics")]
         let can_park = can_park && crate::capture::folder().is_none() && !crate::passrec::on();
-        if can_park
+        can_park
             && PENDING_CLOSES
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_PENDING_CLOSES).then_some(n + 1))
                 .is_ok()
-        {
-            *self.close_state() = closing::State::Parked;
-        } else {
-            self.close_native();
-        }
     }
 
     fn close_state(&self) -> std::sync::MutexGuard<'_, closing::State> {
@@ -14069,7 +14089,6 @@ impl HostList {
     fn close_native(&self) {
         self.record_close();
         self.close_inline();
-        *self.close_state() = closing::State::Closed;
     }
 
     fn record_close(&self) {

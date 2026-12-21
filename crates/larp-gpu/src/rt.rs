@@ -280,6 +280,10 @@ fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
 }
 
+fn raytracing_support(query: windows::core::Result<D3D12_RAYTRACING_TIER>) -> windows::core::Result<bool> {
+    query.map(|tier| tier.0 >= D3D12_RAYTRACING_TIER_1_1.0)
+}
+
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;
@@ -292,10 +296,21 @@ fn make_ready() -> Option<Ready> {
             size_of_val(&options) as u32,
         )
     };
-    let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
+    let supported = match raytracing_support(asked.map(|()| options.RaytracingTier)) {
+        Ok(supported) => supported,
+        Err(error) => {
+            tracing::warn!(
+                hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                %error,
+                "host ray tracing: D3D12 OPTIONS5 feature query failed"
+            );
+            return None;
+        }
+    };
+    let tier = options.RaytracingTier.0;
     TIER.store(tier as u64, Ordering::Relaxed);
     tracing::info!(tier = format_args!("{}.{}", tier / 10, tier % 10), "host ray tracing: the device's ray-tracing tier");
-    if tier < D3D12_RAYTRACING_TIER_1_1.0 {
+    if !supported {
         tracing::warn!("host ray tracing: needs tier 1.1 (inline ray queries, the tier-1.1 vertex formats)");
         return None;
     }
@@ -813,7 +828,8 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
 
 // ---- counts ----
 
-static TIER: AtomicU64 = AtomicU64::new(0);
+// A failed or unattempted OPTIONS5 query is distinct from a reported tier of zero.
+static TIER: AtomicU64 = AtomicU64::new(u64::MAX);
 
 const C_BUILDS: usize = 0;
 const C_UPDATES: usize = 1;
