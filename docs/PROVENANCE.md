@@ -1296,3 +1296,20 @@ Fork-side repairs of the same session:
   Standing exclusions per commit (scripts/port_reflex_series.py): XeSS/
   XeLL surfaces out; Pacing without fsr/xess (DLSS-G + MVFG only);
   effective()'s pure-shape reserved arm.
+
+## Agent-1 session P-2 (2026-12-21, continued: DRED + warm-start + launcher)
+
+- `cc5790fd` — vodka `166e0677` + `03bb7da0` + `28398694` (one combined
+  port): fail_hr + 26-site fail sweep, DredGate (bounded concurrent-failure
+  waits), reason-last for the launcher; the (String,bool) shape kept.
+- `67d48a46` — vodka `b79e623f` eligible half: heaps::card_free_mb
+  (try_lock sampling) + cardmem summary fields; rt.rs half BLOCKED-DEPS on
+  a88725f's RtMemory/prebuilt ledger (not carried).
+- `bfd4156a` — vodka `d3491718` refinements on the fork's existing #2997
+  warm-start port: retire on uncached creations (absent+damaged+refused,
+  counted before the compile, limit 8), tighter-of-RAM/commit headroom.
+- `b445b356` — vodka `b6eba2c4` + `1b586687`: SetDefaultDllDirectories
+  process-local DLL search restriction + /DEPENDENTLOADFLAG build flag +
+  platform module (new); `94ca6b8c` core already carried by the fork's
+  process.rs Auto design (display-surface hunks not taken — upstream v5
+  launcher layout).

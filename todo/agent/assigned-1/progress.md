@@ -139,3 +139,17 @@ TableCache rides the single-flush CopyBatch/CardClock shapes). The pair
 stays deferred to a lane-M-reconciled session; taking it now would race
 an active lane. Moving to DRED trio (crash/stability P2) per priority
 order: crash > perf.
+
+## Session P-2 second batch (2026-12-21)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| 166e0677+03bb7da0+28398694 | cc5790fd | DRED trio combined; (String,bool) kept; dlssfg reap/before_resize sites absent in fork (documented) |
+| b79e623f | 67d48a46 | eligible half only; rt.rs BLOCKED-DEPS (a88725f) |
+| d3491718 | bfd4156a | refinements on the fork's #2997 warm-start; upstream's Pool/WarmStart struct rework not taken (fork rendezvous equivalent) |
+| b6eba2c4+1b586687 | b445b356 | dll_search.rs + build.rs flag + platform module; 94ca6b8c core already carried, display hunks not taken |
+
+Session totals so far (P-2): Reflex 7/7 + DRED 3 + b79e623f + d3491718 +
+launcher 2 = 13 upstream commits in 10 fork commits, all gates green.
+Remaining queue: wave4b tail (lane M check), 82200c5, a093b0d4, Wave C
+Submit chain, batches B–E.
