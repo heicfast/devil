@@ -1161,6 +1161,64 @@ mod tests {
     }
 
     #[test]
+    fn targeted_wakes_only_release_satisfied_split_dependencies() {
+        // (vodka 2a8ce1a, adapted: this fork's C waits only on its
+        // sync point; the A1 handoff is the fork's A2-side wait, so
+        // the A1 predicate is exercised by the parked-consumers test
+        // through the real signal path.)
+        for mode in [ThreeWaySync::Past46, ThreeWaySync::Past47, ThreeWaySync::Full] {
+            let mut g = LightProgress::new(1, true);
+            g.register(LightWait::Past46);
+            g.register(LightWait::C(mode));
+            g.past_46 = true;
+            assert_eq!(g.take_wakes(true), [true, mode == ThreeWaySync::Past46]);
+            g.register(LightWait::A);
+            g.past_47 = true;
+            assert_eq!(g.take_wakes(true), [false, mode == ThreeWaySync::Past47]);
+            g.a_done = true;
+            assert_eq!(g.take_wakes(true), [true, false]);
+            g.b_done = true;
+            assert_eq!(g.take_wakes(false), [false, mode == ThreeWaySync::Full]);
+            assert_eq!(g.take_wakes(true), [false, false]);
+        }
+    }
+
+    #[test]
+    fn targeted_wakes_handle_skipped_markers_and_epoch_changes_with_the_parts_parked() {
+        // (vodka 2a8ce1a, adapted: the parked pair is this fork's B
+        // (past_46 + 0x4e) and A2 (the A1 handoff wait).)
+        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
+        for reset in [false, true] {
+            let epoch = light_sync_reset_with(true, true);
+            light_claim_part_a1();
+            let b = std::thread::spawn(move || {
+                TLS_LIGHT_EPOCH.set(epoch);
+                light_wait_past_46();
+                light_wait_at_4e(2);
+            });
+            let a2 = std::thread::spawn(move || {
+                TLS_LIGHT_EPOCH.set(epoch);
+                light_wait_a1_for(std::time::Duration::from_secs(5))
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !LIGHT_SYNC.lock().unwrap().waiting.iter().all(Option::is_some) {
+                assert!(std::time::Instant::now() < deadline, "split consumers did not park");
+                std::thread::yield_now();
+            }
+            if reset {
+                light_sync_reset_with(false, true);
+            } else {
+                light_signal_past_46();
+                light_signal_part_a_done();
+                light_signal_a1();
+            }
+            b.join().unwrap();
+            assert!(a2.join().unwrap());
+        }
+        light_sync_reset(false);
+    }
+
+    #[test]
     fn task_yield_checks_cover_the_call_the_claim_and_the_sleep_tail() {
         // (vodka d16acab, adapted)
         let [caller, claim, tail] = &TASK_YIELD_CHECKS;
@@ -3626,9 +3684,88 @@ static A2_WAIT_US: AtomicU64 = AtomicU64::new(0);
 static PAST_47_FAST: AtomicBool = AtomicBool::new(true);
 static PART_A_DONE_FAST: AtomicBool = AtomicBool::new(true);
 static PART_B_DONE_FAST: AtomicBool = AtomicBool::new(true);
-// (epoch, past_46, past_47, part_a_done, part_b_done)
-static LIGHT_SYNC: (Mutex<(u64, bool, bool, bool, bool)>, Condvar) =
-    (Mutex::new((0, true, true, true, true)), Condvar::new());
+// A split has exactly one B and at most one C. A1's exit cannot
+// release B, and the earlier marker cannot release C in Past47 or
+// Full mode. Register the precise condition under the same mutex as
+// its publication (vodka 2a8ce1a, adapted: this fork's A1 state
+// stays in the A1_READY/A1_CLAIMED atomics).
+#[derive(Clone, Copy)]
+enum LightWait {
+    Past46,
+    A,
+    C(ThreeWaySync),
+    A1,
+}
+
+#[derive(Clone, Copy)]
+struct LightProgress {
+    epoch: u64,
+    past_46: bool,
+    past_47: bool,
+    a_done: bool,
+    b_done: bool,
+    targeted: bool,
+    waiting: [Option<LightWait>; 2],
+}
+
+impl LightProgress {
+    const fn new(epoch: u64, targeted: bool) -> Self {
+        Self {
+            epoch, past_46: false, past_47: false, a_done: false, b_done: false, targeted, waiting: [None; 2],
+        }
+    }
+
+    fn synced(&self, mode: ThreeWaySync) -> bool {
+        match mode {
+            ThreeWaySync::None | ThreeWaySync::Past46 => self.past_46,
+            ThreeWaySync::Past47 => self.past_47,
+            ThreeWaySync::Full => self.a_done && self.b_done,
+        }
+    }
+
+    fn register(&mut self, wait: LightWait) -> &'static Condvar {
+        if !self.targeted {
+            return &LIGHT_WAKE[0];
+        }
+        let index = usize::from(matches!(wait, LightWait::C(_) | LightWait::A1));
+        self.waiting[index] = Some(wait);
+        &LIGHT_WAKE[index]
+    }
+
+    fn take_wakes(&mut self, broadcast: bool) -> [bool; 2] {
+        if !self.targeted {
+            return [broadcast, false];
+        }
+        std::array::from_fn(|i| {
+            let ready = match self.waiting[i] {
+                Some(LightWait::Past46) => self.past_46,
+                Some(LightWait::A) => self.a_done,
+                // This fork's C waits only on its sync point: the A1
+                // ordering reaches it through A2's wait upstream.
+                Some(LightWait::C(mode)) => self.synced(mode),
+                Some(LightWait::A1) => A1_READY.load(Ordering::Acquire),
+                None => false,
+            };
+            if ready {
+                self.waiting[i] = None;
+            }
+            ready
+        })
+    }
+}
+
+static LIGHT_SYNC: Mutex<LightProgress> = Mutex::new(LightProgress::new(0, false));
+static LIGHT_WAKE: [Condvar; 2] = [const { Condvar::new() }; 2];
+
+fn publish_light(mut g: std::sync::MutexGuard<'_, LightProgress>, broadcast: bool) {
+    let wakes = g.take_wakes(broadcast);
+    drop(g);
+    for (wake, event) in wakes.into_iter().zip(&LIGHT_WAKE) {
+        if wake {
+            event.notify_all();
+        }
+    }
+}
 
 static ORIG_FREE_PHASE: AtomicUsize = AtomicUsize::new(0);
 static TITLE_TLS_INDEX: AtomicUsize = AtomicUsize::new(0);
@@ -3708,8 +3845,8 @@ fn light_signal_a1() {
         return;
     }
     // Synchronize with the predicate check before notifying a sleeping A2.
-    let _guard = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    LIGHT_SYNC.1.notify_all();
+    let g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    publish_light(g, true);
 }
 
 /// A worker is about to run Part A1 (four-way, vodka 186799e, adapted).
@@ -3743,13 +3880,13 @@ fn light_wait_a1_for(a1_cap: std::time::Duration) -> bool {
     let epoch = TLS_LIGHT_EPOCH.with(Cell::get);
     let deadline = std::time::Instant::now() + a1_cap;
     let mut timed_out = false;
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    while g.0 == epoch && !A1_READY.load(Ordering::Acquire) {
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    while g.epoch == epoch && !A1_READY.load(Ordering::Acquire) {
         if A1_CLAIMED.load(Ordering::Acquire) {
             // A worker has started A1: it signals at its exit however
             // long that takes, and A2 must not go on under it
             // (vodka 186799e, adapted).
-            g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+            g = g.register(LightWait::A1).wait(g).unwrap_or_else(|e| e.into_inner());
             continue;
         }
         // Only an A1 nobody has started is outstanding. The cap runs
@@ -3760,7 +3897,12 @@ fn light_wait_a1_for(a1_cap: std::time::Duration) -> bool {
             timed_out = true;
             break;
         }
-        g = LIGHT_SYNC.1.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        g = g.register(LightWait::A1).wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    if g.epoch == epoch {
+        // A waiter that went on by its cap leaves no stale order
+        // behind (vodka 2a8ce1a, adapted).
+        g.waiting[1] = None;
     }
     drop(g);
     A2_WAIT_US.fetch_add(light_prof_now_us().saturating_sub(start), Ordering::Relaxed);
@@ -3778,13 +3920,20 @@ fn light_wait_a1_for(a1_cap: std::time::Duration) -> bool {
 }
 
 fn light_sync_reset(wait_for_a1: bool) -> u64 {
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    g.0 = g.0.wrapping_add(1);
-    g.1 = false;
-    g.2 = false;
-    g.3 = false;
-    g.4 = false;
-    let epoch = g.0;
+    static TARGETED: OnceLock<bool> = OnceLock::new();
+    let targeted = *TARGETED.get_or_init(|| {
+        let on = parse_split_opt_in(std::env::var("LARP_SUBRENDER_TARGETED_WAKE").ok().as_deref());
+        tracing::info!(on, "subrender: targeted split wakes (LARP_SUBRENDER_TARGETED_WAKE)");
+        on
+    });
+    light_sync_reset_with(wait_for_a1, targeted)
+}
+
+fn light_sync_reset_with(wait_for_a1: bool, targeted: bool) -> u64 {
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    let epoch = g.epoch.wrapping_add(1);
+    let wakes = if g.targeted { g.waiting.map(|wait| wait.is_some()) } else { [true, false] };
+    *g = LightProgress::new(epoch, targeted);
     SPLIT_EPOCH.store(epoch, Ordering::Release);
     PAST_46_FAST.store(false, Ordering::Release);
     PAST_47_FAST.store(false, Ordering::Release);
@@ -3793,7 +3942,12 @@ fn light_sync_reset(wait_for_a1: bool) -> u64 {
     A1_READY.store(!wait_for_a1, Ordering::Release);
     A1_CLAIMED.store(false, Ordering::Release);
     // A waiter of an older epoch (none once the set has drained) must see it.
-    LIGHT_SYNC.1.notify_all();
+    drop(g);
+    for (wake, event) in wakes.into_iter().zip(&LIGHT_WAKE) {
+        if wake {
+            event.notify_all();
+        }
+    }
     epoch
 }
 
@@ -3801,9 +3955,9 @@ fn light_signal_past_46() {
     if PAST_46_FAST.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    g.1 = true;
-    LIGHT_SYNC.1.notify_all();
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    g.past_46 = true;
+    publish_light(g, true);
 }
 
 fn light_signal_past_47() {
@@ -3811,10 +3965,10 @@ fn light_signal_past_47() {
     if PAST_47_FAST.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    g.1 = true;
-    g.2 = true;
-    LIGHT_SYNC.1.notify_all();
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    g.past_46 = true;
+    g.past_47 = true;
+    publish_light(g, true);
 }
 
 fn light_signal_part_a_done() {
@@ -3823,20 +3977,20 @@ fn light_signal_part_a_done() {
     if PART_A_DONE_FAST.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    g.1 = true;
-    g.2 = true;
-    g.3 = true;
-    LIGHT_SYNC.1.notify_all();
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    g.past_46 = true;
+    g.past_47 = true;
+    g.a_done = true;
+    publish_light(g, true);
 }
 
 fn light_signal_part_b_done() {
     if PART_B_DONE_FAST.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    g.4 = true;
-    LIGHT_SYNC.1.notify_all();
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    g.b_done = true;
+    publish_light(g, true);
 }
 
 fn light_wait_past_46() {
@@ -3847,9 +4001,9 @@ fn light_wait_past_46() {
     let prof = lighting_prof_enabled();
     let time_wait = prof || a2_first_enabled();
     let start = time_wait.then(light_prof_now_us);
-    let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-    while g.0 == my_epoch && !g.1 {
-        g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+    let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    while g.epoch == my_epoch && !g.past_46 {
+        g = g.register(LightWait::Past46).wait(g).unwrap_or_else(|e| e.into_inner());
     }
     drop(g);
     if let Some(start) = start {
@@ -3875,16 +4029,9 @@ fn light_wait_part_c() {
     };
     if !ready_fast() {
         let my_epoch = TLS_LIGHT_EPOCH.with(Cell::get);
-        let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-        while g.0 == my_epoch
-            && !match mode {
-                ThreeWaySync::None => true,
-                ThreeWaySync::Past46 => g.1,
-                ThreeWaySync::Past47 => g.2,
-                ThreeWaySync::Full => g.3 && g.4,
-            }
-        {
-            g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+        let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+        while g.epoch == my_epoch && !g.synced(mode) {
+            g = g.register(LightWait::C(mode)).wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
     if t0 != 0 {
@@ -3899,9 +4046,9 @@ fn light_wait_at_4e(role: u8) {
     let t0 = if lighting_prof_enabled() { light_prof_now_us() } else { 0 };
     if !PART_A_DONE_FAST.load(Ordering::Acquire) {
         let my_epoch = TLS_LIGHT_EPOCH.with(Cell::get);
-        let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
-        while g.0 == my_epoch && !g.3 {
-            g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+        let mut g = LIGHT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+        while g.epoch == my_epoch && !g.a_done {
+            g = g.register(LightWait::A).wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
     if t0 != 0 {
