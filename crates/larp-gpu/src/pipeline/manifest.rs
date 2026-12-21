@@ -134,6 +134,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_THIN_TRACE_MS",
     "LARP_PSO_BIND_TRACE_US",
     "LARP_PSO_PREBIND",
+    // Serializes a PSO's first bind at run time. Pipelines and blobs are unchanged (#2624).
+    "LARP_PSO_FIRST_BIND_LOCK",
     "LARP_BG_ECORES",
     "LARP_PIPELINE_BANNER",
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
@@ -1760,7 +1762,7 @@ mod tests {
             "LARP_CAPTURE_FRAMES",
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
-            "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
+            "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND", "LARP_PSO_FIRST_BIND_LOCK",
             "LARP_FRAME_RATE", "LARP_FRAME_PACING", "LARP_FRAME_FLIP_CAP_ONLY", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS", "LARP_NEAR_THIN_OVER_BUDGET",
@@ -1809,7 +1811,7 @@ mod tests {
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_NR_DIRECT_LEGACY",
-            "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT",
+            "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_PSO_FIRST_BIND_LOCK",
             "LARP_SUBRENDER_TARGETED_WAKE", "LARP_SUBRENDER_LATE_PRODUCER",
         ] {
             for spelling in [key.to_owned(), key.replace("LARP_", "Larp_")] {
