@@ -102,3 +102,9 @@
 - **认领**（upstream 顺序，见 `todo/agent/assigned-4/roadmap.md` 与 `docs/UPSTREAM_GAP_2026-12-21.md` §A）：a88725f8 → 658fe2e9 → d9ea23e9 → 24754871 → b96831ad → 907360fa → 7b818221(verify-carried) → 8a34cee8(verify-carried) → c4a948a8 → 75441f26 → fcffdc13 → ae5890b5 → 2b493766 → 2898e858 → 6cf4b1bf → 1e913fe4。完成后按 docs-wave 规则带 fork 适配的 changelog 行（不带上游版本号 bump）。
 - 与 agent1-P2 的队列（Dec-18/19 窗口）无重叠；race 协议照旧。7b818221/8a34cee8 初步树内验证为 already-carried（remake_batch/read_records_batch 在树），将复核后记档。
 - 新 gap map：`docs/UPSTREAM_GAP_2026-12-21.md` — 全 321 提交窗口逐条判定 + 1000-commit 深查（上游总共 515 提交；fork 切点前 194 个为真祖先，0 缺失；Dec-14 的 61 个 launcher-ux 重设计提交判 EXCLUDED-LAUNCHER-REDESIGN/LINUX，仅触 launcher/ 与 linux/）。
+
+## 已认领（agent5 lane，2026-12-21，Dec-20/21 PR 波 + 最新 issue 窗口）
+- **认领范围**：上游 PR #4871–#4939（Dec-20/21 提交波，基于 da4549a7）+ 同窗口新开 issues（#4875+）。与 agent4（Dec-16 perf 波）、agent1-P2（Dec-18/19 窗口）无重叠。
+- **判定**（详见 docs/UPSTREAM_TRIAGE_2026-12-21B.md）：#4884 EXCLUDED-LINUX（Wine/DXVK 默认）；#4896 EXCLUDED-LINUX（vkd3d-proton wait 语义）；#4911 已识别 Wine 门控命中但机制供应商中立（VRAM governor），逐 hunk 审查后决定；其余 26 个 PR 无排除词命中。
+- **已落地**：PR #4929 → `1a5d5168`（uw-options.ini 不可读不覆盖，cherry-pick 全等）；PR #4939 → `4d5b33aa`（VSync/Allow tearing 互斥，launcher-v5 形状适配到 fork main.ts:3595，测试随行）。
+- **Race 协议**：每次 port 前 fetch origin；先落者胜；twin-drop 记档。
