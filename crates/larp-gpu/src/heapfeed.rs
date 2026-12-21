@@ -369,11 +369,13 @@ pub(crate) fn note_heap_scatter_failed() {
 }
 
 /// Use one switch for graphics scatter, drain scheduling and the gap default.
+/// Opt-in since vodka 27b881a4: the 1080q-60 bisects kept the copy-queue
+/// path ahead, so scatter now waits for an explicit `LARP_HEAP_SCATTER=1`.
 pub(crate) fn heap_scatter_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     let on = *ON.get_or_init(|| {
-        !std::env::var("LARP_HEAP_SCATTER")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+        std::env::var("LARP_HEAP_SCATTER")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
     });
     on && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
 }
