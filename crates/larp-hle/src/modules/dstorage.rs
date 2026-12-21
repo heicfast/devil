@@ -3499,6 +3499,7 @@ mod queue_tests {
         let denied = 0x8007_0005u32 as i32;
         for (first, last, expected, done, reclaims) in [
             (5, Ok(0), denied, 2, 0),
+            (1450, Err(1450), pressure, 3, 1),
             (1450, Err(5), denied, 3, 1),
             (1450, Ok(0), END_OF_FILE, 3, 1),
         ] {
