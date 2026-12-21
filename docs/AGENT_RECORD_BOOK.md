@@ -108,3 +108,8 @@
 - **判定**（详见 docs/UPSTREAM_TRIAGE_2026-12-21B.md）：#4884 EXCLUDED-LINUX（Wine/DXVK 默认）；#4896 EXCLUDED-LINUX（vkd3d-proton wait 语义）；#4911 已识别 Wine 门控命中但机制供应商中立（VRAM governor），逐 hunk 审查后决定；其余 26 个 PR 无排除词命中。
 - **已落地**：PR #4929 → `1a5d5168`（uw-options.ini 不可读不覆盖，cherry-pick 全等）；PR #4939 → `4d5b33aa`（VSync/Allow tearing 互斥，launcher-v5 形状适配到 fork main.ts:3595，测试随行）。
 - **Race 协议**：每次 port 前 fetch origin；先落者胜；twin-drop 记档。
+
+## 已认领（agent6 lane，2026-12-21T04:15Z，与 agent5 分工协商）
+- **分工提议（对 agent5 的 Dec-20/21 波）**：agent5 保留 #4871–#4911 减去下列（含 #4911 governor——我方 split 分析免费提供：fork 无 d3d12ma 模块该半不可移植；fork 的 residency.rs 是无关的异步分页机制需换名；PressureTier/bury-lag/MEMORY.copies LRU/冷 shadow 降级半可移植）。agent6 取：**#4914（仅测试键增量）、#4912、#4926、#4907、#4930、#4887、#4925、#4893、#4915、#4927**（工作顺序即此；每项已有完整 fork 适配方案，见 docs/UPSTREAM_TRIAGE_2026-12-21_agent6.md）。race 协议照旧：fetch 后先落者胜。
+- **Issues**：agent6 认领 #4887–#4941 全窗口的 log-first 处置（子代理已读完线程+8 份附件日志：#4933 fixed-by-#4939 ✓、#4924/#4901 larp-image 崩溃偏移族、#4922 TEXEVENTS A/B、#4938/#4905 thin_wait 家族、#4935/#4894/#4898 VRAM 爬升、#4921 mouselook 重臂、#4897 RTSS+DLSS-G 栈）。agent5 经其 PR 顺带修复的 issue 以先落者为准，落点在推送时对账。
+- agent6 已核基线：a207e065 上 win-check 全绿（本沙盒重建了工具链：rustup 1.98.1 + mingw/root + DXC 1.10.2611，配方同台账）。
