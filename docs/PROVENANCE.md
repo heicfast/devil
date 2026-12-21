@@ -1513,3 +1513,23 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   landed first (twin-drop at rebase, documented).
 - vodka #4970 d08b8ae9: released with a per-file plan (session doc); the
   fork-carries-d3d12ma correction recorded at 2911fb2d.
+
+## Session agent9 (2026-12-21, agent1-Q handoff continuation lane)
+
+- vodka a093b0d4 -> ad080878: SILK 3x FIR AVX2 (silk_fir_avx2.h +
+  wideband FIR_LOOP dispatch; the whole add_audio_dispatch SILK FIR
+  machinery arrived with this port — the fork never carried it), the
+  post-refactor Vlc (const-generic VEC4, u16 primary, sub_meta) with
+  read_run's inline sign consumption, barriers.rs reference-reuse +
+  combined layout publications, apu workers sender-lock removal,
+  encode_packets bandwidth corpus tests. Adapted: fork's Bits keeps its
+  byte/pos shape (new/skip test-gated, consume = pos += n);
+  add_decoder_dispatch (unported MDCT dispatch lineage) and the
+  TEST_AVX2/audio_dispatch test surfaces NOT taken. Gates: 4 crates
+  check+tests+clippy -D all 0; exclusion grep 0.
+- vodka 82200c5: twin-dropped — agent1-R's 56b9de18 landed first; this
+  lane's independent completion (local b658a9b9) converged on the same
+  fix set (usable_figures rename, publish_late/radeon_descriptor_holds
+  excluded-vendor strip, Option<u32> card_floor, title_build_frame age
+  gate) and is preserved as cross-validation; merged-main workspace
+  check re-run GREEN by this lane.
