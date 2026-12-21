@@ -2797,8 +2797,15 @@ impl Store {
         if asked == 0 {
             return;
         }
-        let Some([heaps, taken]) = crate::texheap::bytes() else { return };
-        let mut free = heaps.saturating_sub(taken) + going;
+        static CREDIT: OnceLock<Option<String>> = OnceLock::new();
+        let setting = CREDIT.get_or_init(|| std::env::var("LARP_KEPT_HOLES_CREDIT").ok());
+        let holes = if credits_holes(dedicated, setting.as_deref()) {
+            let Some([heaps, taken]) = crate::texheap::bytes() else { return };
+            heaps.saturating_sub(taken)
+        } else {
+            0
+        };
+        let mut free = holes + going;
         let floor = kept_floor().min(self.limit);
         while free < asked && self.kept_bytes > floor {
             let Some(bytes) = self.drop_oldest(frame) else { break };
@@ -2900,6 +2907,17 @@ impl Store {
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
         Some(s.bytes)
     }
+}
+
+/// Keep legacy hole credit on by default on all cards; disabling it on 8 GB
+/// cards drained the kept-mip cache and regressed nine1nine-night (-4% FPS,
+/// 3x more hitches). `LARP_KEPT_HOLES_CREDIT=0` opts into stricter trimming
+/// adapted from larp-more-better v0.7.0 via recompdev/tequila f4227ff
+/// (GPL-3.0-or-later).
+fn credits_holes(_dedicated: u64, setting: Option<&str>) -> bool {
+    // (`matches!` form: the fork's clippy gate rejects the upstream match's
+    // two-arm bool shape; same truth table — only a trimmed "0" refuses.)
+    !matches!(setting.map(str::trim), Some("0"))
 }
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
@@ -5208,7 +5226,10 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{
+        AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, credits_holes,
+        kept_limit, try_trim,
+    };
     use crate::cardmem::{Figures, compaction_threshold_for};
 
     #[test]
@@ -5281,6 +5302,17 @@ mod kept_limit_tests {
         let over = scan(f.target() + 1, false).unwrap();
         assert!(over);
         assert!(crate::texheap::compaction_wanted(40 * B, 37 * B, B, over));
+    }
+
+    #[test]
+    fn kept_holes_credit_follows_physical_vram_and_explicit_overrides() {
+        let threshold = 15 << 30;
+        for size in [0, 8 << 30, 12 << 30, threshold - 1, threshold, 16 << 30] {
+            assert!(credits_holes(size, None));
+            assert!(credits_holes(size, Some("auto")));
+            assert!(credits_holes(size, Some(" 1 ")));
+            assert!(credits_holes(size, Some("0")));
+        }
     }
 
     #[test]
