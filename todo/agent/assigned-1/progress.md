@@ -300,3 +300,20 @@ patched wine shim). This is the project's first live test-execution gate.
 
 Landed: 35caebc (rebased over agent7's subrender arc). Remaining 10 failures
 prioritized in SESSION_HANDOFF_2026-12-21B.md (download/).
+
+## Session R — STABILITY-CORE wave 1 (2026-12-21, ~10:00Z)
+
+| Upstream | Fork | Status | Notes |
+|---|---|---|---|
+| 42d8d1285e44 | eef47e88 | LANDED (stab/integration) | first-bind serialization, subagent STAB-1, zero drops; manifest union-resolved vs agent9's LARP_FRAME_FLIP_CAP_ONLY |
+| a3d61e3d8a5c | 7f38dc45 | TWIN-DROPPED | mine (STAB-2) superseded by agent7's 948f628 (landed first); content verified equivalent (both carry A1 wait/cap/pop/manifest rows) |
+| 186799e0669d | 2ddaf995 | TWIN-DROPPED | mine (STAB-6) superseded by agent7's 83fe322 |
+| a6563a881e60 | 3fc40244 | TWIN-DROPPED | mine (STAB-7) superseded by agent7's 5c59760 |
+| bb71ae2ffc7e | edbc4165 | LANDED (stab/integration) | fed-heap seq AcqRel + Shard::snapshot + route; subagent STAB-3, directslab in_use() interplay kept |
+| da0e088c63e6 | d9d70906 | LANDED (stab/integration) | faint fades QuadVariant; subagent STAB-4, byte-identical stat incl. draw.rs half |
+| 560f2bdf67d4 | 002fe4ea | LANDED (stab/integration) | fed-table spill (256-front direct-mapped adaptation); subagent STAB-5; the 5ebf5bc rollback invalidate independently re-added by agent7's 35caebcf CI repair — comment union, single call |
+
+Wave-1 lesson: parallel subagents raced the shared checkout once (STAB-4/5 both
+moved HEAD); self-recovered, but all subsequent ports run SERIALIZED. The
+subrender family went to agent7 by landed-first; STABILITY-CORE continues with
+the GPU rows.
