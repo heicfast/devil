@@ -1577,4 +1577,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "手动选择分辨率后，宽高比和界面会随之调整。",
   "Ultrawide options (uw-options.ini)": "超宽屏选项 (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "使用显示器原生分辨率及 uw-options.ini 中的视野和 HUD 选项。仅在分辨率设为“自动”时生效。",
+  "No effect while {0} is on.": "开启「{0}」时此项无效。",
 } satisfies Record<string, string>

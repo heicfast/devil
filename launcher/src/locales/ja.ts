@@ -1557,4 +1557,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "解像度を指定すると、アスペクト比と UI もそれに合わせて設定されます。",
   "Ultrawide options (uw-options.ini)": "ウルトラワイド設定 (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "画面のネイティブ解像度で、uw-options.ini の視野角と HUD の設定を使用します。解像度が「自動」の場合に適用されます。",
+  "No effect while {0} is on.": "「{0}」がオンの間は効果がありません。",
 } satisfies Record<string, string>

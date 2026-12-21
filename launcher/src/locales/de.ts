@@ -1377,4 +1377,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "Eine festgelegte Auflösung bestimmt auch Seitenverhältnis und Benutzeroberfläche.",
   "Ultrawide options (uw-options.ini)": "Ultrabreitbild-Optionen (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Native Bildschirmauflösung mit Sichtfeld- und HUD-Optionen aus uw-options.ini. Gilt bei Auflösung „Automatisch“.",
+  "No effect while {0} is on.": "Ohne Wirkung, solange {0} aktiv ist.",
 } satisfies Record<string, string>

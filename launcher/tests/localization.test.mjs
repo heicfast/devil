@@ -1089,3 +1089,42 @@ test('updater lines without a version are translated whole, never as a file name
   }
   await setLanguage('en', null)
 })
+test('VSync greys out Allow tearing without changing either saved choice (#4933)', async () => {
+  const field = key => launchFields.find(f => f.key === key)
+  const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
+  const names = ['renderLaunchFieldRow', 'getFieldDimState', 'launchChoiceLabel', 'isLaunchModified',
+    'handleLaunchInput', 'setLaunchOptionValue']
+  const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+  // Settings saved before the fix can carry both on.
+  const config = { launch: { vsync: true, allowTearing: true } }
+  const state = {
+    config, boot: { defaultLaunch: { vsync: false, allowTearing: true } }, launchFields, dualsenseFields, hdrSliderFields,
+    getLanguage, t, esc, tx: (...args) => esc(t(...args)), icons: {}, renderSwitch,
+    HTMLInputElement: class {}, isNvidiaGpu: () => false, settingValue: () => 'default',
+    refreshSettingsViewPreservingFocus() {}, saveConfig: async () => {},
+  }
+  runInNewContext(ts.transpileModule(functions.map(node => node.getText()).join('\n'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText, state)
+  const disabled = row => /<(?:select|input)\b[^>]* disabled>/.test(row)
+  const toggle = (key, checked) => state.handleLaunchInput(
+    Object.assign(new state.HTMLInputElement(), { type: 'checkbox', checked, reportValidity: () => true }), key)
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    const hint = esc(t('No effect while {0} is on.', t('VSync')))
+    for (const tearing of [true, false]) {
+      config.launch = { vsync: true, allowTearing: tearing }
+      const row = state.renderLaunchFieldRow(field('allowTearing'))
+      assert.ok(disabled(row) && row.includes(hint), code)
+      assert.ok(!disabled(state.renderLaunchFieldRow(field('vsync'))), code)
+      // Toggling VSync off re-enables Allow tearing with its saved choice intact.
+      toggle('vsync', false)
+      assert.deepEqual(config.launch, { vsync: false, allowTearing: tearing }, code)
+      const free = state.renderLaunchFieldRow(field('allowTearing'))
+      assert.ok(!disabled(free) && !free.includes(hint), code)
+      toggle('vsync', true)
+      assert.deepEqual(config.launch, { vsync: true, allowTearing: tearing }, code)
+    }
+  }
+  await setLanguage('en', null)
+})

@@ -1633,4 +1633,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "Выбранное вручную разрешение также определяет соотношение сторон и масштаб интерфейса.",
   "Ultrawide options (uw-options.ini)": "Настройки сверхширокого экрана (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Родное разрешение экрана с настройками угла обзора и интерфейса из uw-options.ini. Применяется при автоматическом выборе разрешения.",
+  "No effect while {0} is on.": "Не действует, пока включён параметр «{0}».",
 } satisfies Record<string, string>

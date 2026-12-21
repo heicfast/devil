@@ -423,6 +423,12 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
   }
+  // With VSync on, the runtime presents at sync interval 1 without the
+  // tearing flag (#4933). Keep the saved choice so it applies again once
+  // VSync is off.
+  if (key === 'allowTearing' && config.launch.vsync) {
+    return { disabled: true, offHint: t('No effect while {0} is on.', t('VSync')) }
+  }
   // Only Auto delegates the display size and the ini's options to the core
   // (vodka a1ef48f): an explicit resolution wins over the Ultrawide toggle.
   if (key === 'ultrawide' && config.launch.resolution !== 'default') {
@@ -3632,12 +3638,6 @@ async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
 
 function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean | number | null): void {
   Object.assign(config.launch, { [key]: value })
-  // VSync paces presents at the display refresh (Present(1, 0)) while Allow
-  // Tearing only applies at sync interval 0, so with both on the runtime
-  // always paces with VSync and the tearing toggle never takes effect (#4933).
-  // Keep the two presentation modes mutually exclusive.
-  if (key === 'vsync' && value === true) config.launch.allowTearing = false
-  else if (key === 'allowTearing' && value === true) config.launch.vsync = false
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? t('Resolution') : t(field?.label ?? key)
   const choice = field?.choices?.find(([id]) => id === String(value))

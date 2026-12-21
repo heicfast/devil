@@ -1377,4 +1377,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "Çözünürlüğü elle seçtiğinizde en boy oranı ve arayüz de buna göre ayarlanır.",
   "Ultrawide options (uw-options.ini)": "Ultra geniş ekran seçenekleri (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "Ekranın doğal çözünürlüğünü ve uw-options.ini dosyasındaki görüş alanı ve HUD seçeneklerini kullanır. Çözünürlük Otomatik olarak ayarlandığında geçerlidir.",
+  "No effect while {0} is on.": "{0} açıkken etkisi yoktur.",
 } satisfies Record<string, string>

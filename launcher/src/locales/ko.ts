@@ -1592,4 +1592,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "해상도를 직접 선택하면 화면 비율과 UI도 그에 맞춰 설정됩니다.",
   "Ultrawide options (uw-options.ini)": "울트라와이드 옵션 (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "디스플레이 기본 해상도에 uw-options.ini의 시야각 및 HUD 옵션을 적용합니다. 해상도를 자동으로 설정했을 때만 적용됩니다.",
+  "No effect while {0} is on.": "{0} 옵션이 켜져 있으면 효과가 없습니다.",
 } satisfies Record<string, string>

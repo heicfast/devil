@@ -289,30 +289,19 @@ test('Frame Warp stays an unmanaged [picture] experiment the launcher neither di
 })
 
 
-test('VSync and Allow tearing stay mutually exclusive (#4933)', () => {
+test('VSync and Allow tearing: the setter writes plainly; the UI layer keeps them from stacking (#4933)', () => {
   const app = launcher(nvidia, {})
   const launch = { vsync: false, allowTearing: true }
-  const writes = []
   Object.assign(app, {
     hardwarePending: false, config: { launch }, launchFields: [],
-    saveConfig: async () => { writes.push({ ...launch }) }, refreshSettingsViewPreservingFocus() {},
+    saveConfig: async () => {}, refreshSettingsViewPreservingFocus() {},
   })
-  // The runtime paces with VSync whenever LARP_VSYNC is set, so turning VSync
-  // on must clear the tearing toggle that could never take effect anyway.
+  // The saved choice is kept when VSync goes on: the launch field's dim rule
+  // (getFieldDimState, ported with vodka PR #4969) greys Allow tearing out
+  // while VSync is on, and the tearing choice applies again once it is off.
   app.setLaunchOptionValue('vsync', true)
   assert.equal(launch.vsync, true)
-  assert.equal(launch.allowTearing, false)
-  assert.deepEqual(writes.at(-1), { vsync: true, allowTearing: false })
-  // Turning Allow tearing back on turns VSync off instead of stacking both.
-  app.setLaunchOptionValue('allowTearing', true)
-  assert.equal(launch.vsync, false)
-  assert.equal(launch.allowTearing, true)
-  assert.deepEqual(writes.at(-1), { vsync: false, allowTearing: true })
-  // Turning one off leaves the other's choice untouched.
+  assert.equal(launch.allowTearing, true, 'saved choice preserved for when VSync goes off')
   app.setLaunchOptionValue('vsync', false)
-  assert.equal(launch.vsync, false)
-  assert.equal(launch.allowTearing, true)
-  app.setLaunchOptionValue('allowTearing', false)
-  assert.equal(launch.allowTearing, false)
-  assert.deepEqual(writes.at(-1), { vsync: false, allowTearing: false })
+  assert.deepEqual(launch, { vsync: false, allowTearing: true })
 })

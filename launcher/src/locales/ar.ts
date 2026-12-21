@@ -1377,4 +1377,5 @@ export default {
   "An explicit resolution sets aspect and UI itself.": "تحديد الدقة يضبط نسبة العرض إلى الارتفاع وواجهة المستخدم تلقائيًا.",
   "Ultrawide options (uw-options.ini)": "خيارات الشاشة فائقة العرض (uw-options.ini)",
   "Native display size with FOV/HUD options from uw-options.ini. Applies with Resolution set to Auto.": "دقة الشاشة الأصلية مع خيارات مجال الرؤية وواجهة اللعب من uw-options.ini. تُطبّق عند ضبط الدقة على «تلقائي».",
+  "No effect while {0} is on.": "لا تأثير له أثناء تشغيل {0}.",
 } satisfies Record<string, string>
