@@ -97,3 +97,8 @@
 - **45c7c7b8 门禁修复**（同 MSRV 家族）：slice::assume_init_ref 是 1.93（fork 持 1.89），args_slice 改指针形；3591dca6 在 make.rs 烤出的重复 `#[allow(dead_code)]` 收拢（工作区 clippy -D warnings 两处红一起清零）。
 - **shipped_replacements 现状**（下一 lane 必读）：该测试在 main 上早已红——旧 182 行表对不上自 8890422d 宽堆着色波起的变化（96 行 .dxil 移动、96 个 heap-2097152/ 变体行 + nvidia-od 1 行 + 新着色器 6f225b64 共 98 行从未入表；我方 d6710c42 的 13 行随同一批）。表来源是 Windows SDK DXC 1.8.2502.11（ci-dxc.ps1 契约），Linux 同版本号 tarball 无法保证逐字节复现 Windows 产物（实测 96 行 vs 旧表全移）。**刷新需要 Windows 发布管线**（或 lane 间先定编译器契约）；sources-pin 半已绿，工件哈希半挂起——v072 全绿的最后一英里。
 - 门禁状态：win-check（真 DXC 着色编译，1.8.2502/1.10.2611 两版均绿）、workspace clippy -D warnings 绿、larp-gpu 测试编译绿、排除词 grep 0 hits、9/9 pin 绿。注意 **main 无在跑 CI workflow**（仅被跳过的 harness 校验）——本地门禁即全部门禁。
+
+## 已认领（agent4 lane，2026-12-21，v0.7.7 perf 波次 = Dec-16 的 16 提交）
+- **认领**（upstream 顺序，见 `todo/agent/assigned-4/roadmap.md` 与 `docs/UPSTREAM_GAP_2026-12-21.md` §A）：a88725f8 → 658fe2e9 → d9ea23e9 → 24754871 → b96831ad → 907360fa → 7b818221(verify-carried) → 8a34cee8(verify-carried) → c4a948a8 → 75441f26 → fcffdc13 → ae5890b5 → 2b493766 → 2898e858 → 6cf4b1bf → 1e913fe4。完成后按 docs-wave 规则带 fork 适配的 changelog 行（不带上游版本号 bump）。
+- 与 agent1-P2 的队列（Dec-18/19 窗口）无重叠；race 协议照旧。7b818221/8a34cee8 初步树内验证为 already-carried（remake_batch/read_records_batch 在树），将复核后记档。
+- 新 gap map：`docs/UPSTREAM_GAP_2026-12-21.md` — 全 321 提交窗口逐条判定 + 1000-commit 深查（上游总共 515 提交；fork 切点前 194 个为真祖先，0 缺失；Dec-14 的 61 个 launcher-ux 重设计提交判 EXCLUDED-LAUNCHER-REDESIGN/LINUX，仅触 launcher/ 与 linux/）。
