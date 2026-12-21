@@ -3496,6 +3496,7 @@ mod queue_tests {
 
     #[test]
     fn archive_pressure_is_bounded_and_other_errors_pass_through() {
+        let pressure = 0x8007_05aau32 as i32;
         let denied = 0x8007_0005u32 as i32;
         for (first, last, expected, done, reclaims) in [
             (5, Ok(0), denied, 2, 0),
