@@ -5,6 +5,7 @@
 //! - Normals + packed roughness (`RGBA16F`, `oct24` decoded + normalized, `1 - gloss`)
 //! - Optional hit distance (`R16F`, resampled from half-res reflection hit distance)
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use smallvec::SmallVec;
@@ -126,21 +127,64 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((flags & 1u) != 0u) {
         uint2 hit_size;
         hit_in.GetDimensions(hit_size.x, hit_size.y);
-        hit_out[id.xy] = hit_in[min(id.xy * hit_size / uint2(width, height), hit_size - 1)];
-    }
-    if ((flags & 2u) != 0u) {
-        float3 c = color_in[id.xy].rgb;
-        float3 safe = all(isfinite(c)) ? max(c, 0.0) : float3(0.0, 0.0, 0.0);
-        float luma = dot(safe, float3(0.2126, 0.7152, 0.0722));
-        reactive_out[id.xy] = saturate((luma - 4.0) / 12.0) * 0.85;
+        float hit_val = 0.0;
+        if (hit_size.x == width && hit_size.y == height) {
+            float h = hit_in[id.xy];
+            hit_val = (isfinite(h) && h > 0.0) ? min(h, 65504.0) : 0.0;
+        } else {
+            float2 f = (float2(id.xy) + 0.5) * float2(hit_size) / float2(width, height) - 0.5;
+            int2 p0 = int2(floor(f));
+            float2 t = saturate(f - float2(p0));
+            int2 hi = int2(hit_size) - 1;
+            int2 c00 = clamp(p0, int2(0, 0), hi);
+            int2 c10 = clamp(p0 + int2(1, 0), int2(0, 0), hi);
+            int2 c01 = clamp(p0 + int2(0, 1), int2(0, 0), hi);
+            int2 c11 = clamp(p0 + int2(1, 1), int2(0, 0), hi);
+            float raw00 = hit_in[c00];
+            float raw10 = hit_in[c10];
+            float raw01 = hit_in[c01];
+            float raw11 = hit_in[c11];
+            bool ok00 = isfinite(raw00) && raw00 > 0.0;
+            bool ok10 = isfinite(raw10) && raw10 > 0.0;
+            bool ok01 = isfinite(raw01) && raw01 > 0.0;
+            bool ok11 = isfinite(raw11) && raw11 > 0.0;
+            float h00 = ok00 ? min(raw00, 65504.0) : 0.0;
+            float h10 = ok10 ? min(raw10, 65504.0) : 0.0;
+            float h01 = ok01 ? min(raw01, 65504.0) : 0.0;
+            float h11 = ok11 ? min(raw11, 65504.0) : 0.0;
+            float w00 = ok00 ? (1.0 - t.x) * (1.0 - t.y) : 0.0;
+            float w10 = ok10 ? t.x * (1.0 - t.y) : 0.0;
+            float w01 = ok01 ? (1.0 - t.x) * t.y : 0.0;
+            float w11 = ok11 ? t.x * t.y : 0.0;
+            float wsum = w00 + w10 + w01 + w11;
+            hit_val = (wsum > 1e-5) ? (h00 * w00 + h10 * w10 + h01 * w01 + h11 * w11) / wsum : 0.0;
+        }
+        hit_out[id.xy] = hit_val;
     }
     float4 normal_texel = normals_in[id.xy];
     float3 albedo = albedo_in[id.xy].rgb;
     float3 specular = specular_in[id.xy].rgb;
-    if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {
+    bool unwritten = !any(normal_texel) && !any(albedo) && !any(specular);
+    if ((flags & 2u) != 0u) {
+        // The title stores un-exposed physical HDR radiance in color_in (pre_exposure=1.0;
+        // bright interiors and daylight easily exceed luma 4..50 on normal lit surfaces and
+        // glossy reflections). Never mark G-buffer geometry reactive from raw luminance, or
+        // DLSS-RR discards temporal history directly on bright reflective floors.
+        float reactive = 0.0;
+        if (unwritten) {
+            float3 c = color_in[id.xy].rgb;
+            float3 safe = all(isfinite(c)) ? max(c, 0.0) : float3(0.0, 0.0, 0.0);
+            float luma = dot(safe, float3(0.2126, 0.7152, 0.0722));
+            reactive = saturate((luma - 16.0) / 48.0) * 0.5;
+        }
+        reactive_out[id.xy] = reactive;
+    }
+    if (unwritten) {
         albedo_out[id.xy] = float4(UNWRITTEN, UNWRITTEN, UNWRITTEN, 1.0);
         specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
-        normals_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        // Packed roughness lives in .w; 1.0 (fully diffuse) prevents DLSS-RR
+        // from treating sky/unwritten edges as mirror-smooth surfaces.
+        normals_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
         return;
     }
 #if OCT24
@@ -245,10 +289,47 @@ impl Made {
     }
 }
 
+/// Something made once on a thread of its own, for callers that must not
+/// wait for it. The conversion pass is first asked for on one of the title's
+/// threads, and the driver can take longer to make its pipeline than the
+/// title's watchdog (30 s) allows.
+struct Behind<T> {
+    asked: AtomicBool,
+    made: OnceLock<Result<T, String>>,
+}
+
+impl<T: Send + Sync + 'static> Behind<T> {
+    const fn new() -> Behind<T> {
+        Behind { asked: AtomicBool::new(false), made: OnceLock::new() }
+    }
+
+    /// What `make` made, or why it failed (a panic is a failure too); `None`
+    /// until it is done. The first call starts it, and no call waits for it.
+    fn get(&'static self, make: impl FnOnce() -> Result<T, String> + Send + 'static) -> Option<&'static Result<T, String>> {
+        if let Some(made) = self.made.get() {
+            return Some(made);
+        }
+        if !self.asked.swap(true, Ordering::Relaxed)
+            && let Err(e) = std::thread::Builder::new()
+                .name("larp-rr-convert".into())
+                .spawn(move || {
+                    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+                    _ = self.made.set(made.unwrap_or_else(|_| Err("panicked while being made".to_owned())));
+                })
+        {
+            _ = self.made.set(Err(format!("no thread to make it on: {e}")));
+        }
+        None
+    }
+}
+
+/// The pass for `kinds`. An error until it is made, so DLSS SR upscales
+/// meanwhile ([`super::gather`]).
 fn made(device: &ID3D12Device, kinds: Kinds) -> Result<&'static Made, String> {
-    static MADE: OnceLock<Result<(Kinds, Made), String>> = OnceLock::new();
-    let entry = MADE.get_or_init(|| {
-        let res = Made::new(device, kinds).map(|m| (kinds, m));
+    static MADE: Behind<(Kinds, Made)> = Behind::new();
+    let device = device.clone();
+    let entry = MADE.get(move || {
+        let res = Made::new(&device, kinds).map(|m| (kinds, m));
         match &res {
             Ok(_) => tracing::info!(?kinds, "Ray Reconstruction: G-buffer conversion pass ready"),
             Err(why) => tracing::warn!("Ray Reconstruction: conversion pass failed: {why}"),
@@ -256,9 +337,10 @@ fn made(device: &ID3D12Device, kinds: Kinds) -> Result<&'static Made, String> {
         res
     });
     match entry {
-        Ok((k, m)) if *k == kinds => Ok(m),
-        Ok((k, _)) => Err(format!("compiled for {k:?}, asked for {kinds:?}")),
-        Err(why) => Err(why.clone()),
+        None => Err("G-buffer conversion pass still being made".to_owned()),
+        Some(Ok((k, m))) if *k == kinds => Ok(m),
+        Some(Ok((k, _))) => Err(format!("compiled for {k:?}, asked for {kinds:?}")),
+        Some(Err(why)) => Err(why.clone()),
     }
 }
 
@@ -519,6 +601,18 @@ fn targets(device: &ID3D12Device, size: [u32; 2], want: [bool; 2]) -> Result<Out
     .map_err(|e| format!("failed creating {}x{} RR guide textures: {e}", size[0], size[1]))
 }
 
+fn concrete_format(fmt: DXGI_FORMAT) -> DXGI_FORMAT {
+    match fmt {
+        DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        DXGI_FORMAT_R32G32B32A32_TYPELESS => DXGI_FORMAT_R32G32B32A32_FLOAT,
+        DXGI_FORMAT_R10G10B10A2_TYPELESS => DXGI_FORMAT_R10G10B10A2_UNORM,
+        DXGI_FORMAT_R8G8B8A8_TYPELESS => DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_R32_TYPELESS => DXGI_FORMAT_R32_FLOAT,
+        DXGI_FORMAT_R16_TYPELESS => DXGI_FORMAT_R16_FLOAT,
+        _ => fmt,
+    }
+}
+
 /// Writes the conversion's views into slot `slot` of `heap`, a null view
 /// for an output not made this frame (the shader's writes to it go
 /// nowhere); the slot's start for the root table.
@@ -546,9 +640,9 @@ fn make_views(
         for (i, input) in inputs.iter().enumerate() {
             device.CreateShaderResourceView(input.texture, Some(&srv(view_format(input))), at(i));
         }
-        let hit_format = hit.map_or(DXGI_FORMAT_R32_FLOAT, |h| h.GetDesc().Format);
+        let hit_format = hit.map_or(DXGI_FORMAT_R32_FLOAT, |h| concrete_format(h.GetDesc().Format));
         device.CreateShaderResourceView(hit, Some(&srv(hit_format)), at(4));
-        let color_format = color.map_or(FORMAT, |c| c.GetDesc().Format);
+        let color_format = color.map_or(FORMAT, |c| concrete_format(c.GetDesc().Format));
         device.CreateShaderResourceView(color, Some(&srv(color_format)), at(5));
         for (i, (output, guide)) in outputs.iter().zip(GUIDES).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -626,6 +720,39 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_conversion_pass_is_made_behind_and_never_waited_for() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        static SLOT: Behind<u32> = Behind::new();
+        let (release, held) = mpsc::channel::<()>();
+        let (done, finished) = mpsc::channel();
+        // A driver that answers only once the caller has gone on: a caller
+        // that waited for it would time out here.
+        let first = SLOT.get(move || {
+            done.send(held.recv_timeout(Duration::from_secs(5)).is_ok()).unwrap();
+            Ok(7)
+        });
+        assert!(first.is_none(), "nothing is made yet");
+        // Asked again meanwhile: not made twice, not waited for.
+        assert!(SLOT.get(|| panic!("made twice")).is_none());
+        release.send(()).unwrap();
+        assert!(finished.recv().unwrap(), "the first caller waited for the pass");
+        assert_eq!(SLOT.made.wait(), &Ok(7));
+        assert_eq!(SLOT.get(|| panic!("made twice")), Some(&Ok(7)));
+
+        // A failure is kept, not tried again every frame.
+        static FAILED: Behind<u32> = Behind::new();
+        assert!(FAILED.get(|| Err("refused".to_owned())).is_none());
+        assert_eq!(FAILED.made.wait(), &Err("refused".to_owned()));
+        assert_eq!(FAILED.get(|| panic!("made twice")), Some(&Err("refused".to_owned())));
+
+        // A panic is told like a failure, not left "still being made".
+        static PANICKED: Behind<u32> = Behind::new();
+        assert!(PANICKED.get(|| panic!("on purpose")).is_none());
+        assert_eq!(PANICKED.made.wait(), &Err("panicked while being made".to_owned()));
+    }
 
     #[test]
     fn convert_hlsl_compiles_for_default_kinds() {
