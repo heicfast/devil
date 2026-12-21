@@ -2185,10 +2185,11 @@ pub(crate) fn placed_textures() -> u64 {
 }
 
 /// The textures made for placed views ([`PLACED_TEXTURES`], kept for the
-/// run): how many of them have a host copy, and those copies' bytes by the
-/// title's footprint. For the card memory summary, in every build: this
-/// table only grows, and the line shows by how much. (vodka #3630,
-/// adapted to the fork's (address, description-words) table.)
+/// run): how many of them have a host copy, and the bytes the host gave
+/// those copies, their twins and the twins' planes — as `Textures` counts
+/// them, not the title's footprint (vodka #3630 adapted + #4907's
+/// accounting fix). For the card memory summary, in every build: this
+/// table only grows, and the line shows by how much.
 pub(crate) fn placed_census() -> [u64; 2] {
     let placed = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = [0u64, 0];
@@ -2198,12 +2199,20 @@ pub(crate) fn placed_census() -> [u64; 2] {
             continue;
         }
         let r = resource(this);
-        if r.host.made.get().is_some() {
+        if let Some(made) = r.host.made.get() {
             out[0] += 1;
-            out[1] += footprint(&r.desc).map_or(0, |f| f.size);
+            out[1] += made_bytes(made);
         }
     }
     out
+}
+
+/// The bytes the host gives a texture's host copy, its twin and the twin's
+/// plane (if made), as recorded when each was made — what `Textures` counts
+/// for it, which the title's own footprint can diverge from on packed
+/// depth-stencil twins (vodka PR #4907).
+fn made_bytes((host, twin): &Made) -> u64 {
+    host.bytes + twin.as_ref().map_or(0, |t| t.colour.bytes + t.plane.as_ref().map_or(0, |p| p.bytes))
 }
 
 /// The host GPU's copy of a title resource, if it has one: made now if
