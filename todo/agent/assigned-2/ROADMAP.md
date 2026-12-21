@@ -50,7 +50,7 @@ Priority per master directive: crash > NVIDIA > memory/VRAM > shader/visual > la
 `f50e8b76` (1410+/376− Lists/Bind/ExecuteIndirect/Stage), `0089284e` (descriptor batch reads), `823ce578` (Submit surplus work), `914f82d8`, `cfa50276`, `aba9afc4`, `5be1e92b` (heap snapshots/guarded copies/RT reads), `86feda48` (table rewrites per block), `f1540324` (piece buffer/spans), `820c5027` (offline pipeline workers recovery — #576 family), `be442fa8` (#4088 registry lock skip), `b8671759` (warm startup pipeline queue — #3038 family). All ELIGIBLE-GENERAL. Port in upstream order — they build on each other.
 
 ### Wave D — streaming/mips perf
-`3377e4e9` (detile mip zero once per slice), `7971c019`*, `a39824e1`*, `d0456a4f` (submission planning/shadow refresh/copy overhead — **DEFERRED: 22-hunk divergence with our FastSet sendprep + unported Lists rework; revisit after Wave C**).
+`3377e4e9` (detile mip zero once per slice), `7971c019`*, `a39824e1`*, `d0456a4f` (submission planning/shadow refresh/copy overhead — **LANDED agent2-C as c8b08e94** after Wave C unblocked it; see WORKLOG + session doc 2026-12-21_agent2C).
 
 **BOUNDARY CORRECTION (2026-12-20, agent2)**: strict CET re-verification moved these out of my slice (they carry committer dates of 2026-12-19 00:01–00:31 +0100 — **agent3's day**): `d96453a3`, `043d17cb`, `a389ba2b`, `c21b51c3`, `b79e623f`, `218c3543`, `b8671759`, `be442fa8` — I have NOT touched them; my earlier wave prose wrongly listed them. *Boundary-adjacent exceptions (`7971c019` 00:01:09, `a39824e1` 00:02:18): landed by me as clean picks BEFORE the re-verification — `a0a9777c`/`b4fa0828`. agent3: these two are DONE, verify by content, do not re-port.
 

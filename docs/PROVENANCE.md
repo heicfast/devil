@@ -1533,3 +1533,41 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   excluded-vendor strip, Option<u32> card_floor, title_build_frame age
   gate) and is preserved as cross-validation; merged-main workspace
   check re-run GREEN by this lane.
+
+## Session agent2-C (2026-12-21, day-2 closeout + fresh-issue triage)
+
+- `c8b08e94` — vodka `d0456a4f`: submission-planning, shadow-refresh and
+  streaming-copy overhead reduction, adapted to the fork's shapes.
+  Kept: sendprep `Prefix::take(need_reads)` (prefix read joins skipped
+  once no suffix can write title bytes; `last_title_write` rposition),
+  inline `check_sent` passes `true`, hosts SmallVec<8>, REPORT-only
+  counts, `Call.sends/prepared` SmallVecs, LIVE first/last timestamps;
+  queue `submit_cut` holds the `held` guard only when a pipelined prefix
+  detaches below, `release_held` drops the WAITING recheck that raced the
+  same removals, `drain_held` SmallVec clones; shadow `joined()` and
+  texevents `union()` in-place `dedup_by`, `CopyRuns` SmallVec<4> through
+  the stale-plan paths (fork's `Tracked` struct param kept), the
+  `Shadow::update` single busy/outside/free computation (three
+  `busy.clone()`s removed), by-size single-view `cut()` skip, pieces/
+  group/jobs/fed SmallVecs, `Fed.layout` as `Arc<Layout>` with
+  layout-keyed footprints cache, `feed`/`feed_made` IntoIterator + array
+  call sites; dstorage `start_read`'s probe no longer folds per-lane
+  waiting (publish_pressure remaining+1 feeds the fork's 5-arg
+  `ReadBoost::for_read`; upstream's `guard` arg not carried),
+  `Lanes::submit` returns `reads_waiting()` (bool), new
+  `Scheduler::submit_explicit` gates the worker broadcast — the empty
+  wake skip is upstream's adaptation of recompdev/tequila v0.3.0
+  (49973e7, GPL-3.0) after larp-more-better (GPL-3.0-or-later), carried
+  with its attribution note — plus the five submit-wake tests/helpers
+  (sleeping-worker test adapted from upstream's 3-arg `start_for` to the
+  fork's 2-arg), `execute()`'s Decoded-entry write-then-share path with
+  `store.keep_shared` (Arc share, full retained capacity still charged),
+  `Entry::fill(&self)`, store `Payload::{Owned,Shared}` + drop-before-
+  release. Not carried (design, documented in the commit message):
+  upstream's PlanScratch thread-local summaries retention + `summarize()`
+  re-shape + line copies into scratch — this fork's sendprep keeps the
+  whole-pass line borrow (zero copies, the plan_with comment anticipated
+  vodka's wave-1 scratch) and the quick_weight fast path; the paired
+  upstream test drops with it. Fork design also won on upstream-parent's
+  `object_made` `note_published()` line (the fork routes publication
+  through `mips_changed`) and on texevents' 3-tuple `with_runs`.
