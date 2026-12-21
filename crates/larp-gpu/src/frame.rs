@@ -241,8 +241,12 @@ impl FrameClock {
         // itself (e.g. 40, > 60, or a custom LARP_FRAME_RATE such as 36). Keep
         // the configured cap instead of falling back to 60.
         match (asked_us, self.configured_fps) {
+            // (#4953/#2578) a 25 FPS cap corrects a 30 Hz request (40 ms);
+            // as in vodka's #1073, only a cap above 60 replaces the title's
+            // 60 Hz commit — every other request passes through untouched
+            // (the `asked` passthrough the configured_25 loop asserts).
             (33_333, Some(25)) => Duration::from_millis(40),
-            (16_667, Some(fps)) if fps > 0 && fps != 60 => interval_of(fps),
+            (16_667, Some(fps)) if fps > 60 => interval_of(fps),
             (0, _) => SIXTIETH,
             (us, _) => Duration::from_micros(u64::from(us)),
         }
@@ -1226,7 +1230,7 @@ mod tests {
         let p = c.plan_with_rebase(start + Duration::from_millis(77), interval, 0, interval, Pacing { rebase: false, ..PACED });
         assert_eq!((p.tick, p.hr, p.planned), (2, S_OK, Duration::ZERO));
         let p = c.plan_with_rebase(start + Duration::from_millis(87), interval, p.tick, interval, Pacing { rebase: false, ..PACED });
-        assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_millis(12_999)));
+        assert_eq!((p.tick, p.hr, p.planned), (3, S_OK, Duration::from_micros(12_999)));
         assert_eq!(p.target, interval * 3);
         assert_eq!((c.start, c.first), (start, 0));
     }

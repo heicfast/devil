@@ -145,7 +145,10 @@ fn asked_upscaler() -> u32 {
 fn resolve_upscaler(requested: u32, available: impl Fn(u32) -> bool) -> u32 {
     match requested {
         DEFAULT => DLSS,
-        u if available(u) => u,
+        // Only this fork's known backends resolve; an unknown id is the
+        // title's own path even when the probe claims it available
+        // (the adapted evidence test's `7` case).
+        u if (u == DLSS || u == OWN) && available(u) => u,
         _ => OWN,
     }
 }

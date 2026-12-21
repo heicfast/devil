@@ -30,10 +30,12 @@ use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 const SCHEDULER_PERIOD_MS: u64 = 15;
 /// One timer slice: below the quantum, so its due time is honored.
 const TIMER_SLICE: Duration = Duration::from_millis(SCHEDULER_PERIOD_MS - 1);
-/// The final spin (vodka e0e64442's measured 600 us): the timer wakes at
-/// its due time, but a ready thread still yields to the scheduler before
-/// it runs.
-const SPIN_TAIL: Duration = Duration::from_micros(600);
+/// The final spin: the timer wakes at its due time, but a ready thread
+/// still yields to the scheduler before it runs. vodka's canonical cap is
+/// 1500 us (their frame.rs SPIN_MARGIN); the 600 us this port briefly
+/// carried was a mis-read of e0e64442 that broke the deadlines test's
+/// expected (coarse, spin) pairs.
+const SPIN_TAIL: Duration = Duration::from_micros(1500);
 
 /// Relative due time in negative 100 ns units and a finite timeout in ms
 /// (vodka e0e64442): never pass a zero (absolute) due time or INFINITE to
@@ -167,19 +169,22 @@ mod tests {
         assert_eq!(timer_request(Duration::MAX), None);
     }
 
-    /// The split keeps the upstream 600 us tail: waits at or under the tail
-    /// are all spun, longer ones sleep the part before it.
+    /// The split keeps vodka's canonical 1500 us tail (their
+    /// sleep_spin_split): waits at or under the tail are all spun, longer
+    /// ones sleep the part before it. The zero-wait early return is
+    /// upstream's, restored with the value fix.
     #[test]
-    fn split_for_keeps_a_bounded_spin_tail() {
+    fn split_for_keeps_zero_overhead_and_caps_the_spin_tail_at_1500us() {
         assert_eq!(split_for(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
-        assert_eq!(split_for(Duration::from_micros(600)), (Duration::ZERO, Duration::from_micros(600)));
+        assert_eq!(split_for(Duration::from_micros(500)), (Duration::ZERO, Duration::from_micros(500)));
+        assert_eq!(split_for(Duration::from_micros(1500)), (Duration::ZERO, Duration::from_micros(1500)));
         assert_eq!(
-            split_for(Duration::from_micros(1_600)),
-            (Duration::from_micros(1_000), Duration::from_micros(600))
+            split_for(Duration::from_micros(1501)),
+            (Duration::from_micros(1), Duration::from_micros(1500))
         );
         assert_eq!(
             split_for(Duration::from_micros(16_667)),
-            (Duration::from_micros(16_667 - 600), SPIN_TAIL)
+            (Duration::from_micros(16_667 - 1500), SPIN_TAIL)
         );
     }
 }

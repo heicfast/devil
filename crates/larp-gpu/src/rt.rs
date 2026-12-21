@@ -4942,6 +4942,29 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             l4.ResourceBarrier(&pre_barriers[..pre_len]);
             l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
         }
+if let Some(post) = clone_post {
+            // The destination UAV barrier above orders CLONE before the query.
+            // PostBuild is itself CPU mapped, just like the normal build path.
+            // SAFETY: both resources are held through reset and the one qword
+            // belongs solely to this clone, including on replay.
+            unsafe {
+                l4.ResourceBarrier(&[transition(
+                    &post.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                )]);
+                l4.EmitRaytracingAccelerationStructurePostbuildInfo(
+                    &D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
+                        DestBuffer: post.resource.GetGPUVirtualAddress(),
+                        InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
+                    },
+                    &[gpu],
+                );
+                l4.ResourceBarrier(&[transition(
+                    &post.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                )]);
+            }
+            l.hold(Box::new(post));
+        }
+
         if let (Some(f), Some(r)) = (&from_range, &range) {
             let copies = &ready.copies;
             copies.copy.bind(l);
