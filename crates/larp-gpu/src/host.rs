@@ -25,6 +25,7 @@ use crate::heapfeed::heap_scatter_enabled as heap_scatter_on;
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod hitch_detail;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -9125,6 +9126,9 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
     note_hitch_us(HITCH_GPU_WAIT, us);
+    if let Some(t) = hitch_detail::enabled() {
+        t.relay(why, us);
+    }
     crate::hitch::note(crate::hitch::What::Card, us);
 }
 
@@ -13279,8 +13283,13 @@ let cmd: ID3D12CommandList = list.cast()?;
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::Begin);
         // One submission at a time from preparation to copy-back: snapshots
         // and the ranges shaders write are per host copy, not per submission.
+        let detail = hitch_detail::enabled();
+        let waiting = (detail.is_some() && submit.submitted.is_none()).then(std::time::Instant::now);
         let mut submitted = submit.submitted.unwrap_or_else(|| self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
         let locked = std::time::Instant::now();
+        if let (Some(t), Some(begin)) = (detail, waiting) {
+            t.locked(locked - begin);
+        }
         crate::cardmem::placeline::mover();
         crate::submitzones::to(crate::submitzones::Place::Plan);
         let was_working = working(true);
@@ -13527,6 +13536,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             }
             SUBMIT_RANGES.set(ranges);
         }
+        let setup_done = detail.map(|_| (std::time::Instant::now(), settled));
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
         // Where groups of `lists` end ([`Host::send_groups`]).
@@ -13671,6 +13681,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             self.settle(&mut submitted, WHY_MOST);
             settled += settling.elapsed();
         }
+        let refreshed = detail.map(|_| (std::time::Instant::now(), settled));
         // The pieces' uploads (`crate::pieces`): ahead of everything of
         // this submission.
         crate::submitzones::to(crate::submitzones::Place::PiecesSend);
@@ -13779,6 +13790,9 @@ let cmd: ID3D12CommandList = list.cast()?;
             list.finish_pending_close();
         }
         let prepared = std::time::Instant::now();
+        if let (Some(t), Some(initial), Some(refreshed)) = (detail, setup_done, refreshed) {
+            t.preparation(started, initial, refreshed, prepared, submit.late);
+        }
         // What the lists touch, kept with the flight for the other queue's
         // work while they may run; the lists behind the other queue's
         // flights they need. (Every signal of a host queue is made under the
@@ -13850,6 +13864,9 @@ let cmd: ID3D12CommandList = list.cast()?;
                 debug_assert!(runs.iter().all(|l| !matches!(*l.close_state(), closing::State::Closing(_))));
                 self.send_groups(&mut submitted, submit.queue, &lists, &ends)
             });
+            if let Some(t) = detail {
+                t.sent(prepared.elapsed());
+            }
             cut_executed.fire();
             self.card_sent(queue);
             lists.clear();
@@ -13916,7 +13933,6 @@ let cmd: ID3D12CommandList = list.cast()?;
             let prep_us = (prepared - started).saturating_sub(settled).as_micros() as u64;
             SUBMISSION_US[0].fetch_add(prep_us, Ordering::Relaxed);
             note_hitch_us(HITCH_PREP, prep_us);
-        crate::hitch::note(crate::hitch::What::Prepared, prep_us);
             crate::hitch::note(crate::hitch::What::Prepared, prep_us);
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
@@ -14077,6 +14093,9 @@ let cmd: ID3D12CommandList = list.cast()?;
         SUBMISSION_US[1].fetch_add(gpu_us, Ordering::Relaxed);
         note_hitch_us(HITCH_PREP, prep_us);
         note_hitch_us(HITCH_GPU_WAIT, gpu_us);
+        if let Some(t) = detail {
+            t.synchronous(gpu_us);
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
             let pipelines: std::collections::BTreeSet<String> = runs
@@ -18046,6 +18065,7 @@ impl Meter {
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
         let thresh = hitch_threshold_us();
+        let detail = hitch_detail::enabled().map(|t| t.take());
         let [copies, back] = if thresh != 0 {
             [
                 self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
@@ -18090,6 +18110,22 @@ impl Meter {
                     stood_for = tracing::field::display(crate::hitch::kinds_text(&spent)),
                     "hitch: frame interval exceeded threshold"
                 );
+                if let Some(sample) = detail {
+                    let [lock, setup, refresh, send, queue] = sample.phases;
+                    tracing::warn!(
+                        dt_ms = format_args!("{:.1}", f64::from(dt_us) / 1e3),
+                        submit_lock_ms = format_args!("{lock:.2}"),
+                        prep_setup_ms = format_args!("{setup:.2}"),
+                        prep_refresh_ms = format_args!("{refresh:.2}"),
+                        prep_send_ms = format_args!("{send:.2}"),
+                        async_submit_ms = format_args!("{queue:.2}"),
+                        sync_submit_ms = format_args!("{:.2}", sample.synchronous_ms),
+                        relay_wait_ms = format_args!("{:.2}", sample.relay_ms),
+                        top_relay_reason = sample.largest_reason,
+                        top_relay_ms = format_args!("{:.2}", sample.largest_ms),
+                        "submission detail for long frame"
+                    );
+                }
                 #[cfg(feature = "diagnostics")]
                 if let Some([(title_count, title_us), (null_count, null_us)]) = fence_waits {
                     tracing::warn!(
