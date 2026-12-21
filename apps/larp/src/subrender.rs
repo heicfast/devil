@@ -1951,7 +1951,7 @@ extern "system" fn run_phases(list: usize, b: usize, c: usize, d: usize) -> u64 
     // credit) -- so it is the applied count that is reported, not the
     // effect (vodka 60eb7f5, adapted).
     let biases = LATE_PRODUCER_BIASES.get();
-    if biases != before && (before == 0 || biases % 120 == 0) {
+    if biases != before && (before == 0 || biases.is_multiple_of(120)) {
         tracing::info!(run, late_producer_biases = biases, "subrender: applied late producer weight bias");
     }
     result
