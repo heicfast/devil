@@ -565,7 +565,7 @@ fn start_raw_input_thread() {
                     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
                 };
                 use windows_sys::Win32::UI::Input::{
-                    RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices,
+                    RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE, RegisterRawInputDevices,
                 };
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
                     CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE,
@@ -649,12 +649,62 @@ fn start_raw_input_thread() {
                 }
                 RAW_THREAD_ACTIVE.store(true, Ordering::Release);
                 let _ = tx.send(Ok(()));
+                let mut armed = true;
                 let mut msg: MSG = unsafe { std::mem::zeroed() };
                 // SAFETY: blocking message loop dedicated solely to our hidden raw-input window.
                 while unsafe { GetMessageW(&mut msg, hwnd, 0, 0) } > 0 {
                     if msg.message == WM_TIMER && msg.wParam == RAW_OWNER_TIMER {
-                        if !raw_mouse_still_ours(hwnd) {
-                            break;
+                        if armed {
+                            if raw_mouse_still_ours(hwnd) {
+                                continue;
+                            }
+                            // Hand the mouse back without a fight (upstream
+                            // #4921): unregister ours and keep watching on
+                            // the timer, so the dedicated thread can take the
+                            // mouse back when the taker releases it instead of
+                            // staying on the frame-rate window pump for the
+                            // rest of the session.
+                            armed = false;
+                            RAW_THREAD_ACTIVE.store(false, Ordering::Release);
+                            // Let the fallback register on the game window
+                            // again (it only registers on a change).
+                            RAW_WINDOW.store(0, Ordering::Relaxed);
+                            let gone = RAWINPUTDEVICE {
+                                usUsagePage: 0x01,
+                                usUsage: 0x02,
+                                dwFlags: RIDEV_REMOVE,
+                                hwndTarget: std::ptr::null_mut(),
+                            };
+                            // SAFETY: removes this process's mouse registration; no window needed.
+                            if unsafe { RegisterRawInputDevices(&gone, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
+                                tracing::warn!(
+                                    error = %std::io::Error::last_os_error(),
+                                    "mouse aiming: could not hand the raw mouse back; the dedicated raw-input thread stops"
+                                );
+                                break;
+                            }
+                            tracing::info!(
+                                "mouse aiming: raw mouse handed to the taker; the dedicated thread keeps watching to take it back"
+                            );
+                        } else if registered_raw_devices()
+                            .as_deref()
+                            .map(|devices| should_take_back(mouse_owner(devices, hwnd), RAW_WINDOW.load(Ordering::Relaxed) as *mut std::ffi::c_void))
+                            .unwrap_or(false)
+                        {
+                            let rid = RAWINPUTDEVICE {
+                                usUsagePage: 0x01,
+                                usUsage: 0x02,
+                                dwFlags: RIDEV_INPUTSINK,
+                                hwndTarget: hwnd,
+                            };
+                            // SAFETY: (re-)registers this process's mouse raw input to our window.
+                            if unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) } != 0 {
+                                armed = true;
+                                RAW_THREAD_ACTIVE.store(true, Ordering::Release);
+                                tracing::info!(
+                                    "mouse aiming: the taker released the raw mouse; the dedicated raw-input thread took it back"
+                                );
+                            }
                         }
                         continue;
                     }
@@ -770,6 +820,18 @@ fn raw_mouse_still_ours(ours: *mut std::ffi::c_void) -> bool {
         ),
     }
     false
+}
+
+/// Whether a disarmed dedicated thread should take the raw mouse back
+/// (upstream issue #4921: the taker released it, or only the fallback's own
+/// game-window registration holds it — taking back replaces that, same
+/// process). A foreign taker still holding the mouse is never fought.
+fn should_take_back(owner: MouseOwner, fallback: *mut std::ffi::c_void) -> bool {
+    match owner {
+        MouseOwner::Ours => false,
+        MouseOwner::Unregistered => true,
+        MouseOwner::Other(h) => h != 0 && h == fallback as usize,
+    }
 }
 
 /// A window message for the look: when the dedicated raw-input thread is not
@@ -1813,7 +1875,22 @@ unsafe fn install_menus(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, window_class};
+    use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, should_take_back, window_class};
+
+
+    #[test]
+    fn the_disarmed_thread_takes_the_mouse_back_only_from_its_own_fallback() {
+        // Upstream #4921: after a title component took the raw mouse, the
+        // dedicated thread handed it back and then never re-armed, leaving
+        // mouse look on the frame-rate window pump for the whole session.
+        let game = 0x7ff8_1234_0000usize as *mut std::ffi::c_void;
+        let foreign = 0x7ff9_0000_1000usize as *mut std::ffi::c_void;
+        assert!(!should_take_back(MouseOwner::Ours, game), "already ours");
+        assert!(should_take_back(MouseOwner::Unregistered, game), "taker released");
+        assert!(should_take_back(MouseOwner::Other(game as usize), game), "only our own fallback holds it");
+        assert!(!should_take_back(MouseOwner::Other(foreign as usize), game), "a foreign taker is never fought");
+        assert!(!should_take_back(MouseOwner::Other(0), game), "a focus-following taker is never fought");
+    }
 
     #[test]
     fn slow_camera_ticks_still_receive_recent_motion() {
