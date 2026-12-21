@@ -89,3 +89,11 @@
 - **竞速对账**：另一条 session-O lane 已把 0e53bc9 的 4 文件半（431d21fb）+ 12b43975（5b3b296d）+ 测试修复（e14f602d）落在 origin/main。我的 4 文件孪生在 rebase 中放弃，**我的独有贡献 = dlssfg.rs 半（他们 BLOCKED-DEPS 的第五文件）**，作为 `10ca4f95` 落地推送：Presenting 流消费 Gate 机器（Bind 槽在 run 提交时绑定 fence 值、reap 走 finish_private、missed_upscale 走 clear_view、host.rs 提交点走 finish_direct）。0e53bc9 至此全闭环。
 - **d6d5bbf9 未取（下一个会话首选）**：cherry-pick 尝试后中止——7+9+3+1+1+1 冲突（reflex.rs 的 PHASE 位掩码 API vs 上游 Frames/present_prepare/call_begin/call_end/finish 五段式重构；frame.rs 的 flip-clock；dlssfg/host/streamline/manifest 各有小冲突）。上游形状已读透：Frames{paced/presenting/present_marked/present_done}，`submit_end_before_pace→present_prepare→present_call_begin(_end)→present_finish` 序列，markers_opt 默认关。我们的 PHASE/submitted()/present_call<R>/present_end(frame) 旧面需要整体替换成五段式。排除检查：全 commit 仅 1 处 FSR 注释提及，无功能性 AMD/Linux 内容。
 - CI：10ca4f95 已推送（larp-gpu lib check+clippy -D 0、tests 编译绿、31 个预存 --tests lint 与 origin/main 基线核对无误新增）。
+
+
+## 会话 O（2026-12-21，override：CI 修复专项）
+- e503e7e8 + e90308bd/850d0cb3（twin）：dstorage pressure 变基拆对 → 编译门禁绿
+- 1b479012：22 个运行期失败中的 16 个（5 根因：SPIN_TAIL 600→1500µs、12_999 millis→micros、interval arm2 >60 guard、rt copied() PostBuild 块从 82200c5 恢复、resolve_upscaler known-ids 门）
+- 剩 6 个已定位 panic 行号（见 SESSION_O_RECORDBOOK §二），修法=对比 port origin
+- **release tag 顺序：等 CI 全绿 → git tag v<next> && push → 确认 Release workflow 启动**
+- CI 门禁教训：必须含运行期（编译门禁漏了全部 22 个）；本地复现配方在记录簿 §四（gnu target + -j1 + exclude larp-opus；GNU ld 单遍解析使 larp-opus 本地链接假红，MSVC CI 无此问题，勿改 build.rs）
