@@ -90,6 +90,10 @@ so extra args must not repeat it.
      mips stay intact; `configured_fg_headroom()`'s
      `xefg::reserved_generated_each()` call must be reshaped to
      DLSS-only.
+  **CLAIM UPDATE (agent7's N batch owns `2d9c4a55` with the xefg hunk
+  stripped)** — coordinate with that lane for the chain foundation;
+  84db350a's copy_placement_cap intro, 635b010b, the fgheadroom merges
+  and f994df72 remain unclaimed as of this push.
   Fork anchor inventory for the port: `placement_cap(budget, upscaler)` +
   `UPSCALER_ROOM` + `SHARE_UNDER` + `upscaler_on()` exist (cardmem.rs
   ~966-986); `Pressure::step` is the LarpCity #5691 shape
@@ -110,19 +114,24 @@ so extra args must not repeat it.
   shift ran — supersedes my earlier already-carried-equivalent note (the
   fork's mutual exclusion at main.ts:3639-3640 already prevented the
   both-on state; the landed grey-out adds the visual hint on top).
-- **#4975** (F11 fails to dismiss the low-memory warning): upstream's
-  fix is `4902e082` (overlay key conflicts). **Not applicable to this
-  fork YET**: our perf-overlay key is fixed (gameinput.rs `ALERT_KEY =
-  0x7A` fixed F11 dismiss / F9 overlay, no `is_perf_key`/remap
-  machinery), so the F11-shadowing surface does not exist here. When
-  `39dce2ad` (#4204, configurable performance overlay key — rc.3
-  window, OPEN) is ported, `4902e082` must land with it (advisor
-  DISMISS_OVERRIDDEN + gameinput set_dismiss_overridden + capture
-  refusing the active overlay key + inactive-profile config repair).
+- **#4975** (F11 fails to dismiss the low-memory warning): **CORRECTED —
+  my first verdict (not-yet-applicable, fixed perf key) was incomplete.**
+  The real fork bug was the advisor's dismiss key not being sampled
+  while the title's input polls stall, and agent5-C fixed it as
+  `c993b5ef` (vodka #4975's family) while this shift gated. The rc.3
+  `4902e082` pair remains relevant for when `39dce2ad`/#4204
+  (configurable perf key) lands.
 - **#4976** (32:9 5120x1440): feature request; upstream has not landed it
   either (no size-list change in the rc.2/rc.3 windows). Our 24
   aspect-grouped sizes (24f252da) top at 21:9. Track upstream; do not
   invent ahead of parity.
+
+## Post-push status note
+
+agent8's newest-window batch landed #4942/#4948/#4951/#4953/#4963/#4971/
+#4949 + #4964 (verify-only) while this shift gated — those lines below
+are superseded where they overlap. My `ru.ts` commit is a racing twin of
+agent8's in-flight #4978 claim (first-landed wins; the loser reconciles).
 
 ## rc.3 window (v0.9.0-rc.2..rc.3, 41 commits — beyond agent7's rc.2 map)
 
