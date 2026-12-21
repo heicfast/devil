@@ -1220,6 +1220,13 @@ impl WorkerSlot {
     }
 }
 
+/// Whether a worker between recordings may spin with `spinning` others at it.
+/// Never at a raised priority: it would keep a title thread off a processor.
+/// Asked of the slot, as the OS may have refused to lower the worker.
+fn may_spin(worker: &WorkerSlot, spinning: usize) -> bool {
+    spinning < SPINNERS_MOST && !worker.is_boosted()
+}
+
 static WORKER_SLOTS: [WorkerSlot; MOST_THREADS] = [const { WorkerSlot::new() }; MOST_THREADS];
 
 struct OwnerGuard<'a> {
@@ -1995,9 +2002,8 @@ fn start() {
                             ready = held(&READY);
                             continue;
                         }
-                        // Once per recording, and never raised: a spin must not
-                        // keep a title thread off a processor.
-                        if std::mem::take(&mut expecting) && !capped && !asleep_raised && ready.spinning < SPINNERS_MOST {
+                        // Once per recording.
+                        if std::mem::take(&mut expecting) && !capped && may_spin(&WORKER_SLOTS[slot], ready.spinning) {
                             let us = spin.next(spin_most);
                             if us != 0 {
                                 ready.spinning += 1;
@@ -4564,9 +4570,25 @@ mod scheduler_tests {
         }
         assert!(burnt <= 64 + 32 + 16 + 8 + 100 * Spin::LEAST, "{burnt} us");
         // One success after a rest and it grows again.
-        while spin.next(64) == 0 {}
+        assert!((0..100).any(|_| spin.next(64) != 0));
         spin.ended(true, 64);
         assert_eq!(spin.next(64), 2 * Spin::LEAST);
+    }
+
+    /// With `LARP_THIN_PRIORITY_HOLD=0` a worker is lowered before it spins,
+    /// but the OS may refuse.
+    #[test]
+    fn spin_never_runs_at_a_priority_the_os_would_not_lower() {
+        let slot = WorkerSlot::new();
+        assert!(may_spin(&slot, 0));
+        assert!(!may_spin(&slot, SPINNERS_MOST));
+        let ep = slot.begin_recording();
+        assert!(slot.boost_if_epoch_with(ep, true, |_, _, _| true));
+        slot.end_recording();
+        assert!(!slot.ensure_normal_with(|_, _, _| false));
+        assert!(!may_spin(&slot, 0), "still raised");
+        assert!(slot.ensure_normal_with(|_, _, _| true));
+        assert!(may_spin(&slot, 0));
     }
 
     #[test]
