@@ -2175,6 +2175,36 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     finish_failure(host, (text, removed))
 }
 
+/// A failed operation or a fence reading UINT64_MAX can report removal
+/// before the device query does. Prefer the device's more specific reason
+/// (vodka 166e0677).
+#[cold]
+pub(crate) fn fail_hr(code: windows::core::HRESULT, what: std::fmt::Arguments) -> ! {
+    // Never start or wait for device initialization from a failure handler.
+    let Some(host) = HOST.get().and_then(|h| h.as_ref().ok()) else {
+        finish_failure(None, (what.to_string(), false));
+    };
+    // SAFETY: a plain query on the published device.
+    let status = unsafe { host.device.GetDeviceRemovedReason() };
+    let reason = status.err().or_else(|| match code {
+        DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_HUNG | DXGI_ERROR_DEVICE_RESET | DXGI_ERROR_DRIVER_INTERNAL_ERROR =>
+            Some(windows::core::Error::from_hresult(code)),
+        _ => None,
+    });
+    let text = what.to_string();
+    let details = if let Some(reason) = reason {
+        let mut text = format!("{text}; device removed: {reason}");
+        // Appended after the DRED and submission notes (vodka 28398694):
+        // the launcher reads the reason from the end of the line.
+        let dred = host.removal_report(&[]);
+        text.push_str(&dred);
+        (text, true)
+    } else {
+        (text, false)
+    };
+    finish_failure(Some(host), details)
+}
+
 fn failure_details(
     mut text: String, reason: Option<impl std::fmt::Display>, context: impl FnOnce() -> String,
 ) -> (String, bool) {
@@ -2199,6 +2229,55 @@ fn signal_result<T, E: std::fmt::Display, D: std::fmt::Display>(
             let text = format!("a submission sent ahead could not be followed by a signal ({e})");
             fatal(failure_details(text, status(), context))
         }
+    }
+}
+
+/// One DRED walk per removal: a concurrent or recursive reporter must
+/// never start a second walk or wait unboundedly (vodka 03bb7da0,
+/// adapted to the fork's (String, bool) failure shape).
+struct DredGate {
+    owner: AtomicU32,
+    finished: AtomicBool,
+}
+
+const DRED_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
+
+impl DredGate {
+    const fn new() -> Self {
+        Self { owner: AtomicU32::new(0), finished: AtomicBool::new(false) }
+    }
+
+    fn report<T>(
+        &self, timeout: std::time::Duration, collect: impl FnOnce() -> String, finish: impl FnOnce(String) -> T,
+    ) -> T {
+        let thread = thread_id();
+        // Claim with a single atomic operation, without taking a lock on the failure path.
+        let Err(owner) = self.owner.compare_exchange(0, thread, Ordering::Relaxed, Ordering::Relaxed) else {
+            struct Writer<'a>(&'a AtomicBool);
+            impl Drop for Writer<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Release);
+                }
+            }
+            let _writer = Writer(&self.finished);
+            let data = collect();
+            // Publish before walking other diagnostics or waiting for driver dumps.
+            tracing::error!("device removal: DRED{data}");
+            return finish(data);
+        };
+        // A failing thread may hold a lock needed by the driver's query
+        // (#2752). Never wait indefinitely or wait on our own report.
+        let start = std::time::Instant::now();
+        while !self.finished.load(Ordering::Acquire) {
+            if owner == thread {
+                return finish("; DRED already in progress on this thread".into());
+            }
+            if start.elapsed() >= timeout {
+                return finish("; timed out waiting for DRED on another thread".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        finish("; another thread handled DRED".into())
     }
 }
 
@@ -3429,7 +3508,7 @@ impl SubmissionTail<'_> {
                 let closed = unsafe { small.1.Close() }.and_then(|()| small.1.cast());
                 match closed {
                     Ok(list) => lists.push(Some(list)),
-                    Err(e) => fail(format_args!("the submission prelude did not close ({e})")),
+                    Err(e) => fail_hr(e.code(), format_args!("the submission prelude did not close ({e})")),
                 }
                 keep_small_for(compute, number, small, Vec::new());
             }
@@ -5418,7 +5497,7 @@ impl HeapScatter {
         let value = self.sent.load(Ordering::Relaxed) + 1;
         // SAFETY: our graphics queue and the scatter fence.
         if let Err(e) = unsafe { host.queues[crate::queues::GRAPHICS].Signal(&self.fence, value) } {
-            fail(format_args!("heap scatter could not be followed by a signal ({e})"));
+            fail_hr(e.code(), format_args!("heap scatter could not be followed by a signal ({e})"));
         }
         self.sent.store(value, Ordering::Relaxed);
     }
@@ -5434,7 +5513,7 @@ impl HeapScatter {
         if unsafe { self.fence.GetCompletedValue() } < value
             && let Err(e) = unsafe { host.copy_queue.Wait(&self.fence, value) }
         {
-            fail(format_args!("the copy queue could not wait for heap scatter ({e})"));
+            fail_hr(e.code(), format_args!("the copy queue could not wait for heap scatter ({e})"));
         }
         self.waited.store(value, Ordering::Relaxed);
     }
@@ -8523,7 +8602,7 @@ fn relay_worker() {
                 let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
                 let Some(n) = landable(&fences, completed) else {
                     drop(line);
-                    fail(format_args!("device removed while checking relay fences ({completed:?})"));
+                    fail_hr(DXGI_ERROR_DEVICE_REMOVED, format_args!("device removed while checking relay fences ({completed:?})"));
                 };
                 if n == 0 {
                     // The first thing is a flight the card has not run.
@@ -9671,7 +9750,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             })()
         };
         if let Err(e) = sent {
-            fail(format_args!("readback objects' bytes could not be sent up ({e})"));
+            fail_hr(e.code(), format_args!("readback objects' bytes could not be sent up ({e})"));
         }
         if ahead {
             self.card_sent(crate::queues::GRAPHICS);
@@ -9849,7 +9928,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             })
         };
         if let Err(e) = recorded {
-            fail(format_args!("heap scatter could not be sent on the graphics queue ({e})"));
+            fail_hr(e.code(), format_args!("heap scatter could not be sent on the graphics queue ({e})"));
         }
         if ahead {
             self.card_sent(crate::queues::GRAPHICS);
@@ -9927,7 +10006,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             })
         };
         if let Err(e) = sent {
-            fail(format_args!("copies could not be sent on the copy queue ({e})"));
+            fail_hr(e.code(), format_args!("copies could not be sent on the copy queue ({e})"));
         }
         keep_copy(number, (lease, list));
         for (counter, count) in COPY_COUNTS.iter().zip(counts) {
@@ -9948,7 +10027,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             let value = self.copy_sent.load(Ordering::Acquire) + 1;
             // SAFETY: our queue and its fence.
             if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
-                fail(format_args!("the copy queue's fence could not be signalled ({e})"));
+                fail_hr(e.code(), format_args!("the copy queue's fence could not be signalled ({e})"));
             }
             self.copy_sent.store(value, Ordering::Release);
             COPY_COUNTS[COPY_SIGNAL_COUNT].fetch_add(1, Ordering::Relaxed);
@@ -9980,7 +10059,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         // SAFETY: our queue and the copy queue's fence, at a value whose
         // signal is on the copy queue.
         if let Err(e) = self.with_queue(queue, |q| unsafe { q.Wait(&self.copy_fence, value) }) {
-            fail(format_args!("a host queue could not be told to wait for the copy queue ({e})"));
+            fail_hr(e.code(), format_args!("a host queue could not be told to wait for the copy queue ({e})"));
         }
         COPY_WAITS[1].fetch_add(1, Ordering::Relaxed);
         crate::cardzones::behind(queue, crate::cardzones::WAIT_COPY);
@@ -10158,7 +10237,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                 })()
             };
             if let Err(e) = sent {
-                fail(format_args!("the texture events' uploads could not be sent ({e})"));
+                fail_hr(e.code(), format_args!("the texture events' uploads could not be sent ({e})"));
             }
             for (h, _) in &textures {
                 h.set_sent(number);
@@ -10429,7 +10508,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             })()
         };
         if let Err(e) = sent {
-            fail(format_args!("the mip handles' copies could not be sent ({e})"));
+            fail_hr(e.code(), format_args!("the mip handles' copies could not be sent ({e})"));
         }
         for s in &seen {
             s.hosted.drained();
@@ -10571,7 +10650,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             })()
         };
         if let Err(e) = sent {
-            fail(format_args!("the texture events' uploads into texture objects could not be sent ({e})"));
+            fail_hr(e.code(), format_args!("the texture events' uploads into texture objects could not be sent ({e})"));
         }
         if ahead {
             self.card_sent(crate::queues::GRAPHICS);
@@ -11011,7 +11090,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                 })()
             };
             if let Err(e) = recorded {
-                fail(format_args!("host copies in the card's memory could not be brought up to date ({e})"));
+                fail_hr(e.code(), format_args!("host copies in the card's memory could not be brought up to date ({e})"));
             }
             self.card_sent(crate::queues::GRAPHICS);
             used.push((false, sync));
@@ -11051,7 +11130,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                 })()
             };
             if let Err(e) = recorded {
-                fail(format_args!("copies between host copies on the card could not be sent ({e})"));
+                fail_hr(e.code(), format_args!("copies between host copies on the card could not be sent ({e})"));
             }
             self.card_sent(crate::queues::GRAPHICS);
             used.push((false, sync));
@@ -11180,7 +11259,7 @@ let cmd: ID3D12CommandList = list.cast()?;
             };
             match recorded {
                 Ok(list) => plan.check = list,
-                Err(e) => fail(format_args!("the compare of host copies in the card's memory could not be recorded ({e})")),
+                Err(e) => fail_hr(e.code(), format_args!("the compare of host copies in the card's memory could not be recorded ({e})")),
             }
             if let Some(check) = check {
                 plan.lists.push((true, check));
@@ -11471,7 +11550,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         };
         let after = match ran {
             Ok(after) => after,
-            Err(e) => fail(format_args!("what shaders wrote to the card's memory could not be fetched ({e})")),
+            Err(e) => fail_hr(e.code(), format_args!("what shaders wrote to the card's memory could not be fetched ({e})")),
         };
         // This fetch may bring bytes of flights in the air now: their own
         // slots are older than what it puts in the CPU's side there
@@ -11698,11 +11777,12 @@ let cmd: ID3D12CommandList = list.cast()?;
                     // first unfinished flight names it, [`wait_card`].)
                     say_flights(&flight_snapshot(&flights, 3), "landing at the removal", true);
                     let runs: Vec<&HostList> = flights.iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect();
+                    let dred = self.removal_report(&runs);
                     fail(format_args!(
                         "host GPU device removed after {} submissions sent ahead of {} lists{}{}",
                         flights.len(),
                         runs.len(),
-                        self.removal_data(&runs),
+                        dred,
                         last_notes(&runs)
                     ));
                 }
@@ -11905,7 +11985,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                 })()
             };
             if let Err(e) = ran {
-                fail(format_args!("what shaders wrote to the card's memory could not be fetched ({e})"));
+                fail_hr(e.code(), format_args!("what shaders wrote to the card's memory could not be fetched ({e})"));
             }
             {
                 use crate::shadow::CARD_STATS;
@@ -11971,7 +12051,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         if let Err(e) = self.with_queue(queue, |q| unsafe {
             q.Wait(&self.fences[crate::queues::other(queue)], value)
         }) {
-            fail(format_args!("a host queue could not be told to wait for the other ({e})"));
+            fail_hr(e.code(), format_args!("a host queue could not be told to wait for the other ({e})"));
         }
         waited[queue] = value;
         crate::queues::waited(queue, why);
@@ -12203,7 +12283,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         }
         match self.signal(submitted, crate::queues::GRAPHICS) {
             Ok(value) => self.sends_at.store(value, Ordering::Release),
-            Err(e) => fail(format_args!("the sends to the graphics queue could not be followed by a signal ({e})")),
+            Err(e) => fail_hr(e.code(), format_args!("the sends to the graphics queue could not be followed by a signal ({e})")),
         }
     }
 
@@ -12246,7 +12326,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         let value = self.tiles_sent.load(Ordering::Relaxed) + 1;
         // SAFETY: our queue and a fence of ours.
         if let Err(e) = self.with_queue(crate::queues::GRAPHICS, |q| unsafe { q.Signal(&self.tiles_fence, value) }) {
-            fail(format_args!("the tile mappings' fence could not be signalled on the graphics queue ({e})"));
+            fail_hr(e.code(), format_args!("the tile mappings' fence could not be signalled on the graphics queue ({e})"));
         }
         self.tiles_sent.store(value, Ordering::Relaxed);
     }
@@ -12273,7 +12353,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         // SAFETY: our queue and a fence of ours, at a value whose signal is
         // on the graphics queue.
         if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
-            fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
+            fail_hr(e.code(), format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
     }
@@ -12400,7 +12480,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         // SAFETY: our queue and the relay's fence, at a value whose signal
         // is on the graphics queue.
         if let Err(e) = unsafe { self.queues[crate::queues::COMPUTE].Wait(&fence, value) } {
-            fail(format_args!("the compute queue could not be told to wait for the relay's fetch ({e})"));
+            fail_hr(e.code(), format_args!("the compute queue could not be told to wait for the relay's fetch ({e})"));
         }
         crate::queues::waited(crate::queues::COMPUTE, crate::queues::WHY_FETCH);
         crate::cardzones::behind(crate::queues::COMPUTE, crate::cardzones::WAIT_FETCH);
@@ -13231,7 +13311,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                 signalled,
                 // SAFETY: a plain query on the device that submitted these runs.
                 || unsafe { self.device.GetDeviceRemovedReason() }.err(),
-                || format!("{}{}", self.removal_data(runs), last_notes(runs)),
+                || format!("{}{}", self.removal_report(runs), last_notes(runs)),
                 |details| finish_failure(Some(self), details),
             );
             if let Some(ref mut prelude) = prelude_sends {
@@ -13397,7 +13477,7 @@ let cmd: ID3D12CommandList = list.cast()?;
                     // Not sent, or sent and not waited for: what follows
                     // counts this submission finished, and what it retired
                     // is freed on that count, under lists that may run.
-                    Err(e) => fail(format_args!("a synchronous submission could not be sent and waited for ({e})")),
+                    Err(e) => fail_hr(e.code(), format_args!("a synchronous submission could not be sent and waited for ({e})")),
                 }
             }
             // With timing on each group is one of `runs` (and the compare
@@ -13470,10 +13550,11 @@ let cmd: ID3D12CommandList = list.cast()?;
                 let pipelines = describe_pipelines(try_snapshot(&run.pipelines, Clone::clone).as_deref());
                 tracing::error!("the submission at the removal, list {n} of {}: pipelines {pipelines}", runs.len());
             }
+            let dred = self.removal_report(runs);
             fail(format_args!(
                 "host GPU device removed submit.after a submission of {} lists{}{}",
                 runs.len(),
-                self.removal_data(runs),
+                dred,
                 last_notes(runs)
             ));
         }
@@ -13550,6 +13631,23 @@ let cmd: ID3D12CommandList = list.cast()?;
     /// line saying it was off and how to turn it on: the runtime's
     /// "unsupported" (0x887A0004) for the breadcrumbs then means only that
     /// none were recorded.
+    /// The removal's DRED data, walked once per removal however many
+    /// threads fail (vodka 166e0677 + 03bb7da0 + 28398694, adapted).
+    fn removal_report(&self, runs: &[&HostList]) -> String {
+        static DRED: DredGate = DredGate::new();
+        DRED.report(DRED_WAIT, || {
+            let first = self.removal_data(runs);
+            // Retry empty output once: hardware DRED can need a moment.
+            // With hardware DRED off there is nothing to wait for
+            // (vodka 28398694).
+            if first.is_empty() && dred_hw_on() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                return self.removal_data(runs);
+            }
+            first
+        }, |data| data)
+    }
+
     fn removal_data(&self, runs: &[&HostList]) -> String {
         let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
             // vkd3d-proton has only the settings, as stubs: no data.
@@ -13995,7 +14093,7 @@ impl HostList {
     fn close_inline(&self) {
         // SAFETY: this recording was never handed to the closer.
         if let Err(e) = unsafe { self.list.Close() } {
-            fail(format_args!(
+            fail_hr(e.code(), format_args!(
                 "a host command list did not close ({e}): a command recorded into it was invalid"
             ));
         }
@@ -14036,7 +14134,7 @@ impl HostList {
     pub(crate) fn open(&self) {
         debug_assert!(matches!(*self.close_state(), closing::State::Closed));
         if let Err(e) = self.open_side(LEASE_LIST, &self.list) {
-            fail(format_args!("a host command list did not reset ({e})"));
+            fail_hr(e.code(), format_args!("a host command list did not reset ({e})"));
         }
     }
 
@@ -15184,7 +15282,7 @@ impl HostList {
     pub(crate) fn open_behind(&self) -> Option<SubmissionTail<'_>> {
         let list = self.behind.get_or_init(|| host().and_then(|h| h.copy_back_list(self.compute))).as_ref()?;
         if let Err(e) = self.open_side(LEASE_BEHIND, list) {
-            fail(format_args!("a host list of texture copies back did not open ({e})"));
+            fail_hr(e.code(), format_args!("a host list of texture copies back did not open ({e})"));
         }
         Some(SubmissionTail::CopyBack(self, list))
     }
@@ -15192,7 +15290,7 @@ impl HostList {
     fn close_behind(&self, list: &ID3D12GraphicsCommandList) {
         // SAFETY: this submission opened the list and owns the recording.
         if let Err(e) = unsafe { list.Close() } {
-            fail(format_args!("the submission's trailing maintenance list did not close ({e})"));
+            fail_hr(e.code(), format_args!("the submission's trailing maintenance list did not close ({e})"));
         }
         self.closed_side(LEASE_BEHIND);
     }

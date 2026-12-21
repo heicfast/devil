@@ -1190,7 +1190,7 @@ impl Presenting {
         // The queue may have accepted the list before signaling failed.
         // Its resources cannot be reclaimed without a completion fence.
         if let Err(error) = host.run_own(&own.list, &self.fence, self.sent + 1) {
-            crate::host::fail(format_args!("frame generation: a submitted list could not be tracked ({error})"));
+            crate::host::fail_hr(error.code(), format_args!("frame generation: a submitted list could not be tracked ({error})"));
         }
         self.sent += 1;
         own.sent = self.sent;
