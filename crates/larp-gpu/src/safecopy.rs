@@ -150,7 +150,9 @@ unsafe extern "C" {
     /// faulted (part of `dst` may be written).
     fn larp_read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32;
     fn larp_read_in_place_avx2(dst: *mut u8, src: *const u8, len: usize) -> u32;
-    /// The copy instruction range `[at, end)`, and where a fault in it goes on.
+    /// The guarded range `[at, end)` and its fault exit. The AVX2 range
+    /// covers both copy loops, including the original epilogue and alignment
+    /// padding before the compact entry. The fault exit lies outside it.
     static larp_read_in_place_at: u8;
     static larp_read_in_place_end: u8;
     static larp_read_in_place_fault: u8;
