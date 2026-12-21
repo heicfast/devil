@@ -270,3 +270,14 @@ gate launcher Rust with --target x86_64-pc-windows-gnu (needs an uncommitted
 launcher/dist/index.html stub for tauri::generate_context). Disk fills fast
 - clean dead artifacts when df > 85%. Full toolchain recipe:
 docs/UPSTREAM_SESSION_2026-12-21Q.md.
+
+## Session R (2026-12-21, continuation after recycle) — takeover executed
+
+Claim: full remaining queue per maintainer (all lanes dormant 3h+ at fetch;
+see AGENT_RECORD_BOOK.md). Branch port/82200c5 completed first:
+| Upstream | Fork | Notes |
+|---|---|---|
+| 82200c5 | ff8ec68b | directslab VRAM packing landed on port/82200c5 branch (rebased onto 2d21bf44): all 16 documented errors + residual machinery (HeldRawBufs/FedTableSrvCache/in_bundle/StagedMemo invalidate/Structure title_build_frame+auto_compacted/clone_reason/spill_query/segregate branch/can_fit) closed against upstream-true shapes. EXCLUDED-VENDOR drops: publish_late (radeon_descriptor_holds), Mirrored::Held + 2 tests (larp-amd#209). DROPPED-DEP: owned_buffer reuse wrapper. Gates: lib+tests+clippy+exclusion green; workspace battery running at commit time — push after it exits green |
+
+Next: STABILITY-CORE wave 1 (rc.2 gap map bucket, 10-15 commits) via
+serialized subagents; then NVIDIA bucket + 34dcd53b/15449c1f/9b2becda.
