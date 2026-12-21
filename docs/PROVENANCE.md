@@ -1359,3 +1359,37 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
 | 7b818221 | (this session) | B4 Hold::Unchanged + BatchHeap driver (duplicate batched-remake core dropped: already carried) |
 | 8a34cee8 | — | ALREADY-CARRIED: read_records_batch/raw_at_fast/vzeroupper safecopy in tree; no port |
 
+
+## Agent-6 session (2026-12-21, newest-cluster split + issue window)
+
+- `d4430502` — vodka PR #4912 (adafb2bd): underwater mask atomics packed
+  (groupshared 32→16, one InterlockedOr). Pin recomputed with the test's
+  own algorithm.
+- `6a1649e3` — vodka PR #4914 (222a7852): test-coverage delta only; the
+  RUNTIME_ONLY substance was already carried.
+- `75b2a988` — vodka PR #4926 (fe749194): WddmSpillGuard (7-17 GiB cards,
+  12-look streak, 30-look cooldown) + trim_for_spill_guard (upstream's
+  non-blocking mips trim, distinct from the fork's lmb trim_if_needed) +
+  STRIPES 16384.
+- `af5767eb` — vodka PR #4907 (16091b4e): placed_hosted_mb counts made
+  bytes (host + twin colour + twin plane), not the title footprint.
+- `bc9cf3a3` — vodka PR #4930 (4c0911cb): BAKE_PIXEL_SHADERS 12 (Env
+  BRDF/Hair LUT #335 + DecorationBlend), LARP_ANISO_16 (seeded places
+  27..31, three surfaces), LARP_FILES_BUFFERED (default on) +
+  DirectStorage RANDOM_ACCESS. Two v072 pins recomputed.
+- `ef1388bb` — vodka PR #4887 (c0360aa5): direct_inputs — the stale
+  NoUiPlane reason clears when a menu restores the UI plane.
+- `44dfd6be` — vodka PR #4925 (33592225): RR reactive mask never marks
+  written G-buffer geometry; bilinear NaN-guarded hit resample; unwritten
+  roughness 1.0; Behind<T> off-thread conversion-pass make (watchdog
+  family #4924/#4901); RR aspect from the guide view; typeless SRVs
+  concretized.
+- `298139bc` — vodka PR #4893 (6d6dc84f): launcher repairs invalid saved
+  settings at load (fork's own validate arms, deduped into helpers).
+- `52881322` — vodka PR #4915 (093707e4): LARP_LOG_HITCH_DETAIL
+  submission breakdown on the fork's checkpoints; rider: the doubled
+  hitch::note(Prepared) repair.
+- `2cb9d7f8` — upstream issue #4921 (fork-authored): re-armable
+  dedicated raw-input thread (RIDEV_REMOVE handback + take-back).
+- Pushed-red repairs: `88c23069` (hardware_info #[tauri::command]),
+  `74600c66` (post-#4927 replacement-sources pin).
