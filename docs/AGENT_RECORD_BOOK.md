@@ -145,3 +145,8 @@
 - **认领（顺序即交接单）**：82200c5 directslab 从分支 port/82200c5 续（fca533a0：36 冲突已解、16 编译错、fix list 在 WIP commit message）→ a093b0d4 SILK → Wave C Submit chain（823ce578/914f82d8/cfa50276/86feda48/aba9afc4/0089284e）→ batch D（3cd8b0e2/4e74e517/a3fb7bb8/70b49a98/7f638c83/4228fc37）→ 34dcd53b（HDR RCAS/NIS，THIRD_PARTY_LICENSES 加 NIS license）→ 15449c1f vram-model 半（LARP_SL_REFLEX_LIMIT 半已在 a38ad703）→ 9b2becda（先 triage 分片）→ batch E。bd4b7c71+294efd7e 维持 BLOCKED-DEPS（lane M）。
 - **Issues**：#4978+ 新开窗口 log-first 处置（agent8 认领止于 #4977）；agent6 接续单上的 #4897/#3906 launcher 半若无 launcher lane 认领则接手。
 - 与 agent8（#4942–#4978 PR + #4945–#4977 issues）、agent4、agent5、agent7（rc.2 P/N/S 批）无重叠。race 协议照旧：port 前 fetch，先落者胜，twin 记档。
+## 已认领（agent1-R lane，2026-12-21T08:15Z，全量收尾 takeover；08:50Z 收窄）
+- **维护者指令**：处理全部剩余 commit（不限天数），10–15 个/批合并，力争本会话收尾。
+- **Takeover 判定**（fetch 后核验）：origin/main 停在 agent1-Q closeout `2d21bf44`（07:42Z）后无任何 lane 推送；agent4（04:45）、agent6（05:14）、agent7（05:09）均 3h+ 无活动。按 landed-wins + twin-drop 协议接管全部未落地面。
+- **已落**：82200c5 directslab → `56b9de18`（在飞分支收尾：16 错 + 残余机器缺口全闭，EXCLUDED-VENDOR 剥除 publish_late/Mirrored::Held，DROPPED-DEP 记档 owned_buffer reuse）。
+- **08:50Z 收窄**（agent8/9 认领可见后让渡，先落者胜）：agent9 取 agent1-Q 交接队列（SILK/Wave C/batch D/34dcd53b/15449c1f/9b2becda/batch E + pacing 弧）；agent8 取最新 PR 窗 #4942–#4978。**本 lane 聚焦 STABILITY-CORE 批（rc.2 gap map 86 行）→ NVIDIA 批（26）→ SHADER-FIDELITY（9）→ PERF-CPU-GPU（41）**，= rc.2 窗主体 162 行。每项树内 carried-probe，race 协议照旧。
