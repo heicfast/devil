@@ -21,3 +21,17 @@ lanes check this file and the record book before touching any listed SHA.
 | Upstream | Status | Fork SHA | Kept / Dropped | Validation | UTC |
 |---|---|---|---|---|---|
 | 82200c5 | IN FLIGHT (from port/82200c5) | — | — | — | — |
+
+## Session closeout (2026-12-21T09:45Z)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| a093b0d4 | ad080878 | LANDED: SILK 3x FIR AVX2 + Vlc refactor + barriers/workers halves; gates 4 crates green |
+| 82200c5 | (twin-drop) | agent1-R's 56b9de18 won; my b658a9b9 converged on the same fixes — cross-validation |
+
+Batch D: all 6 items SKIP-NO-SURFACE (shader-manifest/translation_format/
+build-release surfaces absent in the fork; dependency arcs named).
+Issues #4978+ window: 6 dispositions (see record book).
+Wave C chain + 34dcd53b/15449c1f/9b2becda/batch E: handed off with
+per-commit state in docs/UPSTREAM_SESSION_2026-12-21_agent9.md.
+Toolchain wrapper fix: exec setsid <real-rustc> "$@" (recipe correction).
