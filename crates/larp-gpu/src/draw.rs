@@ -1888,6 +1888,18 @@ fn snapshot_promoted_slots(
     Some((tables, slots.len() as u8))
 }
 
+/// Whether the promoted arguments of a stage that reads tables at `slots`
+/// (`Stage::promoted_slots`: none when they are more than the cache takes)
+/// could be kept, but for what it writes.
+///
+/// Test-only here: upstream asks it at a bind, of the stages not kept for
+/// their unordered access views alone (vodka c875347's `StagesIneligibleUav`,
+/// which the fork has not taken), so nothing in a run asks it yet.
+#[cfg(test)]
+fn could_keep_promoted(slots: Option<&[u8]>, roots: &[Root], table_slots: &[SlotTable]) -> bool {
+    slots.is_some_and(|slots| snapshot_promoted_slots(slots, roots, table_slots).is_some())
+}
+
 #[cfg(test)]
 fn collect_promoted_table_slots(
     srvs: &[(u8, u8, u32, u32, u32)],
@@ -16138,6 +16150,23 @@ mod promoted_stage_cache_tests {
                 assert_eq!(new.is_some(), distinct <= PROMOTED_STAGE_MAX_TABLES as u32);
             }
         }
+    }
+
+    #[test]
+    fn only_unordered_access_views_keep_a_stage_out_when_the_rest_could_be_kept() {
+        let slot = |table, described| SlotTable { table, described, ..Default::default() };
+        let slots: Vec<_> = (0..6).map(|i| slot(0x1000 + i, Described::Transient(8))).collect();
+        let mut roots: Vec<_> = (0..6).map(|i| Root::Table(0x1000 + i)).collect();
+        let srvs = |n: u8| (0..n).map(|i| (0, i, 0, 0, 0)).collect::<Vec<_>>();
+        let most = PROMOTED_STAGE_MAX_TABLES as u8;
+        let kept = |n, roots: &[Root]| {
+            let of = crate::pipeline::host::promoted_slots(&srvs(n), &[], None, &[]);
+            could_keep_promoted(of.as_deref(), roots, &slots)
+        };
+        assert!(kept(1, &roots) && kept(most, &roots));
+        assert!(!kept(most + 1, &roots), "over the cache's tables, whatever it writes");
+        roots[0] = Root::Table(0x9000);
+        assert!(!kept(1, &roots), "a table nothing described");
     }
 
     fn make_epoch() -> PromotedStageEpoch {
