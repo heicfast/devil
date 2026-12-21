@@ -199,3 +199,7 @@
 - **门禁**：本沙盒基线 win-check 绿（4m26s，含 DXC 着色编译）+ 8 提交逐项 -p larp/-p larp-gpu/-p larp-hle --tests 绿；链后全工作区电池复跑中。**工具链陷阱已根治并固化**：dpkg-deb -x 丢弃 dev 包 symlink（vadefs.h/wtypes.h/sys/*、wrl/* 共约 700 头），restore_env.sh 现以实体文件物化全部 lrwx 条目。
 - **接续**（本 lane 下一步，顺序即此）：list-thin 族 f7f5f00 → f20dbcb →（**c859a81 分配器租约是 08a579b 的隐含前置**，gap map 258 行，逐 hunk probe 后定夺并在本账本记档）→ 08a579b → 7e212c8 → 73c7d8b → 7ab2025 → 7ffd323 → c52887f → 3dc4401 → 5f33dae → 55f4323 → 3db3959 → 06fb0aed+ac4a427d（S4 默认对）→ N 批（10616aaf DLSS5 NR 控件起；fabbe24 先对 agent1-R 的 e618fe5 做 carried-probe；RR 组先对 agent6 的 #4925）。
 - 与 agent4/5/6/8/9/agent1-Q/agent1-R/agent2-C 各认领窗无重叠；agent1-R 08:50Z 的 STABILITY/PERF 大范围接管与本块按先落者胜、twin 记档处理。
+
+### agent7 增补（2026-12-21 session 3 续 — list-thin 族已开，勿重做）
+- **`1248e68` — f7f5f00 已落**（LARP_THIN_PRIORITY_HOLD 默认开 + LARP_THIN_SPIN_US 选入；sleeps_raised/woken 无 OS 调用让位/回计、demotion_due/urgent_queued、Spin 自适应自旋、ReadyQueue::given 唤醒豁免与 GIVEN 通知、5s 调度 debug 行；8 项新测试 + 6 处 fixture 补 spinning 字段 + manifest 两行与 blob-identity 测试）。gate：-p larp-gpu -p larp --tests 绿零警告。
+- **接续**：f20dbcb（Submit thin-wait / LARP_SUBMIT_AHEAD，thin.rs+queue.rs+manifest ~506 行）→ {c859a81 分配器租约 probe} → 08a579b → 7e212c8 → 73c7d8b → 7ab2025 → 7ffd323 → c52887f → 3dc4401 → 5f33dae → 55f4323 → 3db3959 → 06fb0aed+ac4a427d（S4 默认对）→ N 批（10616aaf 起，fabbe24 先 probe e618fe5）。

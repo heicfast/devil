@@ -220,6 +220,6 @@ as touched) with zero warnings; post-chain workspace battery re-run.
    in the module whose resetters they share.
 
 ### Next
-f7f5f00 -> f20dbcb -> {c859a81 adjudication} -> 08a579b -> 7e212c8 ->
+f20dbcb (f7f5f00 landed as 1248e68) -> -> {c859a81 adjudication} -> 08a579b -> 7e212c8 ->
 73c7d8b -> 7ab2025 -> 7ffd323 -> c52887f -> 3dc4401 -> 5f33dae -> 55f4323
 -> 3db3959 -> 06fb0ae + ac4a427 (S4 defaults) -> N batch (10616aaf first).
