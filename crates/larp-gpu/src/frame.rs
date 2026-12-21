@@ -225,14 +225,13 @@ impl FrameClock {
             }
         }
         // Keep an explicit 25 FPS cap on a 30 Hz request (#2578). Adapted from
-        // @Anon0ne's #1073. Series S can request 60 Hz for a configured 40 FPS
-        // at boot and on later display commits (#1023). The same 60 Hz requests
-        // can arrive under a configured cap above 60 (120). Keep that cap
-        // instead of falling back to 60 after a commit.
+        // @Anon0ne's #1073. The title can request 60 Hz at boot and on later
+        // display commits (#1023) when configured with a cap it does not map
+        // itself (e.g. 40, > 60, or a custom LARP_FRAME_RATE such as 36). Keep
+        // the configured cap instead of falling back to 60.
         match (asked_us, self.configured_fps) {
             (33_333, Some(25)) => Duration::from_millis(40),
-            (16_667, Some(40)) => Duration::from_micros(25_000),
-            (16_667, Some(fps)) if fps > 60 => interval_of(fps),
+            (16_667, Some(fps)) if fps > 0 && fps != 60 => interval_of(fps),
             (0, _) => SIXTIETH,
             (us, _) => Duration::from_micros(u64::from(us)),
         }
@@ -1349,9 +1348,13 @@ mod tests {
             assert_eq!(clock.effective_interval_us(us, 100), Duration::from_micros(u64::from(us)));
         }
         assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
-        for configured_fps in [None, Some(0), Some(20), Some(30), Some(45), Some(60)] {
+        for configured_fps in [None, Some(0), Some(60)] {
             let clock = FrameClock { configured_fps, ..Default::default() };
             assert_eq!(clock.effective_interval_us(16_667, 0), SIXTIETH);
+        }
+        for configured_fps in [20, 30, 36, 45] {
+            let clock = FrameClock { configured_fps: Some(configured_fps), ..Default::default() };
+            assert_eq!(clock.effective_interval_us(16_667, 0), interval_of(configured_fps));
         }
     }
 
