@@ -21,6 +21,35 @@ unsafe extern "C" {
     fn opus_decoder_destroy(st: *mut c_void);
 }
 
+#[cfg(target_arch = "x86_64")]
+fn audio_avx2(value: Option<&str>, avx2: bool, fma: bool) -> bool {
+    avx2 && fma && !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+thread_local! {
+    static TEST_AVX2: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+// SAFETY: private C ABI shared only with the generated baseline decoder
+// objects. Rust feature detection includes OS support for saving YMM state.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(no_mangle)]
+extern "C" fn larp_opus_use_avx2() -> c_int {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    #[cfg(test)]
+    if let Some(enabled) = TEST_AVX2.get() {
+        return c_int::from(enabled);
+    }
+    c_int::from(*ENABLED.get_or_init(|| {
+        audio_avx2(
+            std::env::var("LARP_OPUS_AVX2_SILK").ok().as_deref(),
+            is_x86_feature_detected!("avx2"),
+            is_x86_feature_detected!("fma"),
+        )
+    }))
+}
+
 /// `OPUS_RESET_STATE`.
 const RESET_STATE: c_int = 4028;
 
@@ -140,6 +169,22 @@ mod tests {
             assert_eq!(d.decode(&silence, 960, &mut pcm), Ok(frames));
             assert!(pcm[..2 * frames].iter().all(|&s| s == 0.0));
         }
+    }
+
+    #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+    #[test]
+    fn runtime_arch_matches_host_features() {
+        unsafe extern "C" {
+            fn opus_select_arch() -> c_int;
+        }
+        // SAFETY: the reference CPU probe takes no arguments or decoder state.
+        let arch = unsafe { opus_select_arch() };
+        let sse41 = is_x86_feature_detected!("sse4.1");
+        assert_eq!(arch >= 3, sse41);
+        assert_eq!(
+            arch == 4,
+            sse41 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        );
     }
 
     // Encode once outside the timer. Use the actual reference encoder so the
