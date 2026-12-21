@@ -153,3 +153,39 @@ Session totals so far (P-2): Reflex 7/7 + DRED 3 + b79e623f + d3491718 +
 launcher 2 = 13 upstream commits in 10 fork commits, all gates green.
 Remaining queue: wave4b tail (lane M check), 82200c5, a093b0d4, Wave C
 Submit chain, batches B–E.
+
+## Session P-2 third batch + closeout (2026-12-21)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| fcdd0d9e | 8922e5b7 | quick_meta wire-up (3 draw.rs paths); StagedMemo/Compact hardening rides with BLOCKED bd4b7c71 |
+| 8bd566ea | 06cdd32d | W4-2B: close-on-worker default (LARP_DEFER_CLOSE opt-in), State::recorded/try_park, rt.rs OPTIONS5 failure distinct from tier-0, residency run totals (PR #3693); shim.cpp constexpr + heap-scatter 16→8 NOT taken (fork bisect history, documented) |
+
+RACE: agent4 pushed f52a483c mid-flight (Dec-16 v0.7.7 wave claim, docs
+only) — rebased cleanly, zero overlap with this lane's Dec-17/18/19 queue.
+Their roadmap confirms 86f9bf32/ab4dbab6/82200c5/a093b0d4 unclaimed.
+
+## NEXT SESSION CONTINUATION (exact state)
+
+Done this session (P-2): Reflex CPU-bound series 7/7 + SlSleep tail,
+DRED trio, b79e623f eligible half, d3491718 refinements, launcher DLL
+duo (94ca6b8c core already carried), fcdd0d9e wire-up, 8bd566ea W4-2B =
+15 upstream commits in 12 fork commits, all gates green per commit.
+
+In flight (scoped, NOT started): 86f9bf32 W4-3B — thin.rs (+548:
+Pressure/StreamPressure decoupled 6C/12T boost_cap, steal-smallest,
+ordered prefix-flush; 3 new LARP_THIN_* manifest rows). Fork shapes at
+511/1078/2067; hunks at 595/639/659/674/708/723/744/760/1128/1164/1250/
+1363 upstream-side. Exclusion gate 0. Next: read the full diff, adapt to
+the fork's boost_cap(logical, n, pressure) signature at thin.rs:1078.
+
+Then: ab4dbab6 (W4-6B grouped HostList recording) → 82200c5 directslab
+→ a093b0d4 SILK → Wave C Submit chain (823ce578/914f82d8/cfa50276/
+86feda48/aba9afc4/0089284e) → batches B (Tequila 613d1d92/8df4d246/
+136d72fe/dd7dc806) → C (e4c14452/34dcd53b/15449c1f/599d6c41/27b881a4/
+9b2becda/59ffdd61) → D (3cd8b0e2/4e74e517/a3fb7bb8/70b49a98/7f638c83/
+4228fc37) → E (launcher UI waves). bd4b7c71+294efd7e stay BLOCKED-DEPS
+(lane M). Check agent4's roadmap before each port (todo/agent/assigned-4/).
+Toolchain: work/env.sh; rustup 1.98.1 in .rustup/.cargo; mingw/root
+(unsuffixed symlinks!); work/dxc/bin/dxc. Registry corruption after a
+recycle: rm -rf ~/.cargo/registry/src then rebuild.
