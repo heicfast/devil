@@ -128,3 +128,14 @@ commit: lib check, clippy -D, diagnostics, tests build, exclusion grep.
 bd4b7c71+294efd7e (paired) → fcdd0d9e → 8bd566ea → 86f9bf32 →
 ab4dbab6 → DRED trio → agent3 tail → 82200c5 → a093b0d4 → Wave C →
 batches B–E.
+
+### bd4b7c71 + 294efd7e — BLOCKED-DEPS (2026-12-21, protocol honored)
+
+294efd7e is a Dec-16 commit (outside the 3-day window) and lane M's
+ACTIVE claim per docs/UPSTREAM_RECORDBOOK_2026-12-18.md + session-O's
+claim notes ("取它们会撞 lane M"). bd4b7c71 (W4-1B, Dec-17, in-window)
+is BLOCKED-DEPS on 294efd7e-era draw.rs/host.rs machinery (CompactTransient-
+TableCache rides the single-flush CopyBatch/CardClock shapes). The pair
+stays deferred to a lane-M-reconciled session; taking it now would race
+an active lane. Moving to DRED trio (crash/stability P2) per priority
+order: crash > perf.
