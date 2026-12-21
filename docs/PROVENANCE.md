@@ -1571,3 +1571,9 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   upstream test drops with it. Fork design also won on upstream-parent's
   `object_made` `note_published()` line (the fork routes publication
   through `mips_changed`) and on texevents' 3-tuple `with_runs`.
+- `f886ef8b` — pushed-red repair on the a093b0d4 SILK port (ad080878):
+  vodka's lib.rs half (audio_avx2 gate, TEST_AVX2 override, the
+  #[unsafe(no_mangle)] extern "C" larp_opus_use_avx2 the generated
+  dispatch objects call, plus the msvc-gated runtime arch test) — spliced
+  verbatim from a093b0d4; invisible to metadata-only gates, live-red on
+  any Windows-target link of larp-hle's tests.

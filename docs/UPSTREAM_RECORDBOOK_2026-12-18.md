@@ -114,4 +114,14 @@ Also landed by the lane (fork-side): the FP16 repair chain absorbed (session/wid
 2. **Day-2 verdicts closed**: a9e04702 SKIP-forkdivergent (no ShaderManifest module / no PgoProfdata flow in the fork); 6c9ab454 DROP (xefg-only; fork dlssfg verified to have no OBSERVED/stale-status hole); 9010af46+acfd47a1 EXCLUDED-LINUX (Wine/vkd3d workaround; fork texevents replaced the streamed-views machinery). 82200c57 stays agent1-P3's WIP claim (port/82200c5, 16 compile errors remaining) — pick up the BRANCH, do not re-port. Verdicts 2/4/6/7 above were completed by other lanes (agent1-P2 Reflex series + DRED, context-B overlay arc, S2C d6710c42).
 3. **#4982 (eligible, log-verified)**: mass near-mip eviction over a brief FG headroom excursion on 8 GB cards. Upstream fix chain for the next lane, IN ORDER: 84db350a (copy_placement_cap intro, split Wine halves) → 2d9c4a55 (fgheadroom foundation; xefg arm → DLSS-only reshape) → 635b010b → 3f0e3962/5347af8b → ac19e716 → ccc1da2a → f994df72 (the near-mips fix; its configured_fg_headroom() xefg call → DLSS-only). Fork anchors: placement_cap/UPSCALER_ROOM/SHARE_UNDER at cardmem ~966-986, Pressure at the #5691 shape; NO copy_placement_cap/fg_headroom/target_for yet. 6-7 commit arc on a diverged 1700-line file — a dedicated lane, per-commit gates.
 4. **Fresh-issue dispositions**: #4983/#4979 EXCLUDED-AMD(+XESS); #4977 EXCLUDED-AMD/LINUX; #4975 not-yet-applicable (fork's perf-overlay key is fixed — gameinput ALERT_KEY=0x7A; port 4902e082 TOGETHER WITH 39dce2ad/#4204 when that lands); #4976 upstream-open feature request (32:9; do not invent ahead of parity).
-5. **rc.3 window (rc.2..rc.3, 41 commits)**: triaged in the agent2C session doc — eligible-looking opens for the next lanes listed there; excluded on sight: 1b1d09bc (RDNA2), eb7f416e (FSR pacing), d8202579 (VKD3D fault = Linux), 8c73a035's RDNA2 builds half.
+5. **Pushed-red repairs by this lane**: the rebased d0456a4f stack
+   initially ate two landed lines (agent1-R's for_directory_test helper +
+   the archive_pressure binding) — restored, then twin-dropped when
+   agent1-R's identical 850d0cb3 landed first (correct outcome). And a
+   LIVE red on origin/main: agent9's SILK port linked larp-hle's tests
+   red on Windows targets (missing Rust-side larp_opus_use_avx2) —
+   fixed as f886ef8b. LESSON (now twice-hit): win-check is
+   metadata-only; the TESTS-LINK gate is the only local proxy for
+   Windows link health — every lane must run `cargo test --no-run` on
+   the windows target, not just check, before pushing.
+6. **rc.3 window (rc.2..rc.3, 41 commits)**: triaged in the agent2C session doc — eligible-looking opens for the next lanes listed there; excluded on sight: 1b1d09bc (RDNA2), eb7f416e (FSR pacing), d8202579 (VKD3D fault = Linux), 8c73a035's RDNA2 builds half.
