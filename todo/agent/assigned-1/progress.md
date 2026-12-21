@@ -106,3 +106,25 @@ exclusion grep; Windows execution = CI check.ps1.
 Toolchain (survives recycles under /home/z/my-project): env.sh in work/;
 rustup 1.98.1 in .rustup/.cargo; mingw/root (unsuffixed symlinks!);
 work/dxc/bin/dxc.
+
+## Session P-2 (post-recycle continuation, 2026-12-21) — Reflex CPU-bound series COMPLETE
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| 7186ecb3 | 22778ebd | NVAPI-only policy; Pacing; confirmed idle (card_clock_reached/landed/watched); u64-mark tests |
+| 3a56f63f | ea93a3ec | NvAPI_D3D_GetLatency reports replace the idle verdict; CARD_IDLE_FRAME_US retired; full new test suite |
+| 6dfbe0aa + 2f8e90c2 | 199bb1e8 | Stamp generations; Disordered/Frozen; cpu_bound_in; host.rs suspension NOT taken (fork clock unconditional — documented); SlSleep native-DLSS-G + dlss_fg_unlocker_active folded |
+| fd6dff4a | b6404869 | BUSY 86/93, PRESENT 2_000/5_000; pointer.rs hunk dropped (no such file in fork) |
+| e81d5d48 | e7c08823 | SleepMode::new + driver pause on CPU-bound stretch |
+| 1d39bf68 | 02cf060f | BUSY 88/96 hysteresis; series closed |
+
+Whole-file port method (scripts/port_reflex_series.py) introduced for
+6dfbe0aa onward: upstream's post-commit reflex.rs + the four standing
+exclusions re-applied mechanically (status paused arm, reflex_with_xefg,
+effective()'s pure reserved arm, Pacing without fsr/xess). Validated per
+commit: lib check, clippy -D, diagnostics, tests build, exclusion grep.
+
+## NEXT QUEUE (unchanged order)
+bd4b7c71+294efd7e (paired) → fcdd0d9e → 8bd566ea → 86f9bf32 →
+ab4dbab6 → DRED trio → agent3 tail → 82200c5 → a093b0d4 → Wave C →
+batches B–E.

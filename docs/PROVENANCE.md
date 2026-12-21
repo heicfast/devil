@@ -1273,3 +1273,26 @@ Fork-side repairs of the same session:
   all crate::xefg/XeSS-XeLL arms (pure-shape reserved/force kept), FSR
   presenting hunks. Gates: workspace win-gnu check 0, larp-gpu clippy -D
   0 (default + diagnostics), tests build 0, exclusion grep 0 functional.
+
+## Agent-1 session P-2 (2026-12-21, Reflex CPU-bound series)
+
+- `22778ebd` — vodka `7186ecb3`: LARP_REFLEX_CPU_SLEEP applies through
+  NVAPI only; the card clock trusts only confirmed idle
+  (card_clock_reached/landed), waits noted only while their thread runs.
+- `ea93a3ec` — vodka `3a56f63f`: NvAPI_D3D_GetLatency (0x1A58_7F9C,
+  NV_LATENCY_RESULT_PARAMS_V1 with nvapi-h byte asserts) drives the
+  CPU-bound verdict; the idle-time machinery (CARD_IDLE_FRAME_US) retired.
+- `199bb1e8` — vodka `6dfbe0aa` + `2f8e90c2`: Stamp{generation,since,
+  presented} generations void late verdicts; Disordered/Frozen readings;
+  slReflexSleep on native RTX 40/50 DLSS-G with
+  streamline::dlss_fg_unlocker_active (MFG Unlocker + DLSS INT8 FG
+  proxy). Upstream's host.rs clock-suspension half NOT taken: the fork's
+  card clock is unconditional (b19a8878 decision) and never suspends.
+- `b6404869` — vodka `fd6dff4a`: thresholds 86/93 + 2_000/5_000 us;
+  pointer.rs hunk dropped (no settings/menu/pointer.rs in the fork).
+- `e7c08823` — vodka `e81d5d48`: the driver's low latency mode pauses for
+  CPU-bound stretches (SleepMode::new; refused pause keeps the sleep).
+- `02cf060f` — vodka `1d39bf68`: 88/96% resume hysteresis.
+  Standing exclusions per commit (scripts/port_reflex_series.py): XeSS/
+  XeLL surfaces out; Pacing without fsr/xess (DLSS-G + MVFG only);
+  effective()'s pure-shape reserved arm.
