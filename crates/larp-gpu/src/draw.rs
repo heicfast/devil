@@ -9171,6 +9171,10 @@ impl State {
         }
     }
 
+    /// Returns whether the view was made: the runtime can refuse one
+    /// (`crate::byteviews::srv`), and the slot then shows a null view
+    /// (reads zeros), so it must not be found again as the view that was
+    /// asked for (vodka 6ac9aaad).
     #[inline]
     #[allow(clippy::too_many_arguments)]
     fn write_raw_srv(
@@ -9182,32 +9186,41 @@ impl State {
         offset: u64,
         len: u64,
         write_shadow: bool,
-    ) {
+    ) -> bool {
         // Distinct slices share a COM pointer. Deduplicate by the allocation
         // we keep alive until this list retires, including across list cuts.
         let id = direct_lease.map_or_else(|| buffer.as_raw() as usize, |lease| Arc::as_ptr(lease) as usize);
         self.held_raw_bufs.hold(id, || {
             self.held.push(HeldResource(KeptResource::new(buffer.clone(), direct_lease.cloned())));
         });
-        host.raw_at_fast(slot, buffer, offset, len, write_shadow, false);
+        host.raw_at_fast(slot, buffer, offset, len, write_shadow, false)
     }
 
     /// Cache only the descriptor. Always resolve the source, request its
     /// refresh or take a fresh card snapshot first. Writes to the same
     /// buffer do not change the descriptor. Direct-only slots have a separate key.
+    ///
+    /// The slot `make` gives is kept under `key` only when the view was
+    /// made in it: a refused one leaves the slot showing a null view, and
+    /// the next entry that resolves to the same buffer, offset and length
+    /// has to try again at a slot of its own (vodka 6ac9aaad; upstream's
+    /// host-keyed cache is this cache's successor, and gates the same way).
+    /// The slot is still handed on as before, made or not.
     #[inline]
     fn table_raw_slot(
         &mut self,
         key: (usize, usize, u64, u64, bool),
-        make: impl FnOnce(&mut Self) -> Option<u32>,
+        make: impl FnOnce(&mut Self) -> Option<(u32, bool)>,
     ) -> Option<(u32, bool)> {
         if let Some(&slot) = self.table_const_raw_srv.get(&key) {
             #[cfg(feature = "diagnostics")]
             TABLE_CONST_RAW_HITS.fetch_add(1, Ordering::Relaxed);
             return Some((slot, false));
         }
-        let slot = make(self)?;
-        self.table_const_raw_srv.insert(key, slot);
+        let (slot, made) = make(self)?;
+        if made {
+            self.table_const_raw_srv.insert(key, slot);
+        }
         Some((slot, true))
     }
 
@@ -9224,8 +9237,8 @@ impl State {
     ) -> Option<(u32, bool)> {
         self.table_raw_slot((heap_key, buffer.as_raw() as usize, offset, len, in_bundle), |state| {
             let slot = state.single(heap_key, host)?;
-            state.write_raw_srv(host, slot, buffer, direct_lease, offset, len, in_bundle);
-            Some(slot)
+            let made = state.write_raw_srv(host, slot, buffer, direct_lease, offset, len, in_bundle);
+            Some((slot, made))
         })
     }
 
@@ -14300,7 +14313,7 @@ mod tests {
         let mut state = State::default();
         state.singles = SingleSlots { heap: 7, remaining: 9..32 };
         let key = (7, 0x1004, 256, 256, false);
-        let bind = |s: &mut State, key| s.table_raw_slot(key, |s| s.singles.take(7)).unwrap();
+        let bind = |s: &mut State, key| s.table_raw_slot(key, |s| s.singles.take(7).map(|slot| (slot, true))).unwrap();
         state.prepare_cbv_cache((12, 4), 8, 2);
         assert_eq!(bind(&mut state, key), (9, true));
         state.prepare_cbv_cache((12, 4), 8, 2);
@@ -14328,6 +14341,38 @@ mod tests {
         state.table_const_raw_srv.insert(key, 9);
         state.clear();
         assert!(state.table_const_raw_srv.is_empty());
+    }
+
+    /// A raw view the runtime can refuse (`crate::byteviews::srv`) leaves
+    /// the slot showing a null view: found again by the key of the view
+    /// that was asked for, it would read the wrong bytes to every later
+    /// entry that resolves to the same buffer, offset and length. Only a
+    /// view that was made is kept under its key; the slot is still handed
+    /// on, and the next entry tries again at a slot of its own.
+    /// (Adapted from vodka 6ac9aaad, whose host-keyed cache is this
+    /// cache's successor; the fork has no `HostViewKey` machinery.)
+    #[test]
+    fn a_view_the_runtime_refused_is_never_found_by_its_key() {
+        let mut state = State::default();
+        state.singles = SingleSlots { heap: 7, remaining: 9..32 };
+        let key = (7, 0x1004, 256, 256, false);
+        let refused = |s: &mut State| Some((s.singles.take(7)?, false));
+        let made = |s: &mut State| Some((s.singles.take(7)?, true));
+        // The slot is handed on, as it was before the cache, and not kept.
+        assert_eq!(state.table_raw_slot(key, refused), Some((9, true)));
+        assert!(state.table_const_raw_srv.is_empty());
+        // Every later entry tries again at a slot of its own, until one is made.
+        assert_eq!(state.table_raw_slot(key, refused), Some((10, true)));
+        assert!(state.table_const_raw_srv.is_empty());
+        assert_eq!(state.table_raw_slot(key, made), Some((11, true)));
+        assert_eq!(state.table_const_raw_srv.len(), 1);
+        assert_eq!(state.table_raw_slot(key, |_| panic!("the slot that shows it is there")), Some((11, false)));
+        assert_eq!(state.table_const_raw_srv.len(), 1);
+        // No slot free: nothing to find later either.
+        state.singles = SingleSlots { heap: 7, remaining: 11..11 };
+        let other = (7, 0x1004, 512, 256, false);
+        assert_eq!(state.table_raw_slot(other, refused), None);
+        assert!(!state.table_const_raw_srv.contains_key(&other));
     }
 
     #[test]
@@ -17128,8 +17173,8 @@ mod promoted_stage_cache_tests {
 
         let direct = (7, 0x1004, 0, 64, false);
         let shadow = (7, 0x1004, 0, 64, true);
-        assert_eq!(state.table_raw_slot(direct, |_| Some(9)), Some((9, true)));
-        assert_eq!(state.table_raw_slot(shadow, |_| Some(10)), Some((10, true)));
+        assert_eq!(state.table_raw_slot(direct, |_| Some((9, true))), Some((9, true)));
+        assert_eq!(state.table_raw_slot(shadow, |_| Some((10, true))), Some((10, true)));
         assert_eq!(state.table_raw_slot(shadow, |_| None), Some((10, false)));
         for reset in LIST_RESETS {
             state.fed_table_srv_cache.insert(key, 13, 4, true);

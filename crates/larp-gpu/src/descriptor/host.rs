@@ -2796,7 +2796,10 @@ impl HostHeap {
     /// For a freshly allocated dynamic view slot. A direct write leaves the
     /// shadow stale: every future copy_slot or copy_bundle source needs
     /// write_shadow. Without keep_in_slot the list must already hold the
-    /// buffer through GPU completion, including on cache hits.
+    /// buffer through GPU completion, including on cache hits. Returns
+    /// whether the view was made: a refused one leaves the slot showing a
+    /// null view (reads zeros), so the slot must not be found again as this
+    /// view (vodka 6ac9aaad; the slot is still handed on as before).
     // Consumed by the W4-1B transient-table capture (BLOCKED-DEPS on
     // f226c2b9/294efd7e/ffcd228f; see todo/agent/assigned-1.md).
     #[allow(dead_code)]
@@ -2808,8 +2811,8 @@ impl HostHeap {
         len: u64,
         write_shadow: bool,
         keep_in_slot: bool,
-    ) {
-        let Some(host) = host() else { return };
+    ) -> bool {
+        let Some(host) = host() else { return false };
         debug_assert!(!self.sampler && index.wrapping_sub(self.dynamic_base) < self.dynamic);
         let elements = (len / 4).clamp(1, u64::from(u32::MAX)) as u32;
         let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -2827,12 +2830,10 @@ impl HostHeap {
         };
         // Both heaps accept SRV creation via a CPU handle. Only the CPU-only
         // shadow is a valid source for CopyDescriptors(Simple).
-        write_raw_srv(
+        let made = write_raw_srv(
             self.cpu(index),
             self.shadow.as_ref().filter(|_| write_shadow).map(|s| s.at(index)),
-            |at| {
-                crate::byteviews::srv(&host.device, buffer, &desc, 4, at);
-            },
+            |at| crate::byteviews::srv(&host.device, buffer, &desc, 4, at).is_some(),
             publish_view_descriptor,
         );
         self.set_shift(index, 0);
@@ -2843,6 +2844,7 @@ impl HostHeap {
             #[cfg(feature = "diagnostics")]
             crate::host::shown_after_let_go(buffer, index, "kept by list state");
         }
+        made
     }
 
     /// Report the hold under the same slot lock that judged the record.
@@ -5632,6 +5634,7 @@ pub(super) fn null_for_retired(view: &View, at: StagedTarget<'_>, resource: &ID3
 
 // D3D12 descriptors are opaque. Observe the actual null UAV written by this thread.
 
+/// Returns what `create` says: whether the view was made (vodka 6ac9aaad).
 #[inline]
 // Consumed by the W4-1B transient-table capture (BLOCKED-DEPS on
 // f226c2b9/294efd7e/ffcd228f; see todo/agent/assigned-1.md).
@@ -5639,13 +5642,14 @@ pub(super) fn null_for_retired(view: &View, at: StagedTarget<'_>, resource: &ID3
 fn write_raw_srv(
     visible: D3D12_CPU_DESCRIPTOR_HANDLE,
     shadow: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
-    create: impl FnOnce(D3D12_CPU_DESCRIPTOR_HANDLE),
+    create: impl FnOnce(D3D12_CPU_DESCRIPTOR_HANDLE) -> bool,
     publish: impl FnOnce(D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE),
-) {
-    create(shadow.unwrap_or(visible));
+) -> bool {
+    let made = create(shadow.unwrap_or(visible));
     if let Some(src) = shadow {
         publish(visible, src);
     }
+    made
 }
 
 #[cfg(test)]
@@ -5948,12 +5952,22 @@ mod tests {
         let visible = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: 0 };
         let shadow = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: 1 };
         let slots = [Cell::new(0), Cell::new(0)];
-        write_raw_srv(visible, None, |at| slots[at.ptr].set(1), |_, _| panic!("unexpected copy"));
+        let set = |at: D3D12_CPU_DESCRIPTOR_HANDLE, value| {
+            slots[at.ptr].set(value);
+            true
+        };
+        assert!(write_raw_srv(visible, None, |at| set(at, 1), |_, _| panic!("unexpected copy")));
         assert_eq!((slots[0].get(), slots[1].get()), (1, 0));
-        write_raw_srv(visible, Some(shadow), |at| slots[at.ptr].set(2), |dst, src| {
+        let copy = |dst: D3D12_CPU_DESCRIPTOR_HANDLE, src: D3D12_CPU_DESCRIPTOR_HANDLE| {
             assert_eq!((dst.ptr, src.ptr), (visible.ptr, shadow.ptr));
             slots[dst.ptr].set(slots[src.ptr].get());
-        });
+        };
+        assert!(write_raw_srv(visible, Some(shadow), |at| set(at, 2), copy));
+        assert_eq!((slots[0].get(), slots[1].get()), (2, 2));
+        // A view the runtime refused: the slots are as they were, and the
+        // caller is told, on either path (vodka 6ac9aaad).
+        assert!(!write_raw_srv(visible, None, |_| false, |_, _| panic!("unexpected copy")));
+        assert!(!write_raw_srv(visible, Some(shadow), |_| false, copy));
         assert_eq!((slots[0].get(), slots[1].get()), (2, 2));
     }
 
