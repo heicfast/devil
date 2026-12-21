@@ -830,32 +830,75 @@ fn feed() -> std::sync::MutexGuard<'static, Feed> {
     FEED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Release each queue's idle buffers after unlocking it. A busy queue
-/// should not prevent the other queues from reclaiming their arenas.
-fn trim_queue<T, B>(queue: &Mutex<T>, trim: impl FnOnce(&mut T) -> Vec<B>) -> usize {
-    let Ok(mut guard) = queue.try_lock() else {
-        return 0;
-    };
-    let released = trim(&mut guard);
-    drop(guard);
-    released.len()
+/// What `trim` takes out of `pool`, if nobody holds it now: handed over
+/// with the pool unlocked again, for the caller to let go.
+fn trim_unlocked<P, B>(pool: &Mutex<P>, trim: impl FnOnce(&mut P) -> Vec<B>) -> Option<Vec<B>> {
+    let mut held = pool.try_lock().ok()?;
+    let gone = trim(&mut held);
+    drop(held);
+    Some(gone)
 }
 
 /// Releases idle upload arenas of the feed and of its shards ([`shards`]).
+///
+/// Each arena is an upload buffer of its own, so letting one go destroys
+/// it inside the driver, which can block in the kernel for tens of
+/// milliseconds: no thread a frame waits for should do it. What each
+/// pool's `trim` takes out is handed over with the pool unlocked again,
+/// and leaves on the release thread
+/// ([`crate::host::release_later`]). A busy pool does not prevent the
+/// others from reclaiming their arenas.
 pub(crate) fn trim_uploads(finished: u64, now: u64) {
-    let mut released = trim_queue(&FEED, |feed| feed.staging.trim(finished, now));
+    let mut released = trim_unlocked(&FEED, |feed| feed.staging.trim(finished, now)).unwrap_or_default();
     for shard in shards() {
-        released += trim_queue(shard, |s| s.staging.trim(finished, now));
+        released.extend(trim_unlocked(shard, |s| s.staging.trim(finished, now)).unwrap_or_default());
     }
-    released += trim_queue(&SUBMIT_COALESCE, |sc| sc.staging.trim(finished, now));
-    if released != 0 {
-        tracing::debug!(arenas = released, "fed graphics heap: released idle upload arenas");
+    released.extend(trim_unlocked(&SUBMIT_COALESCE, |sc| sc.staging.trim(finished, now)).unwrap_or_default());
+    if !released.is_empty() {
+        tracing::debug!(arenas = released.len(), "fed graphics heap: released idle upload arenas");
+        crate::host::release_later(released);
     }
 }
 
 #[cfg(test)]
 mod trim_tests {
-    use super::*;
+    use super::trim_unlocked;
+    use std::sync::{Arc, Mutex, Weak};
+
+    /// An arena that fails its test if it is let go while its pool is locked.
+    struct Arena(Weak<Mutex<Vec<Arena>>>);
+
+    impl Drop for Arena {
+        fn drop(&mut self) {
+            if let Some(pool) = self.0.upgrade() {
+                assert!(pool.try_lock().is_ok(), "an arena was released under its pool's lock");
+            }
+        }
+    }
+
+    #[test]
+    fn trimmed_arenas_are_handed_over_with_their_pool_unlocked() {
+        let pool = Arc::new(Mutex::new(Vec::new()));
+        for _ in 0..3 {
+            let arena = Arena(Arc::downgrade(&pool));
+            pool.lock().unwrap().push(arena);
+        }
+        let released = trim_unlocked(&pool, |arenas| arenas.split_off(1)).unwrap();
+        assert_eq!(released.len(), 2);
+        assert!(pool.try_lock().is_ok(), "the pool is still locked after its trim");
+        // Counting them inside the lock, as before, released them there.
+        drop(released);
+        assert_eq!(pool.lock().unwrap().len(), 1);
+        assert_eq!(Arc::weak_count(&pool), 1);
+    }
+
+    #[test]
+    fn a_pool_in_use_is_left_alone() {
+        let pool = Mutex::new(vec![1, 2, 3]);
+        let held = pool.lock().unwrap();
+        assert!(trim_unlocked(&pool, |arenas: &mut Vec<i32>| std::mem::take(arenas)).is_none());
+        assert_eq!(*held, [1, 2, 3]);
+    }
 
     #[test]
     fn busy_queues_are_skipped_and_buffers_are_dropped_after_unlocking() {
@@ -868,11 +911,10 @@ mod trim_tests {
 
         let busy = Mutex::new(());
         let _held = busy.lock().unwrap();
-        let skipped = trim_queue(&busy, |_| -> Vec<()> { panic!("busy queue") });
-        assert_eq!(skipped, 0);
+        assert!(trim_unlocked(&busy, |_| -> Vec<()> { panic!("busy queue") }).is_none());
 
         let free = Mutex::new(());
-        assert_eq!(trim_queue(&free, |_| vec![Buffer(&free)]), 1);
+        assert_eq!(trim_unlocked(&free, |_| vec![Buffer(&free)]).map(|gone| gone.len()), Some(1));
     }
 }
 
