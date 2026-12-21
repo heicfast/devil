@@ -1345,3 +1345,17 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
 | e98b1e88 | vodka PR #4871 (9d80c55c) | GPL-3.0-or-later | Whole. map_runs rollback semantics + joined-mapping tests. |
 | af261eca | vodka PR #4875 (3e9414c3) | GPL-3.0-or-later | Whole; fork's shutdown_nvidia() step (Legend cc1a33f) merged into the deadline closure. |
 | 982e2aa6 | vodka PR #4876 (07780e74) | GPL-3.0-or-later | Mechanism whole; upstream's record_elapsed/timing_counts duplicate dropped (fork carries 8bd566ea's); beat+wait_once tests kept, HITCH_RESIDENCY test dropped. |
+
+## Session agent4 — v0.7.7 perf wave (2026-12-21)
+
+| Upstream | Fork | What |
+|---|---|---|
+| a88725f8 | 10f6a882 | RT BLAS compaction + memory ledger + 4 MiB RT slabs (keep_blas_compaction AMD quirk dropped; 4-arg resolved_build_flags kept = upstream's keep_compaction=false branch) |
+| 658fe2e9 | d7f055ea | stale RT retirement sweep + compaction polish + AliasPool exact-ownership retention #1532 (fork's Evicted deferred eviction preserved via give_back) |
+| d9ea23e9 | 767f5ad1 | B2 HeapScatter hardening + zero-gap heapfeed + single-drain guard (fork's always-drain placement kept) |
+| 24754871 | b90e1ab1 | B1 plain-ZLIB dstorage store 8 GiB cap + free-space floor (fork's Generation shard-note fused into upstream's Miss tuple) |
+| b96831ad | e1974dc7 | B5 empty state-only thin-list short-circuit (mark_empty_done stub got its caller) |
+| 907360fa | ed41fb69 | B3 8 KiB L1 StagedMemo + table_const_raw_srv (published() ported from 3f1f5ef0; memo insert rides fcdd0d9e's quick_meta values) |
+| 7b818221 | (this session) | B4 Hold::Unchanged + BatchHeap driver (duplicate batched-remake core dropped: already carried) |
+| 8a34cee8 | — | ALREADY-CARRIED: read_records_batch/raw_at_fast/vzeroupper safecopy in tree; no port |
+
