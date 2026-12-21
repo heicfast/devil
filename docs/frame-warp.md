@@ -55,6 +55,7 @@ F10 and the expanded F9 panel report why the warp is or is not running:
 | `off with FG (env)` | DLSS-G is running and `LARP_FRAME_WARP_WITH_FG=0`. |
 | `field refused` | Streamline refused the distortion field. The warp pauses under DLSS-G until a resize. |
 | `off: stretched` | The picture is stretched to the window, which bypasses the warp. |
+| `off: no UI plane` | The title is presenting the HUD and scene on a single plane (typical at the 4K preset). Without a separate UI plane the warp pauses to keep the HUD still; a menu restoring the plane resumes it. |
 
 ## Frame generation
 

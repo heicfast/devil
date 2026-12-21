@@ -233,12 +233,36 @@ pub(crate) fn note(state: WarpState) {
 
 /// A resize clears a refused field; the next frame states its own reason.
 pub(crate) fn clear_field_refused() {
+    clear_state(WarpState::FieldRefused);
+}
+
+fn clear_state(state: WarpState) {
     let _ = STATE.compare_exchange(
-        WarpState::FieldRefused as u8,
+        state as u8,
         WarpState::Ready as u8,
         Ordering::Relaxed,
         Ordering::Relaxed,
     );
+}
+
+/// The presenter has already drained this frame's inputs. Frame generation
+/// may have consumed them and supplied its own reason for skipping a warp
+/// (vodka PR #4887): a single-plane present (HUD baked into the scene buffer)
+/// drains the inputs and notes the reason instead of warping the HUD; a menu
+/// that restores the UI plane before a new camera arrives clears the stale
+/// no-plane reason back to Ready.
+pub(crate) fn direct_inputs<T>(has_ui_plane: bool, inputs: Option<T>) -> Option<T> {
+    if !has_ui_plane {
+        if inputs.is_some() {
+            note(WarpState::NoUiPlane);
+        }
+        return None;
+    }
+    // A menu can restore the UI plane before a new camera arrives.
+    if inputs.is_none() && STATE.load(Ordering::Relaxed) == WarpState::NoUiPlane as u8 {
+        clear_state(WarpState::NoUiPlane);
+    }
+    inputs
 }
 
 /// The reason with the conditions that hold regardless of the last frame.
@@ -2643,6 +2667,30 @@ mod tests {
         clear_field_refused();
         assert_eq!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::Ready);
         assert!(overlay_stats().is_none() && status().is_empty());
+    }
+
+    #[test]
+    fn direct_warp_reports_only_a_missing_plane_that_blocked_inputs() {
+        // Same standing pattern as the test above: MODE is process-wide and
+        // off in unit tests, so the note() half is dropped and STATE is driven
+        // directly. (vodka PR #4887; upstream runs this in a subprocess with
+        // the mode on — the fork's framewarp tests never turn the mode on.)
+        STATE.store(WarpState::BlockedByFg as u8, Ordering::Relaxed);
+        for has_ui in [false, true] {
+            assert_eq!(direct_inputs(has_ui, None::<()>), None);
+            assert_eq!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::BlockedByFg);
+        }
+        // A single-plane present with pending inputs: drained, never warped —
+        // the note is dropped here (mode off), the None return is the contract.
+        assert_eq!(direct_inputs(false, Some(())), None);
+        // A menu restores the UI plane before a new camera arrives: the stale
+        // no-plane reason clears back to Ready on the first plane-present ask.
+        STATE.store(WarpState::NoUiPlane as u8, Ordering::Relaxed);
+        assert_eq!(direct_inputs(true, None::<()>), None);
+        assert_eq!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::Ready);
+        // With a plane and inputs, the warp takes the inputs as they are.
+        assert_eq!(direct_inputs(true, Some(())), Some(()));
+        STATE.store(WarpState::Ready as u8, Ordering::Relaxed);
     }
 
     pub(super) fn test_view(pos: [f64; 3], yaw_right: f64, pitch_up: f64) -> View {
