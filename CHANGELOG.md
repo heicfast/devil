@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased - v0.9.0-rc.2 port wave 1: 24 aspect-grouped output sizes, the aspect picker, Ultrawide precedence
+
+**Source window:** upstream `da4549a7..1066fa2` (vodka v0.8.1 → the
+v0.9.0-rc.2 release archive; verbatim mirror at `heicfast/vodka`, tag
+`v0.9.0-rc.2`). Per-commit verdicts:
+`docs/UPSTREAM_GAP_2026-12-21_RC2.md`.
+
+- **24 output sizes across six aspects (vodka 3592afc):** the Resolution
+  catalog grows from 11 to 24 sizes — 5120x2160 down to 1280x720, spanning
+  16:9, 16:10, 21:9, 32:9, 3:2 and 4:3 — every unlisted size covered by
+  VI-Ultrawide's hosted patches (asserted at startup), with back-buffer
+  budgets for the four new size classes (3840x1600, 1600x900, 1440x1080,
+  2160x1440).
+- **Explicit sizes take precedence over Ultrawide options (vodka
+  a1ef48f):** an explicit Resolution no longer reads `uw-options.ini` —
+  only Auto + the Ultrawide toggle does; the launcher dims the toggle
+  with the reason, and the core logs when a listed size ignores it.
+- **Aspect ratio picker and grouped choices (vodka 6662e03):** a new
+  Aspect ratio control above Resolution derives its value from the saved
+  size; picking a ratio switches Resolution to that group's budget-safe
+  size; the Resolution select collapses to the picked aspect's sizes and
+  shows aspect-grouped optgroups on Auto. Localized in all 13 languages.
+- Excluded this wave (verdicts in the gap map): the upstream launcher
+  redesign's custom dropdown machinery (8b2ad43 — the fork's native
+  selects already carry keyboard access and theming), the stepper accent
+  fix (9594fd7 — no stepper surface here; size labels already use ×), the
+  redesign-internal inspector-label wrap (96ea742 — the fork's rows use
+  icon-only reset buttons), and the display-aware Auto resolution rows
+  (the fork's Auto stays console-budgeted; established 94ca6b8c verdict).
+
 ## 1.0.0 - First major stable release: the Windows/NVIDIA/Intel rescope, six upstream port-merge waves, the crash families closed, DLSS fidelity complete
 
 **Upgrading from v0.7.1?** Keep your shader cache. Every wave in this release

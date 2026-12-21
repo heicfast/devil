@@ -20,6 +20,28 @@ tree-level carried-probe before porting (the established method);
 already-carried rows are recorded as such, twins dropped per the race
 protocol.
 
+## Session progress (agent7, updated live)
+
+| Upstream | Verdict | Fork commit |
+|---|---|---|
+| `96ea7423` wrap inspector reset labels | SKIP-NO-SURFACE (fork rows use icon-only reset buttons) | - |
+| `a1ef48fa6700` explicit sizes over Ultrawide | LANDED | `db2dfcd` |
+| `3592afcf3692` 24 aspect-grouped sizes | LANDED (hardware.rs Auto mapping + budget display rows SKIP-NO-SURFACE) | `24f252d` |
+| `6662e03b3e5d` aspect derivation + grouping | LANDED (display-first ordering + display hints SKIP-NO-SURFACE) | `56106c8` |
+| `8b2ad439938c` themed keyboard dropdowns | SKIP-ALREADY-CARRIED (fork's native `<select>`: keyboard + theming inherent; machinery is redesign-internal) | - |
+| `c4f91bb0c365` polish grouped dropdowns | LANDED in part: the ultrawide doc hunk (this wave's behavior) rides the docs-wave commit; redesign-internal files SKIP-NO-SURFACE | docs-wave |
+| `9594fd7eadf8` stepper ring + × sign | SKIP-ALREADY-CARRIED (`formatChoiceLabel` already renders ×; no stepper surface) | - |
+| `27b05e6ff68f` Reflex 2 FW download gating (#4839) | pending | - |
+| VIrage rows (`55c440af`, `0552f6e`, `a35bc15`, `2a3e80e`) | DEFERRED-VIRAGE (launcher benchmark surface depends on upstream's VIrage runtime contract) | - |
+
+Next in the claimed order: the adaptive frame-pacing arc
+(`47c8e3850427` → `8923bad32d09` → `a5b88ddb211f` → `e0e64442c20a` →
+`57cb75d7ca4c` → `58237bee6d9d` → `06fb0aed9a6b`, with `ac4a427d2ae2`
+test alignment), then the NVIDIA batch (DLSS 5 NR controls #2531, RR set,
+Reflex set, DLSS-G release #4814, RTSS #4897, jitter 8c0a147, Blackwell
+RT compaction a38d381, NGX/FG VRAM headroom 2d9c4a55 with xefg hunks
+stripped).
+
 ## Totals
 
 | Verdict | Count |

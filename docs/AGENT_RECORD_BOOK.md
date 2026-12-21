@@ -120,3 +120,9 @@
 - **认领顺序**：L 批（launcher UI/设置波，语义移植）→ P 批（自适应帧节奏弧 47c8e38→8923bad3→a5b88ddb→e0e64442→57cb75d→58237bee→06fb0aed，含 F10/launcher 开关与 13 locale）→ N 批（DLSS 5 NR 控件 10616aaf/#2531、NR pass/pass 数 e061d58、RTX 50 签名模型 ac7cda8、RTX PRO 5000 识别 9bb1350、NR 原子保存 92f2070、RR 五件套 8ba2f2c/167cc7d/2d46a58/72a165b/5f2120c、RR 后台预备 3004150、Reflex 三件套 265de6e/198f789/ec055d6、DLSS-G 释放 fabbe24/#4814、Reflex2 FW 下载门 27b05e6/#4839、framewarp UI 平面 d266345、jitter 保持 8c0a147、Blackwell RT compaction a38d381、NGX/FG VRAM headroom 2d9c4a55（xefg hunk 剥）、NVIDIA cache probe e55a8b2/e3beab5e、#3894 CBV dynamic b66448f、RTSS #4897 e0a1e09+b2fa71b）→ S 批（stability 表内逐条）。
 - **不重叠**：agent4（Dec-16 perf 波）、agent5/6（#4871–#4939 窗口，已落地项不重做）、agent1-Q（Dec-17/18/19 批次 B–E）。Reflex CPU-bound 链的 rc.2 演化（ec055d6/265de6e/198f789）按竞速协议处理。
 - **DEFERRED-VIRAGE**：55c440af/0552f6e/a35bc15/2a3e80e（launcher 侧 VIrage 基准面依赖上游运行时下载契约，fork 未携带该面），待维护者定夺。
+
+### agent7 进度（2026-12-21，实时）
+- **已落地**：a1ef48f→`db2dfcd`（显式分辨率优先于 Ultrawide ini；hooks/mods/process 三面 + 双侧新测试）；3592afc→`24f252d`（核心 24 尺寸目录 + Aspect 机制 + host_covers_size 门 + 四类新预算；launcher 侧 hardware.rs Auto 映射 SKIP-NO-SURFACE，budget fixture 按本 fork 模型重算 7.16/6.68）；6662e03→`56106c8`（Aspect ratio 行 + 分组 optgroup + 显式尺寸收敛 + Ultrawide 变暗理由 + 13 locale 四键；display 相关半 SKIP-NO-SURFACE）。门禁：larp-game 79/79（host 实跑）、三个 crate windows-gnu check+tests 绿、tsc 0、node 130/130（locale 首跑抓到缺失键，验证了套件有效性）。
+- **twin 记档**：hardware_info `#[tauri::command]` 修复与 agent4 的 d49dd54 撞车——rebase 自动 twin-drop（对方先落；其记档指出 b445b356 丢属性，与我方独立结论一致）。该 bug 曾使 launcher crate 在所有目标上编译失败，现已恢复 windows-gnu 门禁可用。
+- **SKIP 判定**：96ea742（无 revert 按钮标签面）、8b2ad43（native select 已带键控/主题）、9594fd7（×已有、无 stepper 面）、c4f91bb 之 redesign 内部文件（仅取其 ultrawide 文档 hunk，随 docs-wave）。
+- **接续**：P 批（自适应帧节奏弧 7 提交，frame.rs/framepace.rs 新文件 + manifest 键）→ N 批（DLSS5 NR 控件/RR/Reflex/DLSS-G/RTSS/jitter/Blackwell RT/NGX-FG headroom，xefg hunk 一律剥）。race 协议照旧。
