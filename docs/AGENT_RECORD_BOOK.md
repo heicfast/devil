@@ -185,3 +185,17 @@
 - **batch D 判定（全 SKIP-NO-SURFACE，依赖已具名）**：3cd8b0e2/4e74e517/70b49a98（shader_manifest.rs 不存在于 fork——整套 manifest 工具弧未移植）；a3fb7bb8（larp-shader/translation_format.rs 不存在）；7f638c83/4228fc37（build-release.ps1 无 shader-key 门/SHADER_PACK_SHA256 机器，fork 用自有 v072 钉）。
 - **Wave C 交接**（下个 lane 从此接）：823ce578（thin.rs 503 行重做；fork 带 86f9bf32 的 W4-3B 形状，压力梯/claim_pending/ThinBatch 必冲突）→ 914f82d8 → cfa50276 → 86feda48 → aba9afc4（tablefill::will_write 已在树，先 probe）；0089284e 的 StagedMemo 半已随 agent8 #4971 入树，逐 hunk probe。之后 34dcd53b（NIS license 记得 THIRD_PARTY_LICENSES）、15449c1f、9b2becda、batch E；#4970（agent8 让渡带计划）仍无人认领，是最大开口项。
 - **工具链配方修正**：setsid RUSTC 包装器必须 `exec setsid <真 rustc> "$@"`（直接透传 cargo 参数会被 -vV 探测打破）——已写入本 lane ledger 与 session 文档。
+
+## agent7 进度（2026-12-21 session 3，实时 — subrender 调度链 8/8 已落，勿重做）
+- **subrender/list-thin 前置块第一段（subrender 调度链）8/8 全落**（每提交 fetch→gate→rebase→push，windows-gnu --tests 逐提交绿零警告）：
+  - `948f628` — a3d61e3 适配。carried-probe：fork 已带 #3666 信令半（A1→A2 handoff 边，A1_READY/light_signal_a1/light_wait_a1）；本提交补齐上游缺件：A1 等待有界（100ms cap + A1_WAIT_TIMEOUTS + 限速告警）、pop 永不先取 C 于排队 A1、波内 A1-first、**并补回 LARP_LIGHTING_A1_SYNC 的 manifest RUNTIME_ONLY+审计行**（此前 #3666 适配读了 env 但漏列，属潜在审计缺口）
+  - `509f98c` — d16acab 适配（LARP_SUBRENDER_SKIP_YIELD：title+0x986b03 的 Sleep(0) 字节校验后即返；waits.rs 半与上游逐字节同形 + RecordingTask 作用域；fork 的 parse_split_opt_in 即上游 default_off，复用不重复）
+  - `874172c` — 0f7180a 适配（LARP_SUBRENDER_DEFER_WAKE：sentinel 循环完再唤醒，DEFER_WAKE_CHECKS 5 项字节校验 + SITE_WAVE_WAIT 挂钩；take_wakes 保留 fork #3250 的清槽防御）
+  - `83fe322` — 186799e 适配（A1 升格进 hoist 预算内：选择前置权重 u32::MAX，其余赢家分余量、队尾保 FIFO；A1 被取走后 A2 等待无上限 light_claim_part_a1；**替换本 lane 948f628 自己的 send 旋转，与上游同序演进**）
+  - `5c59760` — a6563a8 适配（hoist 后队尾 FIFO 恢复 restore_fifo_behind_hoists；720 排列×7 预算×swap 开关全组合回归，fork 的 a2/b swap 形与上游 a2/c 不同已按 fork 语义断言）
+  - `ba89716` — 2a8ce1a 适配（LightProgress 结构 + LIGHT_WAKE[2] 定向唤醒，LARP_SUBRENDER_TARGETED_WAKE=1 选入；fork 的 A1 状态留在 A1_READY/A1_CLAIMED 原子、C 谓词=仅同步点——fork 的 A1 序经由 A2 上游等待）
+  - `10fe8dc` — ae805e0 适配（LARP_SUBRENDER_LATE_PRODUCER=1：同 tier 连续 2 帧暴露≥200us 后给就绪重 producer +200us 偏置，仅初始选择）
+  - `2d8df49` — 60eb7f5 适配（streak 改按 render 调用计数 next_render_run + 偏置应用计数低频上报；safecopy guarded-range 文档；WAVE_BOOST 相关 doc hunk 因 0a27c42=EXCLUDED-CHORE 不取）
+- **门禁**：本沙盒基线 win-check 绿（4m26s，含 DXC 着色编译）+ 8 提交逐项 -p larp/-p larp-gpu/-p larp-hle --tests 绿；链后全工作区电池复跑中。**工具链陷阱已根治并固化**：dpkg-deb -x 丢弃 dev 包 symlink（vadefs.h/wtypes.h/sys/*、wrl/* 共约 700 头），restore_env.sh 现以实体文件物化全部 lrwx 条目。
+- **接续**（本 lane 下一步，顺序即此）：list-thin 族 f7f5f00 → f20dbcb →（**c859a81 分配器租约是 08a579b 的隐含前置**，gap map 258 行，逐 hunk probe 后定夺并在本账本记档）→ 08a579b → 7e212c8 → 73c7d8b → 7ab2025 → 7ffd323 → c52887f → 3dc4401 → 5f33dae → 55f4323 → 3db3959 → 06fb0aed+ac4a427d（S4 默认对）→ N 批（10616aaf DLSS5 NR 控件起；fabbe24 先对 agent1-R 的 e618fe5 做 carried-probe；RR 组先对 agent6 的 #4925）。
+- 与 agent4/5/6/8/9/agent1-Q/agent1-R/agent2-C 各认领窗无重叠；agent1-R 08:50Z 的 STABILITY/PERF 大范围接管与本块按先落者胜、twin 记档处理。

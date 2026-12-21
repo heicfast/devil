@@ -177,3 +177,49 @@ d16acab, 0f7180a, 186799e, a6563a8, 0a27c42, 2a8ce1a, ae805e0, 60eb7f5,
 f7f5f00, f20dbcb, 08a579b, 7e212c8, 73c7d8b, 7ab2025, 7ffd323, c52887f,
 3dc4401, 5f33dae, 55f4323, 3db3959), then 06fb0ae+ac4a427, then the
 NVIDIA batch (10616aaf first), then the S rows per the gap map.
+
+## Session 3 — the subrender/list-thin prerequisite block begins
+
+Environment rebuilt after another recycle (clones/toolchain/DXC extraction/
+node_modules lost; the 0600 credential store, rc.2 tree, apt-dl debs and
+rustup-init survived). Kept for future recycles: RUSTUP_HOME/CARGO_HOME now
+live under work/ (persistent across recycles); scripts/restore_env.sh
+materializes the ~700 mingw dev-package headers that dpkg-deb -x drops as
+symlinks (vadefs.h, wtypes.h, sys/*, wrl/* -- the historical wtypes.h trap,
+now scripted); scripts/gate.sh recreated (-p per-crate / bare win-check).
+
+### Landed (session 3, the subrender scheduling chain)
+
+| Upstream | Fork | What |
+|---|---|---|
+| a3d61e3 | 948f628 | carried-probe: the fork's #3666 half is its A1->A2 handoff edge; this lands the bounded A1 wait (100ms cap + A1_WAIT_TIMEOUTS), the never-start-C-ahead-of-a-queued-A1 pop rule, A1-first wave order, and the missing LARP_LIGHTING_A1_SYNC manifest rows (the earlier adaptation read the env var but never listed it) |
+| d16acab | 509f98c | LARP_SUBRENDER_SKIP_YIELD byte-verified Sleep(0) skip; waits.rs half verbatim (RecordingTask scope, armed-place predicate, both unit tests); parse_split_opt_in reused as upstream's default_off |
+| 0f7180a | 874172c | LARP_SUBRENDER_DEFER_WAKE wakes after the sentinels; DEFER_WAKE_CHECKS (5 entries) + SITE_WAVE_WAIT; take_wakes keeps the fork's #3250 slot-clearing |
+| 186799e | 83fe322 | A1 promotion inside the hoist budget (u32::MAX pre-selection, others share the remainder, strict FIFO tail) + no cap once a worker runs A1 (light_claim_part_a1, called before A1 enters the title); supersedes this session's own send rotation exactly as upstream superseded its own |
+| a6563a8 | 5c59760 | FIFO restore behind the hoists (restore_fifo_behind_hoists); the sweep asserts the fork's own swap invariants (its a2/b producer swap differs from upstream's a2/c consumer case) |
+| 2a8ce1a | ba89716 | LightProgress + LIGHT_WAKE[2] targeted wakes (LARP_SUBRENDER_TARGETED_WAKE, off by default); the fork's A1 state stays in A1_READY/A1_CLAIMED atomics and its C predicate is its sync point only (the A1 ordering chains through A2's wait) |
+| ae805e0 | 10fe8dc | LARP_SUBRENDER_LATE_PRODUCER: +200us to an already-heavy ready producer after two consecutive exposed late frames, initial selection only |
+| 60eb7f5 | 2d8df49 | streaks by render invocation (next_render_run) + applied-bias count reported outside the queue lock; safecopy doc; WAVE_BOOST doc hunks skipped (0a27c42 is EXCLUDED-CHORE here) |
+
+Gates: baseline win-check green before the first edit (4m26s incl. shader
+compiles); per-commit windows-gnu --tests checks (larp, larp-gpu, larp-hle
+as touched) with zero warnings; post-chain workspace battery re-run.
+
+### Adaptation notes the next sessions must know
+1. f7f5f00 (thin.rs) is next; between the window base and it nothing else
+   touched thin.rs, so the fork's thin.rs is a clean adaptation base.
+2. 08a579b's parent c859a81 (allocator leases; gap-map line 258, an
+   unlisted implicit prerequisite of this block) needs a per-hunk
+   carried-probe and a loud record-book row if taken.
+3. 2a8ce1a's parent is 0a27c42 (EXCLUDED-CHORE): the wave-scoped boost
+   (LARP_SUBRENDER_WAVE_BOOST) is not carried, so any row referencing it
+   adapts to the fork's own boost shape.
+4. The a1 module's LIGHT_A1_TEST_LOCK and mod tests' LIGHT_SPLIT_TEST are
+   separate mutexes; cross-module races stay benign only because every
+   epoch-changing reset releases parked waiters. Keep new LIGHT_SYNC tests
+   in the module whose resetters they share.
+
+### Next
+f7f5f00 -> f20dbcb -> {c859a81 adjudication} -> 08a579b -> 7e212c8 ->
+73c7d8b -> 7ab2025 -> 7ffd323 -> c52887f -> 3dc4401 -> 5f33dae -> 55f4323
+-> 3db3959 -> 06fb0ae + ac4a427 (S4 defaults) -> N batch (10616aaf first).
