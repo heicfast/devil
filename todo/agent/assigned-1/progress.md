@@ -347,3 +347,14 @@ Wave-3 note: upstream's 6b7af0d (UploadPrelude) and b28b04a (host_view_slot/
 SrvSite) are now the two DROPPED-DEP pins blocking the prelude/counters halves
 of 6ac9aaa/36c8b25 — both are in my PERF-CPU-GPU/OTHER queue; when ported,
 re-evaluate the dropped halves (each port commit body lists them).
+
+## Session R — wave 4 pushed (2026-12-21, ~14:00Z)
+
+| Upstream | Fork | Notes |
+|---|---|---|
+| ae220087fe4f | 844fcd63 | distant window culling ordered before indirect draws: Wait::WindowMask + LARP_WINDOW_FENCE + helpers; site/counter renumber (fork tail +1 vs upstream's 2 unported sites) |
+| 34f5be755016 | d00bb1bd | LARP_SKIP_TITLE_CLWB: title clwb loop skipped while heapfeed is on; writeback_result const; manifest row |
+| 09726bb6918f | 17e2506b | merge-OFF split halves retained beside FULL in dedup_globals_with (begin/end pairing kept) |
+
+Battery EXIT:0, exclusion clean, race clean. Pushed 17e2506b.
+Disk note: 86% after battery — next session trim target/debug artifacts when >85%.
