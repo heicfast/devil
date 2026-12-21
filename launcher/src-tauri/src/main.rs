@@ -2,6 +2,7 @@
 
 mod bindings;
 mod budget;
+mod platform;
 mod config;
 mod cpu;
 mod hardware;
@@ -105,6 +106,16 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
 }
 
 #[tauri::command]
+/// Keeps DLLs beside the launcher (game mods ship as proxy DLLs) out of
+/// its process (vodka 1b586687 + b6eba2c4).
+#[cfg(target_os = "windows")]
+fn restrict_search_path() {
+    platform::windows::dll_search::restrict();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn restrict_search_path() {}
+
 fn hardware_info() -> hardware::Hardware {
     hardware::detect()
 }
@@ -721,6 +732,7 @@ fn webview_guidance_only_appears_when_runtime_detection_fails() {
 }
 
 fn main() {
+    restrict_search_path();
     std::hint::black_box(BUILD_ID);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
