@@ -3,7 +3,7 @@ import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
-import { fovSetting, hdrSliderFields, percentageKeys, titleSwitchOff } from './controls'
+import { fovSetting, hdrSliderFields, percentageKeys, resolutionChoices, titleSwitchOff } from './controls'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -1121,7 +1121,7 @@ function defaultResolutionLabel(): string {
 
 function renderResolutionSelectHtml(id: string): string {
   const resDef = definitions.get('resolution')
-  const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
+  const choices = resDef?.choices ?? resolutionChoices
   const current = config.launch.resolution
   const opts: [string, string][] = [
     ['default', defaultResolutionLabel()],

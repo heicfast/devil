@@ -779,6 +779,16 @@ export const icons = {
 // verified memory budgets for the output that the game actually creates.
 const seriesSNative = new Set(['1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440'])
 
+// The 24 output sizes the core's resolution catalog offers (vodka 3592afc).
+// The fork's Auto stays console-budgeted, so unlike upstream's hardware.rs
+// there is no display-aware Auto mapping to keep in sync with this list.
+export const resolutionChoices = [
+  '5120x2160', '5120x1440', '3840x2400', '3840x2160', '3840x1600', '3840x1080',
+  '3440x1440', '2880x1920', '2880x1800', '2560x1600', '2560x1440', '2560x1080',
+  '2160x1440', '1920x1200', '1920x1080', '1680x1050', '1664x936', '1600x1200',
+  '1600x900', '1440x1080', '1440x900', '1280x960', '1280x800', '1280x720',
+]
+
 export function outputSize(profile: string, resolution: string): string {
   if (resolution !== 'default') return resolution
   return profile === 'series-s' ? '1920x1080' : '3840x2160'

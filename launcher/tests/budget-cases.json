@@ -1,5 +1,21 @@
 [
   {
+    "name": "Series X explicit 5120x2160",
+    "gpu": "GeForce RTX 4090", "arch": "ada", "gb": 24,
+    "launch": {"console": "series-x", "resolution": "5120x2160"},
+    "settings": {},
+    "estimate": 7.16, "budget": 21.12, "verdict": "fits",
+    "flagged": [], "trim": []
+  },
+  {
+    "name": "Series X explicit 5120x1440",
+    "gpu": "GeForce RTX 4090", "arch": "ada", "gb": 24,
+    "launch": {"console": "series-x", "resolution": "5120x1440"},
+    "settings": {},
+    "estimate": 6.68, "budget": 21.12, "verdict": "fits",
+    "flagged": [], "trim": []
+  },
+  {
     "name": "RTX 3070 8 GB Series S 1080p DLSS Quality with RR and FG off",
     "gpu": "NVIDIA GeForce RTX 3070", "arch": "ampere", "gb": 8,
     "launch": {"console": "series-s", "resolution": "1920x1080"},
