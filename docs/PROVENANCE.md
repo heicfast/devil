@@ -1455,3 +1455,23 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   fork surface) and the profiles.rs edit() rework (no profiles feature
   here - same root). Gate: src-tauri win-gnu check + tests build, zero
   warnings; host-side tauri check is impossible here (no gdk-3.0).
+- `ff8ec68b` — vodka `82200c5` (directslab): 1.5 KiB-packed direct slabs
+  (Uploaded/Taken pools, readback variants), lazy depth twins
+  (Twin.plane OnceLock, made on first depth-plane UAV), VRAM-scaled slab
+  geometry (2 MiB on <10 GiB cards), segregated compacted leases, RT
+  transient pools (TransientUav: scratch/decoded/instances, pressure-trim),
+  pressure-aware compaction budget (CompactCandidate/CompactBudget/
+  title_build_frame age gate/auto_compacted + clone_reason +
+  spill_query private queries), draw-side per-list bundle-view machinery
+  (HeldRawBufs dedup, FedTableSrvCache with in_bundle shadow flag,
+  table_const_raw_srv 5-tuple key, begin_raw_list on bind, Constants::At
+  leases held for direct-slab ranges). Dropped with evidence:
+  radeon_descriptor_holds/publish_late + Mirrored::Held + 2 held_pick
+  tests (upstream's own attribution: larp-amd#209 via vodka-rdna 1d86ea3 —
+  EXCLUDED-VENDOR; fork keeps unconditional early note_buffer);
+  DROPPED-DEP: ownedslab::owned_buffer reuse wrapper (upstream's
+  ReuseSlabs/SlotTag free-list machinery absent from the fork's
+  ownedslab; shadow.rs keeps place() + owned_title_buffer). Deferred to
+  0089284e (Wave C port): kept_raw parallel array + pre_read batch words.
+  Finished from the P-3 WIP branch (all 36 conflicts + 16 documented
+  errors closed against upstream-true shapes in this session).
