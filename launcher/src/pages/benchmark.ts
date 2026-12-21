@@ -148,7 +148,7 @@ function displayValue(key: string, value: string): string {
 function choices(field: VariantKey): string[] {
   switch (field) {
     case 'profile': return ['series-s', 'series-x']
-    case 'upscaler': return ['off', 'dlss', 'fsr', 'xess']
+    case 'upscaler': return ['off', 'dlss']
     default: return state.definitions.get(FIELDS.find(f => f.key === field)!.setting)?.choices ?? []
   }
 }

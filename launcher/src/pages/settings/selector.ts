@@ -2,7 +2,7 @@ import { icons } from '../../controls'
 import { optionAvailable, syncDropdowns } from '../../dropdown'
 import { getLanguage, t } from '../../i18n'
 import {
-  el, formatSliderReadout, getFieldDimState, isIntelGpu, isNvidiaGpu,
+  el, formatSliderReadout, getFieldDimState, isNvidiaGpu,
   selectedFrameGenProvider, settingValue, tx,
 } from '../../render'
 import { state } from '../../state'
@@ -221,12 +221,10 @@ function frameGeneratorNotes(key: string): { info: string[]; warn: string[] } {
   const fg = settingValue('frame_generation')
   if (fg === 'default' || fg === 'off') return { info, warn }
   const gen = settingValue('frame_generator')
-  const nonDlss = gen === 'fsr' || gen === 'xess' || (!isNvidiaGpu() && gen === 'default')
-  if (gen === 'fsr' || (!isNvidiaGpu() && gen === 'default')) {
-    info.push(t('FSR Frame Generation supports 2× only.'))
-  } else if (gen === 'xess' && !isIntelGpu()) {
-    info.push(t('Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'))
-  } else {
+  const nonDlss = !isNvidiaGpu() && gen === 'default'
+  // No fallback generator in this fork: a DLSS choice on a non-NVIDIA GPU
+  // stays Auto and needs no extra note.
+  if (!nonDlss) {
     const provider = selectedFrameGenProvider()
     if (provider === 'unlocker' && settingCopy.useMfgUnlocker?.description) {
       info.push(t(settingCopy.useMfgUnlocker.description))
@@ -286,7 +284,7 @@ export function showRow(row?: HTMLElement): void {
   const hint = getFieldDimState(key).offHint
   const original = row.querySelector<HTMLElement>('.setting-desc')?.textContent?.trim()
   const platformHint =
-    (key === 'gameDir' && state.config.linux) || (key === 'dsInput' && state.config.launch.dsInput === 'sdl')
+    (key === 'dsInput' && state.config.launch.dsInput === 'sdl')
   const description =
     !platformHint && copy?.description
       ? t(copy.description)

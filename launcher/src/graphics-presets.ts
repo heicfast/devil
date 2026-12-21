@@ -118,7 +118,7 @@ export function smartFrameGeneration(enabled = true): GraphicsPreset {
   const dlss = streamlineReady && (provider === 'native' || provider === 'int8' || unlock)
   return {
     launch: { useMfgUnlocker: unlock },
-    settings: { frame_generator: dlss ? 'dlss' : 'fsr', frame_generation: '2x' },
+    settings: { frame_generator: dlss ? 'dlss' : 'off', frame_generation: dlss ? '2x' : 'off' },
   }
 }
 
@@ -129,7 +129,7 @@ export function graphicsPresets() {
   return profiles.map(profile => {
     const settings: Values = {
       ...fg.settings,
-      upscaler: nvidia ? 'dlss' : 'fsr', upscaler_mode: profile.mode,
+      upscaler: nvidia ? 'dlss' : 'default', upscaler_mode: profile.mode,
       texture_detail: profile.id === 'max-fps' ? '1 level down' : 'full',
       draw_scale: profile.draw, lod_scale: 'default',
       crowd_density: profile.density, traffic_density: profile.density,

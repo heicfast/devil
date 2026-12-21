@@ -28,14 +28,12 @@ function renderDlssRuntimeCallouts(): string {
   const dlssAvailable = !getFieldDimState('ray_reconstruction').disabled
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
-  const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
   const features = [
     { enabled: isNvidiaGpu() && ['default', 'dlss'].includes(settingValue('upscaler')), id: 'dlss', label: 'DLSS' },
-    { enabled: isNvidiaGpu() && !state.config.linux && settingValue('neural_rendering') === 'on',
+    { enabled: isNvidiaGpu() && settingValue('neural_rendering') === 'on',
       id: state.hardware?.arch === 'blackwell' ? 'dlss-nr' : 'dlss-nr-compat', label: t('Neural Rendering') },
     { enabled: selectedRuntimes().recommended.some(pkg => pkg.id === 'dlss-latewarp'),
       id: 'dlss-latewarp', label: t('Reflex 2 Frame Warp') },
-    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
     { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: t('DLSS Ray Reconstruction') },
     // The frame generator row already offers a single install for its entire stack.
     { enabled: dlssAvailable && state.config.launch.dlssInt8 !== 'off' && selectedFrameGenProvider() !== 'int8',

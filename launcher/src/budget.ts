@@ -60,7 +60,7 @@ export function fitHardware(hw: Hardware | undefined) {
 
 export function fitSignature(hw: Hardware | undefined, config: Config, values: Values): string {
   return JSON.stringify([...fitHardware(hw),
-    signatureFields(hw, config.launch, { ...values, ...config.linux?.pins })])
+    signatureFields(hw, config.launch, values)])
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high))
@@ -69,16 +69,16 @@ const round = (value: number) => Math.sign(value) * Math.round(Math.abs(value))
 
 // Match pager::auto_category_target, including its 64 KiB alignment. Only
 // fall back to the process budget for the size check if VRAM is unknown.
-function autoStreamMiB(bytes: number, budget: number, nvidiaWine: boolean, x: boolean) {
+function autoStreamMiB(bytes: number, budget: number, x: boolean) {
+  // The Proton/Wine host path left with the platform rescoping; this is the
+  // native Windows shape only.
   const physical = bytes / 2 ** 20 || budget
   const available = Math.min(physical, budget)
-  if (available <= 0 || (!nvidiaWine && physical >= m.split)) return x ? m.stream_x : m.stream_s
-  const divisor = nvidiaWine ? m.stream_wine_divisor : m.stream_divisor
-  const cap = nvidiaWine ? m.stream_wine_cap_mib : m.stream_cap_mib
-  return Math.min(Math.floor(available * 16 / divisor) / 16, cap)
+  if (available <= 0 || physical >= m.split) return x ? m.stream_x : m.stream_s
+  return Math.min(Math.floor(available * 16 / m.stream_divisor) / 16, m.stream_cap_mib)
 }
 
-function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean, observedBudget: number): ConfigFit {
+function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, observedBudget: number): ConfigFit {
   const arch = hw?.arch ?? 'unknown'
   const total = Math.round((hw?.vramBytes ?? 0) / 2 ** 20)
   const reserve = clamp(Math.floor(total * m.reserve_percent / 100), m.reserve_min, m.reserve_max)
@@ -111,7 +111,7 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   if (s.textureDetail === '1 level down') base -= m.texture_one[tier]
   if (s.textureDetail === '2 levels down') base -= m.texture_two[tier]
   if (s.streamBudget > 0) {
-    const auto = autoStreamMiB(hw?.vramBytes ?? 0, budget, linux && nvidia, x)
+    const auto = autoStreamMiB(hw?.vramBytes ?? 0, budget, x)
     base += clamp(round((s.streamBudget - auto) * m.stream_percent / 100), m.stream_min, m.stream_max)
   }
   if (s.keptMipsMb > 0) {
@@ -133,7 +133,7 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   const extra = Math.max(0, round(delta * m.feature_rate))
   if (rr) add('ray_reconstruction', 'Ray Reconstruction',
     m.rr[tier] - (s.dlssInt8 !== 'off' ? m.int8_discount : 0) + extra, 'experimental')
-  if (nvidia && enabled && s.neuralRendering === 'on' && !linux) {
+  if (nvidia && enabled && s.neuralRendering === 'on') {
     const nr = ['25%', '50%', '75%'].includes(s.neuralRenderingScale) ? parseInt(s.neuralRenderingScale) / 100 : 1
     const work = pixels * nr * nr
     const passes = (hw?.vramBytes ?? 0) > 8 * 2 ** 30 ? parseInt(s.neuralRenderingPasses) : 1
@@ -141,13 +141,16 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
     add('neural_rendering', 'Neural Rendering',
       passes * (m.neural_base + round(m.neural_rate * (work / m.output_pixels))) + ping, 'experimental')
   }
-  // An imported DLSS preference falls back to FSR without changing the saved signature.
+  // An imported DLSS preference without a fallback generator (NVIDIA-only
+  // fork) still keeps its saved signature.
   const fallback = !nvidia && s.frameGenerator === 'dlss'
   const multiplier = fallback && ['3x', '4x'].includes(s.frameGeneration) ? '2x' : s.frameGeneration
   const fg = enabled ? m.fg[['2x', '3x', '4x'].indexOf(multiplier)] : 0
-  const alternate = fallback || ['fsr', 'xess'].includes(s.frameGenerator)
+  const alternate = fallback
   if (fg) add('frame_generation', 'Frame generation', fg + (alternate ? m.alternate_generator : 0) + extra, 'feature')
-  if (nvidia && enabled && s.frameWarp === 'on' && (!fg || !alternate)) {
+  // Frame Warp stands down while any non-DLSS generation runs (the fork has no
+  // other generator: a legacy saved FSR/XeSS choice still counts as active).
+  if (nvidia && enabled && s.frameWarp === 'on' && (!fg || ['default', 'dlss'].includes(s.frameGenerator))) {
     add('frame_warp', 'Reflex Frame Warp',
       (fg ? m.warp_with_fg : m.warp) + Math.max(0, round(delta * m.warp_rate)), 'experimental')
   }
@@ -180,10 +183,10 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
 
 export function evaluateConfigFit(hw: Hardware | undefined, config: Config, settings: Values, last?: VramObserved): ConfigFit {
   const launch = { ...config.launch }
-  const values: Values = { ...settings, ...config.linux?.pins }
+  const values: Values = { ...settings }
   const observed = last?.schema === 1 && last.windows >= 3 && last.gpu && last.gpu === hw?.gpu
     && last.driverVersion && last.driverVersion === hw.driverVersion ? last : undefined
-  const measureCurrent = () => measure(hw, launch, values, !!config.linux, observed?.medianBudgetMb ?? 0)
+  const measureCurrent = () => measure(hw, launch, values, observed?.medianBudgetMb ?? 0)
   const fit = measureCurrent()
   if (observed && Object.entries(signatureFields(hw, launch, values)).every(([key, value]) =>
     (key === 'neuralRenderingPasses' ? observed.neuralRenderingPasses ?? '1x' : observed[key as keyof VramObserved]) === value)) fit.observed = observed
@@ -191,7 +194,7 @@ export function evaluateConfigFit(hw: Hardware | undefined, config: Config, sett
   for (const [key, value] of trims) {
     if (current.verdict === 'fits') break
     if (current.verdict !== 'over' && key !== 'dlssInt8' && key !== 'dlssPreset') continue
-    if (!current.flagged_controls.includes(key) || Object.hasOwn(config.linux?.pins ?? {}, key)) continue
+    if (!current.flagged_controls.includes(key)) continue
     if (key === 'texture_detail' && values[key] === value) continue
     if (isLaunchTrim(key)) launch[key] = value
     else values[key] = value

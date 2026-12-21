@@ -16,7 +16,7 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
   const logs = { label: 'Open Logs Folder', action: 'open-logs' }
   if (startupError === 'agility') {
     if (state.boot?.platform?.agility === false) return {
-      text: t('Direct3D 12 could not start. Check the runner and vkd3d-proton in System.'),
+      text: t('Direct3D 12 could not start. Check your GPU driver and the runtimes in System.'),
       actions: [{ label: 'Open System', action: 'notice-open-setup', primary: true }, logs],
     }
     return {

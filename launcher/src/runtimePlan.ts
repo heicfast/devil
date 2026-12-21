@@ -27,15 +27,14 @@ export function frameGenProvider(arch: string | undefined, int8: boolean, multip
 }
 
 // The DLSS frame generation hook a launch loads. RTX 20/30 get it even while frame generation is
-// off or FSR generates, so F10 can switch DLSS on live. XeSS keeps it out. openNR pauses with the
+// generates, so F10 can switch DLSS on live. openNR pauses with the
 // unlocker, so with openNR on the unlocker loads only for a saved DLSS frame generation choice.
 // 'unlocker' still needs the player's opt-in. Keep in step with dlss_fg_runtime in the launcher backend.
 export function launchHook(arch: string | undefined, int8: boolean, multiplier: string, generator = 'dlss',
   neuralRendering = false): 'unlocker' | 'int8' | 'none' {
   const provider = frameGenProvider(arch, int8, multiplier, generator)
   if (provider === 'unlocker' || provider === 'int8') return provider
-  const xess = generator === 'xess' && ['2x', '3x', '4x'].includes(multiplier)
-  if (xess || !['ampere', 'rtx30', 'turing', 'rtx20'].includes(arch ?? '')) return 'none'
+  if (!['ampere', 'rtx30', 'turing', 'rtx20'].includes(arch ?? '')) return 'none'
   if (int8) return 'int8'
   return neuralRendering ? 'none' : 'unlocker'
 }
@@ -63,7 +62,7 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
   if (!agility) packages = packages.filter(pkg => pkg.id !== 'agility')
   const target = vendor(gpu)
   const rtx = target === 'nvidia'
-  const automatic = rtx ? 'dlss' : 'fsr'
+  const automatic = rtx ? 'dlss' : 'off'
   const provider = (value: string) =>
     value === 'default' || (!rtx && value === 'dlss') ? automatic : value
   const up = provider(selected.upscaler)
@@ -81,7 +80,8 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
   }
   if (fgActive) {
     // Streamline includes the DLSS frame generator independently of the upscaler.
-    wanted.add(fg === 'dlss' ? 'streamline' : fg)
+    // FSR/XeSS runtimes are out of this fork's scope: only DLSS generation installs.
+    if (fg === 'dlss') wanted.add('streamline')
   }
   // Whatever the launch loads must be installed, also when it only stands by for F10.
   const hook = rtx

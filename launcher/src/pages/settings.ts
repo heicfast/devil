@@ -2,7 +2,6 @@ import { prepareRow, rowShortcut, showRow, syncPicker } from './settings/selecto
 import { parents, settingsSections } from './settings/sections'
 import { profileLabel, renderProfileControls } from '../profiles'
 import { settingCopy } from './settings/copy'
-import { pinKeys } from '../runner-settings'
 import { presetAdvice } from '../budget'
 import { fitBadges, icons, launchFields, resolutionChoices, resolutionForAspect, settingsTabs } from '../controls'
 import { currentFit, renderFitBar } from '../vram-fit'
@@ -60,8 +59,7 @@ function refreshSettingsViewPreservingFocus(): void {
 }
 
 // A manual multiplier/generator change selects its provider. Leave an explicit
-// unlocker opt-out alone when the player changes unrelated settings. Off, FSR
-// and XeSS need no provider and keep the choice for the next switch to DLSS.
+// unlocker opt-out alone when the player changes unrelated settings.
 function saveSegmentedSetting(key: string, value: string): void {
   saveTitleSetting(key, value)
   if (key !== 'frame_generation' && key !== 'frame_generator') return
@@ -165,7 +163,7 @@ function renderSettings(): string {
 
 export function syncSettingsCounts(): void {
   if (!el('settings-content')) return
-  const sections = settingsSections(state.definitions.values(), state.config?.linux ? pinKeys : [])
+  const sections = settingsSections(state.definitions.values(), [])
   const changed = changedSettings(sections)
   const filtering = !!state.search.trim() || state.changedOnly
   el('changed-count')!.textContent = `(${changed.size})`
@@ -221,7 +219,7 @@ export function toggleVramDetails(): void {
 /** Open the setting behind a VRAM contributor, even from another tab or a filtered list. */
 export function revealSetting(key: string): void {
   if (!el('row-' + key)) {
-    const section = settingsSections(state.definitions.values(), state.config?.linux ? pinKeys : []).find(item => item.keys.includes(key))
+    const section = settingsSections(state.definitions.values(), []).find(item => item.keys.includes(key))
     if (!section) return
     state.search = ''
     state.changedOnly = false
@@ -313,7 +311,7 @@ function drawSettingsTabContent(): void {
   if (input && input.value !== state.search) input.value = state.search
   const terms = searchTerms(state.search)
   const filtering = terms.length > 0 || state.changedOnly
-  const sections = settingsSections(state.definitions.values(), state.config?.linux ? pinKeys : [])
+  const sections = settingsSections(state.definitions.values(), [])
   const changed = state.changedOnly ? changedSettings(sections) : undefined
   const parent = parents[state.settingsTab]
   const breadcrumb = el('breadcrumb')!

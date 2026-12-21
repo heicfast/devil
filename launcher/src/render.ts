@@ -37,8 +37,6 @@ const TITLE_CASE: Values = {
   borderless: 'Borderless',
   windowed: 'Windowed',
   dlss: 'DLSS',
-  fsr: 'FSR',
-  xess: 'XeSS',
   rcas: 'RCAS',
   cas: 'CAS',
   nis: 'NIS',
@@ -149,16 +147,9 @@ function selectedRuntimes() {
 }
 
 function frameGenerationOptions(): SegmentedOption[] {
-  const gen = settingValue('frame_generator')
-  const xessNonIntel = gen === 'xess' && !isIntelGpu()
-  const fsrOnly2x = gen === 'fsr' || (!isNvidiaGpu() && gen === 'default')
-  if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
-  const reason = fsrOnly2x
-    ? 'FSR Frame Generation supports 2× only.'
-    : 'Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'
-  return segmentedTitleControls.frame_generation.map(opt =>
-    opt.value === '3x' || opt.value === '4x' ? { ...opt, disabled: true, title: reason } : opt,
-  )
+  // FSR and XeSS generation are out of this fork's scope (NVIDIA only), so
+  // every DLSS multiplier the segmented control offers stays selectable.
+  return segmentedTitleControls.frame_generation
 }
 
 function larpRootDir(): string {
@@ -179,9 +170,9 @@ function profileEditBlocked(): boolean {
 }
 
 function settingValue(key: string, source: 'effective' | 'saved' = 'effective'): string {
-  const pins = state.config?.linux?.pins
-  const value = pins?.[key as keyof typeof pins] ?? state.pendingSettingWrites[key] ?? state.values[key] ?? 'default'
-  // Imported NVIDIA profiles use Auto (FSR) on known non-NVIDIA GPUs. Keep the INI intact for Undo and reset.
+  const value = state.pendingSettingWrites[key] ?? state.values[key] ?? 'default'
+  // A saved DLSS choice on a known non-NVIDIA GPU stays Auto: the fork has no
+  // fallback generator. Keep the INI intact for Undo and reset.
   if (source === 'effective' && key === 'frame_generator' && value === 'dlss' && !!state.hardware && !isNvidiaGpu()) return 'default'
   return value
 }

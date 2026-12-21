@@ -209,7 +209,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'autoRuntimes',
     label: 'Install runtimes automatically',
-    description: 'Downloads the components your GPU and settings need, such as DLSS or FSR Frame Generation, before you play.',
+    description: 'Downloads the components your GPU and settings need, such as DLSS Frame Generation, before you play.',
     control: 'toggle',
   },
   {
@@ -619,7 +619,7 @@ export const friendlyDescriptions: Record<string, string> = {
   upscaler_sharpening: '',
   upscaler_sharpener: 'RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.',
   frame_generation: 'Adds extra frames for smoother motion.',
-  frame_generator: 'DLSS needs an RTX card. FSR works on most GPUs.',
+  frame_generator: 'DLSS needs an RTX card.',
   reflex: 'Lowers input lag. Boost keeps GPU clocks high.',
   frame_warp: 'Experimental RTX camera warp for snappier aim. Needs an upscaler.',
   frame_warp_reach: 'Max camera shift per frame. Above 1.9 deg may blur screen edges.',
@@ -711,8 +711,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'default', label: 'Auto' },
     { value: 'off', label: 'Game Default (TAAU)' },
     { value: 'dlss', label: 'DLSS' },
-    { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
   ],
   neural_rendering_scale: [
     { value: 'default', label: '100%', matches: ['default', '100%'] },
@@ -782,8 +780,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   frame_generator: [
     { value: 'default', label: 'Auto' },
     { value: 'dlss', label: 'DLSS' },
-    { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
   ],
   reflex: [
     { value: 'default', label: 'Auto' },
@@ -838,8 +834,6 @@ export const runtimeHighlights: Record<string, string> = {
   'dlss-rr': 'RTX Ray Reconstruction',
   'dlss-latewarp': 'RTX Reflex 2 Frame Warp',
   'dlss-int8': 'RTX 20/30 INT8 Acceleration',
-  fsr: 'Universal FSR',
-  xess: 'Intel XeSS SR + FG',
   streamline: 'DLSS Frame Gen + Reflex',
   mfg: 'RTX 20/30/40 DLSS FG Unlocker',
 }
@@ -1003,11 +997,11 @@ export function defaultUpscalerMode(profile: string): string {
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
 export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean, display?: Display, ultrawide = false): string {
   const output = outputSize(profile, resolution, display, ultrawide)
-  const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
+  const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'default') : upscaler
   const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode(profile)
     : mode === 'native' && !allowsNative(profile, output, upscaler, nvidia) ? 'quality' : mode
   const scale = renderScales.get(effective)
-  if (!scale || !/^\d+x\d+$/.test(output) || !['dlss', 'fsr', 'xess'].includes(backend)) return ''
+  if (!scale || !/^\d+x\d+$/.test(output) || backend !== 'dlss') return ''
   const unit = backend === 'dlss' && scale === 1 ? 1 : 16
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit

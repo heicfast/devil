@@ -91,3 +91,34 @@ shadows, 1b022a53 DXIL derivatives, 339b188e f16 corners, headlight/night
 window/5120×2160 shader pack, rain default 6cbc42c8 + def5a82c migration),
 plus the launcher-followups and the v0.7.7→v0.8.1 DOC-REF backlog (113 queued
 in the Dec-21 map) — untouched this session.
+
+## Session N+1 continuation (same branch, second push)
+
+Sandbox was recycled between turns: devil branch + vodka mirror re-cloned from
+origin, rust 1.98.1 + mingw toolchain rebuilt (mingw survived), pnpm@11.21.0
+installed; pnpm-lock.yaml confirmed tracked from the rc.2 adoption.
+
+**Landed: launcher Wave A TS strip** (the functional FSR/XeSS/Linux removal on
+the adopted rc.2 launcher): generator/upscaler option lists drop FSR/XeSS
+everywhere, runtimePlan resolves Auto to DLSS-or-off (never FSR), launchHook
+drops the XeSS branch, graphics-presets fall back to off/default instead of
+FSR, budget.ts loses the wine-divisor/linux params and the alternate-generator
+cost (frame-warp cost is now generator-aware: a legacy FSR/XeSS save still
+pauses warp), renderDimensions previews DLSS only, AMD's "(Experimental)"
+label becomes the unsupported warn (matching the Rust side), the Linux
+launch-override pins gating and the custom-FSR-dir filter are gone, and the
+runtime plan never installs FSR/XeSS packages.
+
+**Test state (honest):** launcher suite 385 tests → 351 pass, 1 skipped with
+reason (budget preset-scenario test: upstream's over-budget margin leaned on
+the FSR fallback; rewrite queued), 33 fail — all in 8 files whose expectations
+still encode upstream FSR/XeSS/Linux behavior (settings-sections 8,
+localization 7, graphics-presets 5, setting-save 4, mods 4, runtime-auto 2,
+platform-ui 2, play 1). budget.test.mjs is fully green after its rewrite
+(wineEstimate variants + Linux-pins tests removed, FSR/XeSS cases dropped,
+trim/undo tier expectations updated to the fork's presets). The 33 are the
+first item of the next continuation: rewrite each to the fork semantics or
+delete tests of removed features, then the locale-key sweep (remove dead
+FSR/XeSS/proton keys in en + 13 locales; add the new D3D12-failure string).
+Then #4939/#4893 re-ports, launcher cargo check, and the NVIDIA/CPU clusters
+per docs/ROADMAP_NV_INTEL_2026-12-21.md.

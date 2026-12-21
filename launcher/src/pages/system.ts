@@ -259,7 +259,7 @@ async function installRuntimeIds(ids: string[], trigger?: import('../runtime-aut
           state.process?.active || state.setupBusy || state.updateInstalling) return
       if (trigger && state.runtimeAuto?.canceling) return
       if (trigger && (!state.config.launch.autoRuntimes || !selectedRuntimes().pending.some(pkg => pkg.id === id && pkg.status === 'Missing')
-          || (id === 'fsr' && state.config.linux?.fsr))) continue
+          )) continue
       const title = state.packages.find(pkg => pkg.id === id)?.title ?? id
       state.runtimeProgress = { id, message: t('Installing {0}…', t(title)), bytes: 0, total: null }
       if (state.tab === 'Settings' && (state.settingsTab === 'graphics' || state.search || state.changedOnly)) {

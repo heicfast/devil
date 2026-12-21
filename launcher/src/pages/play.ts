@@ -189,7 +189,7 @@ function updateFactsBar(): void {
 export function graphicsSummary(): string {
   const profile = activeConsoleProfile()
   const up = settingValue('upscaler')
-  const provider = up === 'default' ? (isNvidiaGpu() ? 'dlss' : 'fsr') : up
+  const provider = up === 'default' ? (isNvidiaGpu() ? 'dlss' : 'default') : up
   const mode = displayChoice('upscaler_mode')
   return [
     t(consoleField.choices!.find(([id]) => id === profile)![1]),

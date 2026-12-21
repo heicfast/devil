@@ -94,8 +94,8 @@ export function backendText(source: string): string {
   if (/^Could not read a valid header from .*\. Check the game folder and verify the executable\.$/.test(source)) {
     return t('Check the game folder and verify the executable.')
   }
-  if (source.endsWith(' · AMD Radeon (Experimental)')) {
-    return source.replace(/AMD Radeon \(Experimental\)$/, () => t('AMD Radeon (Experimental)'))
+  if (source.endsWith(' · AMD Radeon (unsupported: this fork needs NVIDIA RTX)')) {
+    return source.replace(/AMD Radeon \(unsupported: this fork needs NVIDIA RTX\)$/, () => t('AMD Radeon (unsupported: this fork needs NVIDIA RTX)'))
   }
   const download = /^Could not download (.+)\. (HTTP error (\d{3})\.|Certificate verification failed\.|Connection timed out\.|DNS lookup failed\.|Connection failed\.|Network request failed\.)$/.exec(source)
   if (download) {
