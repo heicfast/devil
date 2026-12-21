@@ -216,7 +216,7 @@ fn replacement_inputs() {
     pin(
         "replacement sources",
         sources,
-        "3ef499b502fedf26c0b91011bd6cd9e7973e18e6969906d2d7a34a08e5cebcdd",
+        "f2f78cf4809f320a05d1468f5243984b6e11dc587bb968549701bfa57f72a0c5",
     );
     let build = include_str!("../../../apps/larp/build.rs");
     pin(
