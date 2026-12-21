@@ -221,6 +221,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // not change pipeline descriptions. (The frame-times CSV's
     // `RUST_FRAME_TIMES` is not a `LARP_` name, so it never takes part.)
     "LARP_FRAME_RATE",
+    "LARP_FRAME_PACING",
     "LARP_FLIP_REBASE",
     "LARP_PRESENT_MAX_INFLIGHT",
     "LARP_MEM_LOG",
@@ -1748,7 +1749,7 @@ mod tests {
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
-            "LARP_FRAME_RATE", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
+            "LARP_FRAME_RATE", "LARP_FRAME_PACING", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT", "LARP_MEM_LOG", "LARP_LOG_FILE", "LARP_CATALOG_MMAP",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS", "LARP_NEAR_THIN_OVER_BUDGET",
             "LARP_DISABLE_ECOQOS", "LARP_PROMOTED_STAGE_CACHE",
@@ -1764,10 +1765,10 @@ mod tests {
             "LARP_P11_SPLIT", "LARP_RT_PHASE_BOOST",
 "LARP_STARTUP_PRETRANSLATE", "LARP_SAMPLER_AUDIT", "LARP_WAVE64_AUDIT", "LARP_UNBOUNDED_TRACE",
             "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS", "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
-            // Fifteen of the second audit pass's registrations, pinned: the
-            // pacing, present-chain and memory knobs the FPS A/B work toggles
-            // the most — a toggle is provably free of a recompile.
-            "LARP_EVEN_PACING", "LARP_FRAME_CATCH_UP", "LARP_FG_PACE_MADE", "LARP_MVFG_OFF",
+            // The second audit pass's registrations, pinned: the pacing,
+            // present-chain and memory knobs the FPS A/B work toggles the
+            // most — a toggle is provably free of a recompile.
+            "LARP_EVEN_PACING", "LARP_FRAME_CATCH_UP", "LARP_FRAME_PACING", "LARP_FG_PACE_MADE", "LARP_MVFG_OFF",
             "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX",
             "LARP_HDR", "LARP_DLSS_JITTER", "LARP_CARD_WAIT",
             "LARP_STAGING_IDLE_MS", "LARP_JOIN_WAKE", "LARP_KEPT_AGAIN",
@@ -1782,7 +1783,7 @@ mod tests {
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
             "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
-            "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
+            "LARP_FRAME_RATE_UNKNOWN", "LARP_FRAME_PACING_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
 "LARP_SEND_AS_PREPARED_UNKNOWN",
             "LARP_MFG_UNLOCKER", "LARP_RT",
         ] {
