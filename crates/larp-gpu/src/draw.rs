@@ -9,13 +9,15 @@
 //! title sets it.
 
 use std::collections::hash_map::Entry as HashEntry;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use larp_shader::{ResourceType, RootType, UsedResource};
 
 use crate::askwhy::{Ask, Who};
-use crate::descriptor::host::{HeldView, HeldViewKind, Mirrored};
+use crate::descriptor::host::{BufferCopy, HeldView, HeldViewKind, KeptResource, Mirrored};
 use crate::descriptor::{DecodedRecord, View};
+use crate::directslab::DirectLease;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -684,6 +686,11 @@ pub(crate) struct State {
     /// own that its tables' lists name (views not staged, unsigned twins):
     /// held until the list has run.
     held: Vec<HeldResource>,
+    /// Deduplicated ids of the raw-buffer allocations this list holds, so
+    /// distinct slices of one buffer hold one reference until the list retires.
+    held_raw_bufs: HeldRawBufs,
+    /// The host list the raw-buffer holds and per-list caches belong to.
+    raw_list: u64,
     /// The state's place in the order of lists
     /// (`crate::descriptor::stage::Live`): live from its first bind of
     /// tables through lists until the list has run or is reset, so the
@@ -791,7 +798,7 @@ pub(crate) struct State {
         /// Raw slots always expire on an indirect epoch change.
         const_raw_srv: crate::host::FastMap<(usize, u64, u32), u32>,
     /// Host descriptors only, keyed by heap, resource, byte offset and raw view length.
-    table_const_raw_srv: crate::host::FastMap<(usize, usize, u64, u64), u32>,
+    table_const_raw_srv: crate::host::FastMap<(usize, usize, u64, u64, bool), u32>,
     /// `(HostList::id, refresh_epoch, stage::buffer_seq, objects_emptied)` for which
     /// `srv_gpu_cache` holds resolved 16-byte-aligned `(gpu_va, bias)` pairs for
     /// promoted static constant-offset table buffer SRVs keyed by `(i, generation, max_bytes)`.
@@ -809,8 +816,9 @@ pub(crate) struct State {
     srv_pad_gpu_cache: crate::host::FastMap<(u32, u32, u32), (u64, u32)>,
     fed_pad_gpu_cache: crate::host::FastMap<(u64, u32, u32), u64>,
     /// Per-list cache of dynamic `HostHeap` `(slot, bias)` descriptors for Tier-3
-    /// fed-heap raw table SRVs keyed by `(heap_key, title_addr, view_len)`.
-    fed_table_srv_cache: crate::host::FastMap<(usize, u64, u32), (u32, u32)>,
+    /// fed-heap raw table SRVs keyed by `(heap_key, title_addr, view_len)`; a
+    /// slot made inside a bundle (`in_bundle`) is only reused for bundles.
+    fed_table_srv_cache: FedTableSrvCache,
     /// The slot made for a raw shader view of card-owned memory, by heap,
     /// address and length; lives as `fed_table_srv_cache` does.
     taken_srv_cache: crate::host::FastMap<(usize, u64, u32), (u32, u32)>,
@@ -944,7 +952,7 @@ type InputKey = ((u64, u64), u64, u64, u32);
 
 /// The host resource of a view made at a single slot of a list's own
 /// ([`State::held`]).
-struct HeldResource(#[allow(dead_code)] ID3D12Resource);
+struct HeldResource(#[allow(dead_code)] KeptResource);
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for HeldResource {}
 
@@ -1473,6 +1481,75 @@ fn bind_record(captured: Option<&[[u64; 4]]>, table: u64, in_heap: u32, i: usize
 struct SingleSlots {
     heap: usize,
     remaining: std::ops::Range<u32>,
+}
+
+#[derive(Default)]
+struct HeldRawBufs {
+    ids: [usize; 4],
+    next: usize,
+}
+
+impl HeldRawBufs {
+    #[inline]
+    fn hold(&mut self, id: usize, retain: impl FnOnce()) {
+        debug_assert_ne!(id, 0);
+        if !self.ids.contains(&id) {
+            retain();
+            self.ids[self.next] = id;
+            self.next = (self.next + 1) & 3;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct FedTableSrvEntry {
+    heap: usize,
+    at: u64,
+    len: u32,
+    slot: u32,
+    bias: u32,
+    epoch: u16,
+    shadow: bool,
+}
+
+struct FedTableSrvCache {
+    entries: [FedTableSrvEntry; 256],
+    epoch: u16,
+}
+
+impl Default for FedTableSrvCache {
+    fn default() -> Self {
+        Self { entries: [FedTableSrvEntry::default(); 256], epoch: 1 }
+    }
+}
+
+impl FedTableSrvCache {
+    #[inline]
+    fn index((heap, at, len): (usize, u64, u32)) -> usize {
+        let key = at ^ (heap as u64).rotate_left(23) ^ u64::from(len).rotate_left(41);
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+    }
+
+    #[inline]
+    fn get(&self, key: (usize, u64, u32), in_bundle: bool) -> Option<(u32, u32)> {
+        let e = &self.entries[Self::index(key)];
+        (e.epoch == self.epoch && (e.heap, e.at, e.len) == key && (!in_bundle || e.shadow))
+            .then_some((e.slot, e.bias))
+    }
+
+    #[inline]
+    fn insert(&mut self, key: (usize, u64, u32), slot: u32, bias: u32, shadow: bool) {
+        let (heap, at, len) = key;
+        self.entries[Self::index(key)] = FedTableSrvEntry { heap, at, len, slot, bias, shadow, epoch: self.epoch };
+    }
+
+    fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.entries.fill(FedTableSrvEntry::default());
+            self.epoch = 1;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2425,6 +2502,11 @@ impl State {
     /// shortcut: a list the title runs a second time without a reset then
     /// reads slots others may have taken (logged once).
     pub(crate) fn tables_done(&mut self) {
+        // A list that ran again must not reuse the previous run's raw-buffer
+        // holds or per-list view caches (upstream 82200c5 invalidates the
+        // bundle-view state here; the fork's field-by-field resets keep the
+        // same contract for the fields it predates).
+        self.invalidate_bundle_views();
         self.memo.clear();
         // The pins are owned per draw: a list running again must not hold the
         // previous draw's indirect arguments (vodka 61a735b9).
@@ -2986,11 +3068,16 @@ impl StagedMemo {
     fn sync(&mut self, scope: StagedScope) {
         if self.scope != scope {
             self.scope = scope;
-            self.epoch = self.epoch.wrapping_add(1);
-            if self.epoch == 0 {
-                self.entries.fill(StagedMemoEntry::default());
-                self.epoch = 1;
-            }
+            self.invalidate();
+        }
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.entries.fill(StagedMemoEntry::default());
+            self.epoch = 1;
         }
     }
 
@@ -3379,7 +3466,7 @@ fn piece_constants(list: &HostList, address: u64, size: u32) -> Option<Constants
     if !crate::host::read_title(from as *const u8, into) {
         return None;
     }
-    Some(Constants::At(buffer.to_owned(), offset))
+    Some(Constants::At(buffer.to_owned(), offset, None))
 }
 
 /// Where a draw reads the constants of a table's constant view
@@ -3390,7 +3477,7 @@ enum Constants {
     InHeap(u32),
     /// At this byte of a buffer of the host's, on 256 bytes with room for
     /// the view: a raw view is made of them at a slot of the list's own.
-    At(ID3D12Resource, u64),
+    At(ID3D12Resource, u64, Option<Arc<DirectLease>>),
 }
 
 /// Where a table's constant view of `size` bytes at `address` reads its
@@ -3456,7 +3543,7 @@ fn table_constants(
             && let Some(offset) = shadow.offset_in(address).filter(|at| at.is_multiple_of(256))
         {
             hold_fed_once(fed_held, list, shadow, address, u64::from(size), Who::TableCbv);
-            return Ok(Some(Constants::At(shadow.buffer.clone(), offset)));
+            return Ok(Some(Constants::At(shadow.buffer.clone(), offset, shadow.direct_lease().cloned())));
         }
         #[cfg(feature = "diagnostics")]
         drawstat::add(drawstat::CONSTANTS_NOT_VIEWED, 1);
@@ -3493,7 +3580,7 @@ fn table_constants(
             "no room for the view in the host buffer"
         } else if let Some(offset) = shadow.offset_in(address).filter(|at| at.is_multiple_of(256)) {
             inc_card_constants(which);
-            return Some(Constants::At(shadow.buffer.clone(), offset));
+            return Some(Constants::At(shadow.buffer.clone(), offset, shadow.direct_lease().cloned()));
         } else {
             "not on 256 bytes of the host buffer's own bytes"
         };
@@ -3531,7 +3618,7 @@ fn table_constants(
                 );
             }
         }
-        list.card_constants_at(shadow, address, u64::from(size)).map(|(buffer, at)| Constants::At(buffer, at))
+        list.card_constants_at(shadow, address, u64::from(size)).map(|(buffer, at)| Constants::At(buffer, at, None))
     };
     if crate::host::late()
         && crate::host::flights_write(address as usize, address as usize + size as usize)
@@ -3558,7 +3645,7 @@ fn table_constants(
     list.defer_fill(to, address as *const u8, size as usize, crate::host::StepFrom::FillTable);
     #[cfg(feature = "diagnostics")]
     drawstat::add(drawstat::CONSTANTS_FILLED, 1);
-    Ok(Some(Constants::At(buffer.to_owned(), offset)))
+    Ok(Some(Constants::At(buffer.to_owned(), offset, None)))
 }
 
 /// Diagnostics: the hash of the program of `pipeline` translated as `t`.
@@ -4390,10 +4477,13 @@ impl<T> Picks<T> {
         &mut self,
         slot: u32,
         mirrored: Mirrored,
-        inspect: impl FnOnce(&Self, Option<View>) -> Option<Picked<T>>,
+        inspect: impl FnOnce(&Self, Option<View>, Option<BufferCopy>) -> Option<Picked<T>>,
     ) {
-        let Mirrored::Resolved(view) = mirrored;
-        let now = inspect(self, view);
+        let (view, copy) = match mirrored {
+            Mirrored::Resolved(view) => (view, None),
+            Mirrored::Buffer(view, copy) => (Some(view), Some(copy)),
+        };
+        let now = inspect(self, view, copy);
         self.update(slot, now);
     }
 
@@ -4975,6 +5065,8 @@ impl State {
             heap_tables,
             dynamic,
             held,
+            held_raw_bufs,
+            raw_list,
             live,
             seen,
             staged_memo: _,
@@ -5140,6 +5232,8 @@ impl State {
         srv_pad_gpu_cache.clear();
         fed_pad_gpu_cache.clear();
         fed_table_srv_cache.clear();
+        *raw_list = 0;
+        *held_raw_bufs = HeldRawBufs::default();
         taken_srv_cache.clear();
         *table_srv_cache_key = Default::default();
         table_srv_slot_cache.clear();
@@ -6249,6 +6343,8 @@ impl State {
         if !compute {
             self.flush_replay(list);
         }
+        let list_id = list.id();
+        self.begin_raw_list(list_id);
         if compute || crate::cardzones::draws_by_pipeline() {
             crate::cardzones::mark(list, p.pso.as_raw() as u64, || crate::cardzones::pipeline(p));
         } else {
@@ -6592,6 +6688,7 @@ impl State {
                                 entry,
                                 encoded_shape,
                                 ResourceType::Srv,
+                                false,
                                 &mut steady,
                             )
                             .map(|(slot, bias)| (host.gpu_handle(slot), bias))
@@ -6649,6 +6746,7 @@ impl State {
                             entry,
                             encoded_shape,
                             ResourceType::Uav,
+                            false,
                             &mut unused_steady,
                         ) else {
                             self.scratch.made = made;
@@ -7295,7 +7393,7 @@ impl State {
                 .then(|| (host.buffer_changed(index), crate::descriptor::stage::seq(), crate::descriptor::ended_count()));
             let handle = heap.handle(index);
             let mirrored = handle.map_or(Mirrored::Resolved(None), |handle| host.mirror_for_heap_pass(index, handle));
-            picks.refresh(index, mirrored, |_picks, view| {
+            picks.refresh(index, mirrored, |_picks, view, shown| {
                 let now = match (&view, handle) {
                     (Some(view), Some(handle)) => {
                         // Every 64 views while the device lives (a cheap query).
@@ -7315,10 +7413,10 @@ impl State {
                         }
                         // The copy the slot shows (`buffer_copy`), not the one
                         // the view's range alone would find.
-                        crate::descriptor::host::buffer_copy_watched(view).ok().flatten().map(|(found, watch)| {
+                        crate::descriptor::host::buffer_copy_watched(view, shown).ok().flatten().map(|(found, watch)| {
                             let copy = found.map(|(shadow, address, len)| {
                                 #[cfg(feature = "diagnostics")]
-                                if host.shows(index, &shadow.buffer) == Some(false) {
+                                if host.shows(index, &shadow) == Some(false) {
                                     HEAP_VIEWS_ELSEWHERE.fetch_add(1, Ordering::Relaxed);
                                 }
                                 (shadow.shared(), address, address + len)
@@ -8772,13 +8870,50 @@ impl State {
         self.cbv_epoch = indirect_epoch;
     }
 
+    fn invalidate_bundle_views(&mut self) {
+        self.staged_memo.invalidate();
+        self.held_raw_bufs = HeldRawBufs::default();
+        self.fed_table_srv_cache.clear();
+        self.bundle_cache.clear();
+        self.promoted_stage_cache.invalidate();
+    }
+
+    #[inline]
+    fn begin_raw_list(&mut self, list_id: u64) {
+        if self.raw_list != list_id {
+            self.raw_list = list_id;
+            self.invalidate_bundle_views();
+        }
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn write_raw_srv(
+        &mut self,
+        host: &crate::descriptor::host::HostHeap,
+        slot: u32,
+        buffer: &ID3D12Resource,
+        direct_lease: Option<&Arc<DirectLease>>,
+        offset: u64,
+        len: u64,
+        write_shadow: bool,
+    ) {
+        // Distinct slices share a COM pointer. Deduplicate by the allocation
+        // we keep alive until this list retires, including across list cuts.
+        let id = direct_lease.map_or_else(|| buffer.as_raw() as usize, |lease| Arc::as_ptr(lease) as usize);
+        self.held_raw_bufs.hold(id, || {
+            self.held.push(HeldResource(KeptResource::new(buffer.clone(), direct_lease.cloned())));
+        });
+        host.raw_at_fast(slot, buffer, offset, len, write_shadow, false);
+    }
+
     /// Cache only the descriptor. Always resolve the source, request its
     /// refresh or take a fresh card snapshot first. Writes to the same
-    /// buffer do not change what raw_at describes, and keep_shown pins it.
+    /// buffer do not change the descriptor. Direct-only slots have a separate key.
     #[inline]
     fn table_raw_slot(
         &mut self,
-        key: (usize, usize, u64, u64),
+        key: (usize, usize, u64, u64, bool),
         make: impl FnOnce(&mut Self) -> Option<u32>,
     ) -> Option<(u32, bool)> {
         if let Some(&slot) = self.table_const_raw_srv.get(&key) {
@@ -8791,17 +8926,20 @@ impl State {
         Some((slot, true))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn table_raw_at(
         &mut self,
         heap_key: usize,
         host: &crate::descriptor::host::HostHeap,
         buffer: &ID3D12Resource,
+        direct_lease: Option<&Arc<DirectLease>>,
         offset: u64,
         len: u64,
+        in_bundle: bool,
     ) -> Option<(u32, bool)> {
-        self.table_raw_slot((heap_key, buffer.as_raw() as usize, offset, len), |state| {
+        self.table_raw_slot((heap_key, buffer.as_raw() as usize, offset, len, in_bundle), |state| {
             let slot = state.single(heap_key, host)?;
-            host.raw_at(slot, buffer, offset, len);
+            state.write_raw_srv(host, slot, buffer, direct_lease, offset, len, in_bundle);
             Some(slot)
         })
     }
@@ -9382,7 +9520,7 @@ impl State {
             steady_out,
             |table_slot, entry, encoded_shape, steady| {
                 self.promoted_table_view_slot(
-                    list, host, heap, heap_key, staged_here, compute, table_slot, entry, encoded_shape, kind, steady,
+                    list, host, heap, heap_key, staged_here, compute, table_slot, entry, encoded_shape, kind, true, steady,
                 )
             },
         );
@@ -9580,6 +9718,7 @@ impl State {
         entry: u32,
         encoded_shape: u8,
         kind: ResourceType,
+        in_bundle: bool,
         steady_out: &mut bool,
     ) -> Option<(u32, u32)> {
         let found = self.promoted_table_view_slot_inner(
@@ -9593,6 +9732,7 @@ impl State {
             entry,
             encoded_shape,
             kind,
+            in_bundle,
             steady_out,
         );
         if kind != ResourceType::Srv || (encoded_shape & 0x3F) != 11 {
@@ -9677,6 +9817,7 @@ impl State {
         entry: u32,
         encoded_shape: u8,
         kind: ResourceType,
+        in_bundle: bool,
         steady_out: &mut bool,
     ) -> Option<(u32, u32)> {
         use crate::descriptor::{DecodedRecord, stage};
@@ -9722,19 +9863,23 @@ impl State {
                 }
                 if let Some(shadow) = self.promoted_constant_shadow(list, address, u64::from(size)).ok()? {
                     let (buf, off) = list.card_constants_at(shadow, address, u64::from(size))?;
-                    let (slot, made) = self.table_raw_at(heap_key, host, &buf, off, u64::from(size))?;
-                    if made {
-                        *steady_out = false;
-                    }
+                    let (slot, made) = self.table_raw_at(heap_key, host, &buf, None, off, u64::from(size), in_bundle)?;
                     inc_promoted_table_srv(if made { 3 } else { 9 });
+                    return Some((slot, 0));
+                }
+                self.prepare_cbv_cache(list.refresh_key(), list.indirect_epoch(), stage::buffer_seq());
+                let key = (heap_key, address, size);
+                if let Some(&slot) = self.const_raw_srv.get(&key) {
+                    inc_promoted_table_srv(9);
                     return Some((slot, 0));
                 }
                 if let Some((buf, off, _, to)) = list.scratch_view(u64::from(size)) {
                     let buf = buf.to_owned();
                     list.defer_fill(to, address as *const u8, size as usize, crate::host::StepFrom::FillTable);
                     let slot = self.single(heap_key, host)?;
-                    host.raw_at(slot, &buf, off, u64::from(size));
-                    *steady_out = false;
+                    // const_raw_srv is shared by direct and bundled bindings.
+                    self.write_raw_srv(host, slot, &buf, None, off, u64::from(size), true);
+                    self.const_raw_srv.insert(key, slot);
                     inc_promoted_table_srv(3);
                     return Some((slot, 0));
                 }
@@ -9756,7 +9901,7 @@ impl State {
                 return self.promoted_null(heap_key, host, encoded_shape, kind, PromotedNull::Described, steady_out);
             }
             let fed_key = (heap_key, at, len);
-            if let Some(&(slot, bias)) = self.fed_table_srv_cache.get(&fed_key) {
+            if let Some((slot, bias)) = self.fed_table_srv_cache.get(fed_key, in_bundle) {
                 inc_promoted_table_srv(0);
                 return Some((slot, bias));
             }
@@ -9767,8 +9912,16 @@ impl State {
                 if offset >= u64::from(bias) && avail > 0 {
                     hold_fed_once(&mut self.fed_held, list, copy, at, avail, Who::TableSrv);
                     let slot = self.single(heap_key, host)?;
-                    host.raw_at(slot, &copy.buffer, offset - u64::from(bias), avail + u64::from(bias));
-                    self.fed_table_srv_cache.insert(fed_key, (slot, bias));
+                    self.write_raw_srv(
+                        host,
+                        slot,
+                        &copy.buffer,
+                        copy.direct_lease(),
+                        offset - u64::from(bias),
+                        avail + u64::from(bias),
+                        in_bundle,
+                    );
+                    self.fed_table_srv_cache.insert(fed_key, slot, bias, in_bundle);
                     inc_promoted_table_srv(1);
                     return Some((slot, bias));
                 }
@@ -9935,7 +10088,8 @@ impl State {
                 let avail = len.min(block_left);
                 if offset >= u64::from(bias) && avail >= 4 {
                     let slot = self.single(heap_key, host)?;
-                    host.raw_at(slot, &buf, offset - u64::from(bias), avail + u64::from(bias));
+                    // Both fallback raw paths share table_srv_slot_cache with bundles.
+                    self.write_raw_srv(host, slot, &buf, None, offset - u64::from(bias), avail + u64::from(bias), true);
                     return Some(self.insert_promoted_raw_srv(slot_key, slot, bias, steady_out));
                 }
             }
@@ -9957,11 +10111,14 @@ impl State {
                     let bias = (offset & 15) as u32;
                     if offset >= u64::from(bias) {
                         let slot = self.single(heap_key, host)?;
-                        host.raw_at(
+                        self.write_raw_srv(
+                            host,
                             slot,
                             &shadow.buffer,
+                            shadow.direct_lease(),
                             offset - u64::from(bias),
                             refresh_len + u64::from(bias),
+                            true,
                         );
                         return Some(self.insert_promoted_raw_srv(slot_key, slot, bias, steady_out));
                     }
@@ -11068,14 +11225,7 @@ impl State {
                 let view = self.single(heap_key, host)?;
                 // SAFETY: a live buffer.
                 let width = unsafe { buffer.GetDesc() }.Width;
-                // A refused view gives the slot back and fails the placement:
-                // the list's tables are not read through it. (larp #6858,
-                // adapted from larpcity/larp 93e415ba, GPL-3.0-or-later,
-                // same lineage.)
-                if host.raw_at(view, buffer, 0, width).is_none() {
-                    self.singles = SingleSlots { heap: heap_key, remaining: view..view + 1 };
-                    return None;
-                }
+                self.write_raw_srv(host, view, buffer, None, 0, width, false);
                 self.list_views.insert((heap_key, chunk), view);
                 self.last_list_view = (heap_key, chunk, view);
                 Some(())
@@ -11202,10 +11352,16 @@ impl State {
                     }
                     constants(larp_shader::emit::CONSTANTS_IN_HEAP | units)
                 }
-                Ok(Some(Constants::At(buffer, offset))) => {
+                Ok(Some(Constants::At(buffer, offset, lease))) => {
                     let index = self.single(heap_key, host)?;
                     // (With the room a constant buffer view of them had:
-                    // each source holds them on 256 bytes.)
+                    // each source holds them on 256 bytes.) Distinct slices
+                    // share a COM pointer: hold one reference per allocation
+                    // for this list, keeping a direct slab's range alive.
+                    let id = lease.as_ref().map_or_else(|| buffer.as_raw() as usize, |l| Arc::as_ptr(l) as usize);
+                    self.held_raw_bufs.hold(id, || {
+                        self.held.push(HeldResource(KeptResource::new(buffer.clone(), lease.clone())));
+                    });
                     host.raw_at(index, &buffer, offset, u64::from(size).next_multiple_of(256));
                     count(constant_kind);
                     count(constant_made_kind);
@@ -11395,10 +11551,10 @@ impl State {
                     }
                     constants(larp_shader::emit::CONSTANTS_IN_HEAP | units)
                 }
-                Ok(Some(Constants::At(buffer, offset))) => {
+                Ok(Some(Constants::At(buffer, offset, lease))) => {
                     // Preserve the full room of the original constant buffer view.
                     let len = u64::from(size).next_multiple_of(256);
-                    let (index, made) = self.table_raw_at(heap_key, host, &buffer, offset, len)?;
+                    let (index, made) = self.table_raw_at(heap_key, host, &buffer, lease.as_ref(), offset, len, false)?;
                     count(constant_kind);
                     if made {
                         count(constant_made_kind);
@@ -13591,16 +13747,19 @@ mod tests {
     fn table_const_raw_srv_reuses_within_epoch_and_invalidates_on_refresh_or_indirect_epoch() {
         let mut state = State::default();
         state.singles = SingleSlots { heap: 7, remaining: 9..32 };
-        let key = (7, 0x1004, 256, 256);
+        let key = (7, 0x1004, 256, 256, false);
         let bind = |s: &mut State, key| s.table_raw_slot(key, |s| s.singles.take(7)).unwrap();
         state.prepare_cbv_cache((12, 4), 8, 2);
         assert_eq!(bind(&mut state, key), (9, true));
         state.prepare_cbv_cache((12, 4), 8, 2);
         assert_eq!(bind(&mut state, key), (9, false));
-        for other in [(8, 0x1004, 256, 256), (7, 0x2004, 256, 256), (7, 0x1004, 512, 256), (7, 0x1004, 256, 64)] {
+        for other in [
+            (8, 0x1004, 256, 256, false), (7, 0x2004, 256, 256, false),
+            (7, 0x1004, 512, 256, false), (7, 0x1004, 256, 64, false),
+        ] {
             assert!(state.table_raw_slot(other, |_| None).is_none());
         }
-        let new = (7, 0x1004, 512, 256);
+        let new = (7, 0x1004, 512, 256, false);
         assert!(state.try_table_slots(|s| {
             assert_eq!(bind(s, new), (10, true));
             None
@@ -15974,5 +16133,75 @@ mod promoted_stage_cache_tests {
         assert_eq!(map.get(large.as_slice()), Some(&300));
         assert_eq!(map.get([10u32, 20, 31, 0x1234, 0].as_slice()), None);
         assert!(std::mem::size_of::<BundleKey>() <= 40);
+    }
+
+    const LIST_RESETS: [fn(&mut State); 4] = [
+        State::tables_done,
+        State::clear,
+        |s| s.begin_raw_list(2),
+        |s| {
+            assert!(s.try_table_slots(|s| {
+                s.held_raw_bufs.hold(6, || {});
+                None
+            }).is_none());
+        },
+    ];
+
+    #[test]
+    fn fed_table_srv_cache_l1_reuses_and_invalidates_on_epoch_and_rollback() {
+        let mut state = State::default();
+        state.begin_raw_list(1);
+        let key = (7, 0x1004, 64);
+        let cache = &mut state.fed_table_srv_cache;
+        assert_eq!(cache.entries.len(), 256);
+        cache.insert(key, 9, 4, false);
+        assert_eq!(cache.get(key, false), Some((9, 4)));
+        assert_eq!(cache.get(key, true), None);
+        cache.insert(key, 10, 4, true);
+        assert_eq!(cache.get(key, true), Some((10, 4)));
+        assert_eq!(cache.get(key, false), Some((10, 4)));
+        let other = (1..).map(|i| (7, key.1 + i * 16, 64))
+            .find(|&k| FedTableSrvCache::index(k) == FedTableSrvCache::index(key)).unwrap();
+        cache.insert(other, 11, 4, false);
+        assert_eq!(cache.get(key, false), None);
+        assert_eq!(cache.get(other, false), Some((11, 4)));
+        cache.clear();
+        assert_eq!(cache.get(other, false), None);
+        cache.epoch = 1;
+        cache.insert(key, 12, 4, true);
+        cache.epoch = u16::MAX;
+        cache.clear();
+        assert_eq!(cache.get(key, true), None);
+
+        let direct = (7, 0x1004, 0, 64, false);
+        let shadow = (7, 0x1004, 0, 64, true);
+        assert_eq!(state.table_raw_slot(direct, |_| Some(9)), Some((9, true)));
+        assert_eq!(state.table_raw_slot(shadow, |_| Some(10)), Some((10, true)));
+        assert_eq!(state.table_raw_slot(shadow, |_| None), Some((10, false)));
+        for reset in LIST_RESETS {
+            state.fed_table_srv_cache.insert(key, 13, 4, true);
+            reset(&mut state);
+            assert_eq!(state.fed_table_srv_cache.get(key, false), None);
+        }
+    }
+
+    #[test]
+    fn held_raw_bufs_dedups_within_list_and_clears_on_reset_and_rollback() {
+        let mut state = State::default();
+        let mut holds = Vec::new();
+        state.begin_raw_list(1);
+        for id in [1, 2, 3, 4, 1, 2, 3, 4, 5, 5] {
+            state.held_raw_bufs.hold(id, || holds.push(id));
+        }
+        assert_eq!(holds, [1, 2, 3, 4, 5]);
+        state.begin_raw_list(1);
+        state.held_raw_bufs.hold(5, || panic!("same list"));
+        for reset in LIST_RESETS {
+            reset(&mut state);
+            assert_eq!(state.held_raw_bufs.ids, [0; 4]);
+            state.held_raw_bufs.hold(5, || holds.push(5));
+            state.held_raw_bufs.hold(5, || panic!("second hold"));
+        }
+        assert_eq!(holds.len(), 9);
     }
 }

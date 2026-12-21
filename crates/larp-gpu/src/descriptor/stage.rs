@@ -510,6 +510,8 @@ pub(crate) struct Framed {
     /// The host copy it reads, resolved at its making after `stamp` was
     /// taken (as [`Kept::resolved`]).
     resolved: Option<Resolved>,
+    // The descriptor can outlive its Shadow or resolve to a different copy.
+    _direct_lease: Option<Arc<crate::directslab::DirectLease>>,
     /// As [`Kept::is_texture`].
     is_texture: bool,
     #[cfg(feature = "diagnostics")]
@@ -1085,6 +1087,8 @@ pub(crate) struct Kept {
     /// outside buffers goes only when nothing holds either,
     /// `crate::shadow::let_go_idle`).
     resolved: Option<Resolved>,
+    // The descriptor can outlive its Shadow or resolve to a different copy.
+    _direct_lease: Option<Arc<crate::directslab::DirectLease>>,
     /// Of a texture view: what a use of it finds it to be
     /// (`super::host::TextureUse`), found at its making after `stamp` was
     /// taken and after its host view was made. It stands while the view
@@ -2429,7 +2433,9 @@ fn make_kept(view: View, key: u64) -> Result<(Arc<Kept>, u64), Got> {
     // With the bytes its raw view begins early by, for the slot's entry in
     // the heap's table of shifts, and for buffer views the already-resolved
     // host copy (avoids a duplicate `shadow::found` table lookup).
-    let made = super::host::make_resolved(&view, at, if buffer { range } else { None });
+    let (made, direct_lease) = crate::directslab::capture_view_lease(|| {
+        super::host::make_resolved(&view, at, if buffer { range } else { None })
+    });
     let (resource, resolved) = match staged_upload(slot, made, |slot| with_mine(|m| m.slots.push(slot)))? {
         Some((resource, shift, resolved)) => {
             super::host::write_shift(heap.shifts.as_deref(), heap.base + slot, shift);
@@ -2500,6 +2506,7 @@ fn make_kept(view: View, key: u64) -> Result<(Arc<Kept>, u64), Got> {
         stamp,
         met: AtomicBool::new(false),
         resolved,
+        _direct_lease: direct_lease,
         texture,
         used: AtomicU64::new(0),
     });
@@ -2680,7 +2687,9 @@ impl Mine {
             crate::nullviews::clear();
             crate::nullviews::path(crate::nullviews::PATH_LIST);
         }
-        let made = super::host::make_resolved(&view, target(heap, slot), Some(range));
+        let (made, direct_lease) = crate::directslab::capture_view_lease(|| {
+            super::host::make_resolved(&view, target(heap, slot), Some(range))
+        });
         let Some((resource, shift, resolved)) = staged_upload(slot, made, |slot| self.slots.push(slot))? else {
             self.slots.push(slot);
             count(N::Refused + refused_kind(&view));
@@ -2704,6 +2713,7 @@ impl Mine {
             range,
             stamp,
             resolved,
+            _direct_lease: direct_lease,
             #[cfg(feature = "diagnostics")]
             why: crate::nullviews::last(),
         };
@@ -4305,6 +4315,7 @@ pub(super) mod tests {
             stamp: 0,
             met: AtomicBool::new(false),
             resolved: None,
+            _direct_lease: None,
             texture: None,
             is_texture: false,
             used: AtomicU64::new(0),
