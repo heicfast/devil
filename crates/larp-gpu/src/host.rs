@@ -1543,9 +1543,6 @@ static COPY_BACK: [std::sync::atomic::AtomicU64; 2] =
 /// ends that queue's idle stretch.
 static CARD_CLOCK_US: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
-/// The first of [`CARD_CLOCK_US`] (nothing of ours queued) since the last
-/// present, for [`crate::reflex::frame_load`].
-static CARD_IDLE_FRAME_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Of the thread that holds the submission lock: the microseconds it has
 /// worked so far (preparing, copying back; not its waits for the card), and
@@ -10604,9 +10601,7 @@ let cmd: ID3D12CommandList = list.cast()?;
         let _ = self.with_queue(queue, |q| unsafe { q.Signal(&clock.fences[queue], state.sent[queue]) });
         if state.idle[queue].take().is_some() {
             if let Some((since, worked_then)) = state.none.take() {
-                let idle = since.elapsed().as_micros() as u64;
-                CARD_CLOCK_US[0].fetch_add(idle, Ordering::Relaxed);
-                CARD_IDLE_FRAME_US.fetch_add(idle, Ordering::Relaxed);
+                CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
                 CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
             }
             clock_both(&mut state);
@@ -17401,7 +17396,6 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
         let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
-        let idle_us = CARD_IDLE_FRAME_US.swap(0, Ordering::Relaxed);
         // What the frame's submissions stood in, per stage (`crate::hitch`),
         // and what the threads' time went into, per kind.
         let stages = crate::hitch::take();
@@ -17426,8 +17420,6 @@ impl Meter {
             // presented frame, for 1% lows the per-second average hides.
             crate::frametimes::note(now, now - before);
             crate::reflex::frame_load(crate::reflex::Load {
-                frame_us: u64::from(dt_us),
-                idle_us,
                 gpu_wait_us: h_us[HITCH_GPU_WAIT],
                 present_us: h_us[HITCH_PRESENT],
                 paced_us: h_us[HITCH_FRAME_WAIT],
