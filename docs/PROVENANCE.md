@@ -1334,3 +1334,14 @@ session; the P2 lane's b445b356 ported the DLL pair without touching it.
 Queue claims registered for the rest of the session: batches B (Tequila),
 C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
 82200c5, a093b0d4, Wave C) and batch E.
+
+## Session agent5 (2026-12-21, Dec-20/21 PR wave)
+| Fork SHA | Source | License | Taken / dropped |
+|---|---|---|---|
+| 54eb2f9e | vodka PR #4929 (6ccc52af) | GPL-3.0-or-later | Whole. load_ini() unreadable-file semantics + 4 tests. |
+| a207e065 | vodka PR #4939 (8ef590b8) | GPL-3.0-or-later | Whole, adapted to fork's main.ts setLaunchOptionValue (launcher-v5 layout not carried); test on fork VM harness. |
+| 545a9f07 | vodka PR #4927 (c63f341e) | GPL-3.0-or-later | 26 shaders + bitcode.rs strict_fp; hardcoded heap consts → NULL_SLOT/TITLE_LIMIT/HEAP_VIEW_SLOT; 4e816e1e dropped as fork-duplicate (7500f596/GimzzyLarp 39dd3c0); v072 pin recomputed; dead-code repair on cnf-lineage leftovers. |
+| 257b6bd5 | vodka PR #4874 (f858a830) | GPL-3.0-or-later | Whole. PRESSURE_WAITS 10/50/200ms + sleep injection + tests. |
+| e98b1e88 | vodka PR #4871 (9d80c55c) | GPL-3.0-or-later | Whole. map_runs rollback semantics + joined-mapping tests. |
+| af261eca | vodka PR #4875 (3e9414c3) | GPL-3.0-or-later | Whole; fork's shutdown_nvidia() step (Legend cc1a33f) merged into the deadline closure. |
+| 982e2aa6 | vodka PR #4876 (07780e74) | GPL-3.0-or-later | Mechanism whole; upstream's record_elapsed/timing_counts duplicate dropped (fork carries 8bd566ea's); beat+wait_once tests kept, HITCH_RESIDENCY test dropped. |
