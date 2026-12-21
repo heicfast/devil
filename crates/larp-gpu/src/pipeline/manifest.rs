@@ -235,6 +235,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_MEM_LOG",
     "LARP_CATALOG_MMAP",
     "LARP_INSTANCE_LIST_GUARD",
+    "LARP_WINDOW_FENCE",
     "LARP_NR_DIRECT_LEGACY",
     "LARP_RECORD_POOL",
     // Card-memory and copy-slab behavior at runtime: placement moves,
@@ -1810,7 +1811,7 @@ mod tests {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
-            "LARP_INSTANCE_LIST_GUARD", "LARP_NR_DIRECT_LEGACY",
+            "LARP_INSTANCE_LIST_GUARD", "LARP_WINDOW_FENCE", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_PSO_FIRST_BIND_LOCK",
             "LARP_SUBRENDER_TARGETED_WAKE", "LARP_SUBRENDER_LATE_PRODUCER",
         ] {
