@@ -287,6 +287,17 @@ static POOLS: [Mutex<Pool>; KINDS] =
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
+fn free_mb<H>(heaps: &[Option<Heap<H>>]) -> u64 {
+    heaps.iter().flatten().map(|h| h.free_bytes).sum::<u64>() >> 20
+}
+
+/// Free pieces including empty spares, in CARD_KINDS order. Omit a busy
+/// kind from the summary instead of waiting for allocations on the frame
+/// thread (vodka b79e623f, the half that stands alone here).
+pub(crate) fn card_free_mb() -> [Option<u64>; 3] {
+    CARD_KINDS.map(|kind| POOLS[kind as usize].try_lock().ok().map(|p| free_mb(&p.heaps)))
+}
+
 fn pool(kind: Kind) -> std::sync::MutexGuard<'static, Pool> {
     POOLS[kind as usize].lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -757,6 +768,31 @@ pub(crate) fn trim_idle_card_spare() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn free_mb_sums_fragments_and_spares_before_rounding_and_skips_released_heaps() {
+        let fragmented = || {
+            let mut h = Heap {
+                heap: (),
+                size: 2 << 20,
+                free: std::collections::BTreeMap::new(),
+                free_bytes: 0,
+                empty_since: None,
+            };
+            h.give_back(0, 384 << 10);
+            h.give_back(1 << 20, 384 << 10);
+            Some(h)
+        };
+        let spare = Heap {
+            heap: (),
+            size: FIXED_TILE_HEAP,
+            free: std::collections::BTreeMap::from([(0, FIXED_TILE_HEAP)]),
+            free_bytes: FIXED_TILE_HEAP,
+            empty_since: Some(0),
+        };
+        assert_eq!(free_mb(&[fragmented(), None, fragmented(), Some(spare)]), 1 + (FIXED_TILE_HEAP >> 20));
+    }
+
     use super::*;
 
     const ALL_KINDS: [Kind; KINDS] = [
