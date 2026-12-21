@@ -1577,3 +1577,51 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   dispatch objects call, plus the msvc-gated runtime arch test) — spliced
   verbatim from a093b0d4; invisible to metadata-only gates, live-red on
   any Windows-target link of larp-hle's tests.
+
+## Session R batch rows (2026-12-21)
+
+- `a6493391`(→bb335502) — vodka `42d8d1285e44`: first-bind serialization.
+  FirstBind(AtomicBool) + 64 striped locks (LARP_PSO_FIRST_BIND_LOCK default-on),
+  run/run_locked/done in pipeline/host.rs, prebind warm-up takes the same turn,
+  manifest RUNTIME_ONLY row (fork-placed beside LARP_PSO_PREBIND). Zero drops.
+- `004b3a48`+`ab6a8d4f`+`ab8918fc` — vodka `faade5099cd0` + its dependency
+  `c8753476ec0c`: dependency-ordered pair. Counting base (CountedBinds/
+  PipelineReads/Demand, State::counted, count_bind, tablefill N×17 +
+  count_tests) then the 13 tightening hunks byte-verified over the base
+  (begin/bound split, ComputeRepeat-at-made-whole, StagesIneligibleUav via
+  could_keep_promoted, bind_text early return, 2 tests). The fork's 3-arg
+  snapshot_promoted_slots stands in for upstream's 4th transient_fill_gen
+  arg (unported generation machinery, literal-0 equivalent).
+- `6729b3ae` — vodka `3c5020467e7d`: mip-hole credit default-on (8 GB
+  regression rationale), LARP_KEPT_HOLES_CREDIT opt-out knob + manifest row
+  + 6-size test. NOT pulled from unlanded base 2d46a58: kept_deficit (fork's
+  free-term computes the same), adapter OnceLock cache, RR/NGX/DLSS-mask
+  vendor halves.
+- `e92b8ced` — vodka `08a579b008eb` (eligible half): thin.rs may_spin
+  boost-gate (is_boosted() gate + bounded spin test + new OS-priority test).
+  DROPPED-DEP: allocators.rs halves (vodka c859a81 carrier machinery —
+  upstream-shipped dead code, absent in fork), queue.rs halves (vodka
+  f20dbcb submit-ahead-translate — agent7's in-flight lane), within_bound +
+  2 test bounds (f20dbcb Translation tests absent).
+- `4c06d88f` — vodka `6f7d9d7b4bcd`: Surplus<T> parked chunks (SURPLUS_GRACE),
+  larp-release off-thread retirement, Deferred::take_uploads, heapfeed
+  trim_unlocked→release_later. DROPPED-DEP: 2 last_alloc_frame cooldown
+  writes (fork pools lack the machinery).
+- `5624668c` — vodka `6ac9aaad70e3` (eligible half): raw_at_fast returns
+  refusal bool; State::write_raw_srv threads it; table_const_raw_srv insert
+  made-gated (adapted onto the fork's cache where upstream used b28b04a's
+  host_view_slot). DROPPED-DEP: prelude copy-states (vodka 6b7af0d
+  UploadPrelude absent; fork has 3f1f5ef CopyBatch), SrvSite/SRV counters
+  (b28b04a absent), typed-view widening.
+- `f0c2323b` — vodka `36c8b255efb1` (eligible half): per-caller keeps
+  (keep_const_raw/keep_fed_raw/keep_promoted_raw/keep_list_view) on the made
+  answer at 4 call sites. DROPPED-DEP: promote-only-copied-sources host.rs
+  half (6b7af0d), RawSlot (b28b04a).
+- `1dd942ce` — vodka `3edc3b2bb784`: keep_fed_raw steady_out — a refused
+  fed-heap view clears steady for the promoted stage cache and bundle
+  records. Tests adapted to the fork's (slot, made) shape. Zero drops.
+- `b1a77344` — vodka `7b6aca29814e`: cardmem SAMPLE epoch id +
+  sampled_figures under one lock; mips trim_at/kept_budget reuse the sample
+  within a frame; a zero DXGI budget evicts everything kept. 4 tests ported.
+- SKIP-DROPPED-DEP `eaa5b0b8e46c`: inline_v2 legacy_pass normalization —
+  module absent from the fork (never ported); requeue behind 0abd15d/5a4bc93b.
