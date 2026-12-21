@@ -39,6 +39,61 @@ fn main() {
     }
     replacements();
     build_id();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        app_icon();
+    }
+}
+
+/// Embeds the launcher's icon (`launcher/src-tauri/icons/icon.ico`) as `vodka.exe`'s Windows icon
+/// resource, so the game window, taskbar button and shortcuts show the Vodka logo instead of the
+/// generic application icon. Compiled with the Windows SDK's `rc.exe` (the kit `dxc()` already
+/// uses), so there is no extra crate or lockfile change.
+fn app_icon() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let icon = manifest.join("../../launcher/src-tauri/icons/icon.ico");
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../launcher/src-tauri/icons/icon.ico");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    let source = out.join("vodka-icon.rc");
+    let resource = out.join("vodka-icon.res");
+    let icon_path = icon.display().to_string().replace('\\', "\\\\");
+    std::fs::write(&source, format!("1 ICON \"{icon_path}\"\n"))
+        .unwrap_or_else(|e| panic!("{}: {e}", source.display()));
+    let rc = rc().expect("Windows SDK rc.exe not found (set RC to its path)");
+    let run = Command::new(&rc)
+        .args(["/nologo", "/fo"])
+        .arg(&resource)
+        .arg(&source)
+        .output()
+        .unwrap_or_else(|e| panic!("rc.exe ({}) did not start: {e}; set RC to its path", rc.display()));
+    if !run.status.success() {
+        panic!("rc.exe failed:\n{}", String::from_utf8_lossy(&run.stderr));
+    }
+    println!("cargo:rustc-link-arg-bins={}", resource.display());
+}
+
+/// The Windows SDK's resource compiler: `RC` if set, else the newest `x64\rc.exe` in the Windows
+/// Kits (like `dxc()`), else `rc.exe` on the path.
+fn rc() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("RC").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(named));
+    }
+    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|version| version.path().join("x64").join("rc.exe"))
+        .filter(|exe| exe.is_file())
+        .collect();
+    found.sort();
+    if let Some(newest) = found.pop() {
+        return Some(newest);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|dir| dir.join("rc.exe")).find(|exe| exe.is_file())
 }
 
 /// Embeds `VODKA_BUILD_ID` (set by `scripts/build-release.ps1` to the commit
