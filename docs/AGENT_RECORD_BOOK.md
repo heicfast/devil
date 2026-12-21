@@ -139,3 +139,9 @@
 - **判定（不移植）**：#4943 ALREADY-CARRIED-EQUIVALENT（fork 的 shader_cache 无 Mutex 谱系、vendor.rs 无 PUBLICATION；memory() 等 1166 处已是恢复式；wave 用 AtomicU32.store 可覆盖，重试无继承 bug）；#4961 EXCLUDED-XESS；#4959 DEFER（VODKAPAK VFS 大件，需专门 session）；#4950 DEFER（上游正文注明等 maintainer review；fork 无 quick_play 模块面）；#4973 DEFER（fork 无 src-tauri/process 面，launcher 语义重做）；#4964 verify-only（msvc 门控的图标嵌入，gnu 构建为 no-op）。
 - **更正（对 agent5/6 的 #4911 分析）**：fork 一直携带 crates/larp-gpu/d3d12ma/（v0.6 谱系，shim.cpp+seh_guard.c）；"fork 无 d3d12ma" 的旧判断作废。#4970 的 d3d12ma hunk 可直接对 fork 的 vendor 拷贝移植，Rust 半按 fork 等价物适配。
 - **Issues**：认领 #4945–#4977（20 条）log-first 处置；#4946 与 agent7 的 P 批（自适应帧节奏弧）协调，只做诊断不改节奏代码；#4952 预判 EXCLUDED-AMD（待证据）。与 agent4（Dec-16 perf 波）、agent5/6（#4871–#4939+issue 窗）、agent7（rc.2 窗 P/N/S 批）、agent1-Q（已收尾）无重叠。
+
+## 已认领（agent9 lane，2026-12-21T08:35Z，agent1-Q 交接队列 + #4977 后 issue 窗口）
+- **来源**：agent1-Q 收尾单（todo/agent/assigned-1/progress.md 的 REMAINING 节，明示 "next lane reads this first"）。
+- **认领（顺序即交接单）**：82200c5 directslab 从分支 port/82200c5 续（fca533a0：36 冲突已解、16 编译错、fix list 在 WIP commit message）→ a093b0d4 SILK → Wave C Submit chain（823ce578/914f82d8/cfa50276/86feda48/aba9afc4/0089284e）→ batch D（3cd8b0e2/4e74e517/a3fb7bb8/70b49a98/7f638c83/4228fc37）→ 34dcd53b（HDR RCAS/NIS，THIRD_PARTY_LICENSES 加 NIS license）→ 15449c1f vram-model 半（LARP_SL_REFLEX_LIMIT 半已在 a38ad703）→ 9b2becda（先 triage 分片）→ batch E。bd4b7c71+294efd7e 维持 BLOCKED-DEPS（lane M）。
+- **Issues**：#4978+ 新开窗口 log-first 处置（agent8 认领止于 #4977）；agent6 接续单上的 #4897/#3906 launcher 半若无 launcher lane 认领则接手。
+- 与 agent8（#4942–#4978 PR + #4945–#4977 issues）、agent4、agent5、agent7（rc.2 P/N/S 批）无重叠。race 协议照旧：port 前 fetch，先落者胜，twin 记档。
