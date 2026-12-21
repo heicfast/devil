@@ -1395,3 +1395,26 @@ C and D are this lane's; the P2 context keeps the perf chain (ab4dbab6,
   aliases in bindings.ini's key parser + round-trip test.
 - Pushed-red repairs: `88c23069` (hardware_info #[tauri::command]),
   `74600c66` (post-#4927 replacement-sources pin).
+
+## Agent-1 session Q — batch B Tequila (crash/correctness family, 2026-12-21)
+
+- `156ff039` — vodka `613d1d92`: Format 26 protected_bytes budget fix,
+  exact-page tile_layout rewrite, opt-in multi-order placed packer
+  (LARP_POOL_PACK/LARP_UHD_PACK), format-alias Enhanced Barriers (WAR+RAW,
+  LAYOUT_COMMON). Kept everything; adapted the two hunks git apply rejected
+  around the fork's Why::Room + castable_info. Vendor-neutral throughout.
+- `67d9a549` — vodka `8df4d246`: two-phase slotfree retirement + linger,
+  placed_mip_changed, isolated buffer_seq (LARP_BUFFER_SEQ_ISOLATE default
+  on), direct Dispatch 65535 clamp. DROPPED-BLOCKED: texevents WATCH_BUDGET
+  adaptive batching (lane-M's f5377c8 family); xefg term dropped (no xefg
+  module here).
+- `e3b5954e` — vodka `136d72fe`: PLACED_TEXTURES unmap eviction (OnceLock
+  reservation + tombstones), Weak texture cache (texture_at_cache byte-
+  identical), RTV/DSV TARGET_VIEW_EPOCH guard, object_changed flipped to
+  stage::placed_texture_changed.
+- `0257aef0` — vodka `dd7dc806`: batched placed eviction (take_batch under
+  one write lock), stage SEQ batch-range invalidation (one stamp per batch,
+  changes_in on partition_point), hardened resource pins (with_textures_at,
+  EVICTED_PENDING), texevents take()-drain single invalidation; manifest
+  registrations for the Batch C features pre-carried (LARP_WEATHER,
+  LARP_PREPARE_FORCE_PIPELINES).
