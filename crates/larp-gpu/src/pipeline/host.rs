@@ -21,6 +21,8 @@ use windows::core::{Interface, PCSTR};
 use super::{Shader, Translated};
 use crate::host::host;
 
+pub(crate) use super::make::{QuadVariant, quad_variant};
+
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
 pub(crate) struct GraphicsState {
